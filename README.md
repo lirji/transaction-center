@@ -1,6 +1,6 @@
 项目全景文档：[文档导航](docs/README.md) · [项目架构](docs/PROJECT_ARCHITECTURE.md) · [业务说明](docs/BUSINESS_GUIDE.md) · [高并发设计](docs/HIGH_CONCURRENCY_DESIGN.md) · [数据架构](docs/DATA_ARCHITECTURE.md) · [部署运维与容量验证](docs/OPERATIONS_AND_CAPACITY.md)。
 
-[COLA 状态机与支付宝、微信支付、随行付接入方案（待实施）](docs/COLA_PAYMENT_INTEGRATION.md)
+[COLA 状态机与支付宝、微信支付、随行付接入方案（待实施）](docs/COLA_PAYMENT_INTEGRATION.md) · [复查问题与实施计划](docs/PAYMENT_IMPLEMENTATION_PLAN.md)
 
 # 交易中心 transaction-center
 
