@@ -1,5 +1,7 @@
 项目全景文档：[文档导航](docs/README.md) · [项目架构](docs/PROJECT_ARCHITECTURE.md) · [业务说明](docs/BUSINESS_GUIDE.md) · [高并发设计](docs/HIGH_CONCURRENCY_DESIGN.md) · [数据架构](docs/DATA_ARCHITECTURE.md) · [部署运维与容量验证](docs/OPERATIONS_AND_CAPACITY.md)。
 
+[COLA 状态机与支付宝、微信支付、随行付接入方案（待实施）](docs/COLA_PAYMENT_INTEGRATION.md)
+
 # 交易中心 transaction-center
 
 当前交付（2026-09-09，代码基线 `3187c57`）：管理查询接口与控制台已实现，V033已应用到演示库，前后端Docker已在本机启动，五批提交已推送origin/main。最新验证范围、部署边界与剩余工作统一见 [当前交付状态](docs/PROJECT_STATUS.md)。
