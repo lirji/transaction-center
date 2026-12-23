@@ -2,6 +2,8 @@
 
 [COLA 状态机与支付宝、微信支付、随行付接入方案（待实施）](COLA_PAYMENT_INTEGRATION.md) · [复查问题与实施计划](PAYMENT_IMPLEMENTATION_PLAN.md) · [状态机](TRADE_STATE_MACHINE_DESIGN.md) · [支付渠道](PAYMENT_CHANNEL_DESIGN.md) · [跨系统对接](PAYMENT_SYSTEM_INTEGRATION.md) · [数据与 API](PAYMENT_DATA_AND_API_DESIGN.md)
 
+[支付运营](PAYMENT_OPERATIONS_DESIGN.md) · [交易与结算对账](PAYMENT_RECONCILIATION_DESIGN.md) · [支付可靠性与容灾](PAYMENT_RELIABILITY_DESIGN.md)
+
 [当前交付状态](PROJECT_STATUS.md) · [待办清单](TRADE_REMAINING_INTERNAL_WORK.md) · [管理查询接口](ADMIN_QUERY_API.md) · [控制台交接](CURSOR_HANDOFF.md)
 
 本目录面向产品、后端开发、测试和运维，描述当前仓库中的交易能力。更新日期：2026-09-09；代码基线：已推送main的 `3187c57`。先阅读 [当前交付状态](PROJECT_STATUS.md)，区分已实现、已在本机部署与待生产验收的范围。

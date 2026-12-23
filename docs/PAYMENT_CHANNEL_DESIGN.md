@@ -38,3 +38,38 @@
 | 退出 | 无新 CREATE，保留旧单查询、回调、退款及账单下载，清点未决余额 | 不删除绑定，不换新商户处理原交易 |
 
 每家用相同样例包验收：正常支付、通知先到、重复通知、错商户、创建超时、关闭竞争、退款多次、退款通知乱序、原凭据冻结、日切差异。保存脱敏原号引用、摘要、SDK 锁定版本、结果和核对人。随行付额外要求子商户串单拒绝及底层钱包切换测试。依据为[支付宝交易](https://github.com/alipay/alipay-sdk-java-all/blob/master/v3/docs/AlipayTradeApi.md)、[支付宝退款查询](https://github.com/alipay/alipay-sdk-java-all/blob/master/v3/docs/AlipayTradeFastpayRefundApi.md)、[微信支付官方 SDK](https://github.com/wechatpay-apiv3/wechatpay-java)和实际签约协议。
+
+## 4. 冻结、历史绑定与渠道竞争（88831fc 复审增补，待实施）
+
+[PaymentService](../transaction-payment/src/main/java/com/lrj/trade/payment/PaymentService.java) 在受理时查活动渠道，[PaymentDispatchService](../transaction-payment/src/main/java/com/lrj/trade/payment/PaymentDispatchService.java) 在派发时按历史 ID 取配置。两次读取间可能发生冻结。需要以**最终许可事务提交**为分界，不能仅在收银页隐藏入口。
+
+| 操作 | 活动 | 运营冻结 | 凭据疑似泄露 |
+| --- | --- | --- | --- |
+| 新尝试、首次 CREATE | 按订单、风险和额度校验 | 拒绝 | 拒绝 |
+| 同号补建 | 仅认证过安全重放且许可仍有效 | 拒绝 | 拒绝 |
+| 历史 QUERY、CLOSE、退款 | 按冻结的原绑定 | 保留原路能力 | 暂停使用受影响材料，启用经核验的替代授权后原路恢复 |
+| 历史通知 | 验签后持久接收 | 同左 | 隔离无法信任的通知，恢复后认证补查，不自动入账 |
+
+1. 运营冻结递增渠道控制版本并记录原因。派发锁序沿用订单、意图、尝试，再锁定控制行。首次和补建均在同一事务核对活动状态、控制版本、风险有效期、订单到期和任务令牌，失败回滚提交标记。冻结操作不反向锁订单。
+2. 冻结先提交则后来的 CREATE 许可失败；许可先提交则计入在途清单，即便尚未观察到网络响应也不能认定未发生。继续查关单，禁止释放库存或直接换渠道。复开需要双人复核，重新校验历史任务，不批量重发。
+3. 拟新增 ChannelBindingResolver，按 CREATE、QUERY、CLOSE、REFUND、CALLBACK 用途解析。首次冻结主体、产品、原号、配置版本和凭据版本引用。后续从原尝试加载；历史应用归属不变，当前有权使用的签名材料可经显式授权轮换。验签按通知证书标识匹配获准材料，禁止自行信任报文提供的地址。
+4. 改造覆盖正常派发、恢复、[退款绑定](../transaction-payment/src/main/java/com/lrj/trade/payment/PaymentChannelBindingService.java)、补偿、通知及[对账查询 SQL](../transaction-payment/src/main/resources/mapper/payment/PaymentQueryPlanMapper.xml)。查单同时覆盖尝试号、收款号、退款号三种入口，禁止只改创建端。缺版本时隔离并报警。
+
+### 双 Worker 调度
+
+[支付恢复](../transaction-jobs/src/main/java/com/lrj/trade/jobs/PaymentRecoveryWorker.java)和[订单关闭](../transaction-jobs/src/main/java/com/lrj/trade/jobs/OrderResolutionWorker.java) 都可产生 CLOSE。不同任务各自的租约不能保证跨任务互斥。拟由 PaymentDispatchCoordinator 在数据库中按租户和支付尝试统一协调，复用现有任务调度，不新增分布式锁服务。
+
+- 有效执行权只给一个调用者。已有 CREATE 在途时先提交关闭屏障，禁止新建，等原许可结果或过期后查证。相同 CLOSE 合并，重复 QUERY 限频。财务只查单永远不得升级为扣款、关单或退款。
+- 网络调用在事务外；过期接管先按原号查询。关单响应丢失后，仅在确认仍可支付且渠道允许安全重复关闭时再关。无法证明关闭时保留未决并转人工。操作令牌只限制本地推进，远端仍可能重复收到请求。
+- 旧节点返回有效资金证据必须送 Inbox；旧令牌不得完成新任务、覆盖二维码或状态。验证同一尝试双 Worker 并发、关单与实收竞争、首次响应丢失和租约过期接管，见 E09、E11、E12。
+
+## 5. 产品能力登记
+
+首期仅拟启用通过验收的扫码产品。能力键包含渠道、环境、应用、商户或子商户、产品、终端、币种和配置版本。按能力登记请求号约束、有效期、通知、查单、关单、原路退款、部分退款、补建和账单口径。交易授权、有效签约和客户端支持取交集，未登记一律拒绝。
+
+| 产品 | 所需场景信息 | 范围 |
+| --- | --- | --- |
+| 支付宝当面付、微信 Native、随行付聚合主扫 | 展示码、截止时间、签约场景与归属 | 首期逐家验收，随行付未签收禁用 |
+| H5、JSAPI、小程序 | 终端、授权域、应用内用户身份或跳转约束 | 后续单独验收，禁止用扫码参数冒充 |
+| APP、门店被扫 | 应用调起协议、受控设备、敏感付款码处置 | 后续评估 |
+| 分账与多主体结算 | 分账指令、接收方、回退与独立对账 | 另立项目，不随本期上线 |

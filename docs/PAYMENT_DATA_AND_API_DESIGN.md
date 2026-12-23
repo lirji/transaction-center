@@ -75,3 +75,32 @@
 - 建议新增 POST /admin/payment-channels/{channelId}:freeze 与 :resume，独立写权限、复核、If-Match、幂等键和变更原因。冻结只停新交易，不阻断可信历史事件。恢复前校验 Worker、风控、凭据、回调和在途差异。
 - 控制台按支付号串联意图、尝试、收款、退款、任务、差异案件和脱敏审计。运营可提交只查单申请，财务复核差异，密钥管理员独立操作。禁止手填已付款、已退款和直接重发 CREATE。
 - 实施时同步 SecurityConfiguration、网关路由、OpenAPI、transaction-client-sdk 错误码、浏览器及合同测试。核对 [Checkout 试点](CHECKOUT_PILOT.md) 中已存在但未列入当前 OpenAPI 的入口，明确机器合同与公共 SDK 边界。
+
+## 5. 派发快照与扩展 API（88831fc 复审增补，均为提案）
+
+现有 [PaymentDispatch](../transaction-payment/src/main/java/com/lrj/trade/payment/model/PaymentDispatch.java) 只有九个参数。拟在服务端组装不可变的渠道调用快照，沿用原构造与 Mapper 兼容路径；缺少必要值时不允许真实 CREATE。不得将以下对象直接暴露为买家可填写的请求体。
+
+| 内部对象 | 最低字段 | 来源和校验 |
+| --- | --- | --- |
+| PaymentIdentity | tenantId、orderId、attemptId、requestNo、externalNo、attemptVersion | 当前锁定的订单、尝试和唯一映射；渠道号不截断 |
+| PaymentAmount | amountMinor、currency | 原意图冻结的订单应付，核对正整数分及币种 |
+| PaymentProduct | productCode、subject、appRef | 签约产品和经脱敏的订单摘要，不发送完整购物明细 |
+| PaymentChannelBinding | channelId、merchant、subMerchant、profileVersion、credentialVersionRef | 原始绑定，子商户按签约必填，独立校验环境 |
+| PaymentScene | terminal、sceneCode、必要身份引用 | 认证上下文和渠道能力白名单，扫码无需采集的字段不传 |
+| PaymentExpiration | orderExpiresAt、providerExpiresAt、displayExpiresAt | 按订单与渠道限制取有效窗口，展示不得晚于其中任一截止；码过期不是关闭证明 |
+| PaymentNotificationConfig | bindingRef、notifyRoute、returnUrlId | 服务端固定 HTTPS 路由和登记别名，异步通知与买家跳转分离 |
+
+**增量数据。** 在第 1 节映射上补充不可变产品、规则版本、配置版本、截止时间及请求摘要。tc_payment_dispatch_guard 建议以 (tenant_id,attempt_id) 唯一，保存 operation、owner_token、lease_until、fence_version、control_version、updated_at；按租户和到期时间索引，令牌只保存必要摘要。取得许可和记录可能已发出的标记同事务，过期不得直接视作未执行。产品矩阵另以配置版本、产品、终端唯一登记；原表的单商户渠道唯一约束保留。仅在已有合同无法表达时新增表。
+
+**展示投影。** 新增 checkout 响应字段 displayStatus、nextAction、retryAfterSeconds，和旧 PaymentView 分离。已确认正常收款优先 SUCCEEDED；可靠关闭为 CLOSED；风险拒绝为 PAYMENT_RESTRICTED，人工案件为 REVIEWING，待评估为 RISK_CHECKING；窗口内有效码为 WAITING_PAYMENT，未决资金为 PROCESSING。拒绝或已过期不返回码，资金查询仍开放。只有可轮询的暂态使用 202，明确拒绝或不可展示使用 409。页面不得依据展示状态记账。
+
+**拟新增接口。** 沿用独立机器授权与管理端最小权限。下列操作均须隔离租户，写操作要求幂等键、版本、原因和审计；管理读响应禁止缓存敏感证据。
+
+| 路径 | 输入、输出与边界 |
+| --- | --- |
+| GET /internal/v1/refunds/{refundNo}/allocations | 营销机器白名单，按原绑定返回 orderId、refundNo、evidenceVersion、分摊版本、币种、组件、原行、退回数量、实退分和出资方冲正分。无权隐藏资源；版本未齐返回 409，禁止据此默认零优惠 |
+| GET /api/v1/trade/admin/orders/{orderNo}/timeline | 聚合本租户收款、退款、任务、履约和对账摘要，按时间与稳定编号游标分页；外部不可用单独标记，不把缺数据推断为未付款 |
+| GET /api/v1/trade/admin/state-machines/{machineId}/versions/{version} | 返回版本化只读节点、事件、条件名、动作名和图摘要，不含执行脚本 |
+| POST /api/v1/trade/admin/payment-channels/{channelId}:freeze 或 :resume | 以 If-Match 校验配置版本，提交 reason、approvalRef 和幂等键，返回新控制版本、生效时间和在途计数。陈旧版本 412，审批冲突 409 |
+
+新增 API 前先检查已有管理查询能否满足需求。错误码建议 CHANNEL_FROZEN、CHANNEL_PROFILE_UNAVAILABLE、DISPATCH_IN_PROGRESS、REFUND_ALLOCATION_PENDING；同时更新 SDK、OpenAPI、权限匹配和错误码兼容测试。收银台不得返回内部风控原因、密钥版本或工作节点标识。
