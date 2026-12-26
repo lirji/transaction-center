@@ -3036,8 +3036,14 @@ class FoundationTest {
         Fixture f=paymentFixture(1); long tenant=f.actor().tenantId();
         var refund=requestRefund(f,paidRefundOrder(f,"wake",1),"wake",100); makeRefundRecoveryDue(tenant);
         var lease=jobLeases.claim(tenant,JobType.REFUND_RECOVER,"waiting",1,30000).getFirst();
-        new TransactionTemplate(transactions).executeWithoutResult(s->{
-            assertEquals("WAIT_APPROVAL",refunds.prepareRecovery(tenant,refund.refundNo()).plan().action());
+        var tx = new TransactionTemplate(transactions);
+        var direct = tx.execute(s -> probe.measure(() -> refunds.prepare(tenant, refund.refundNo())));
+        tx.executeWithoutResult(s->{
+            var recovery = probe.measure(() -> refunds.prepareRecovery(tenant, refund.refundNo()));
+            assertEquals("WAIT_APPROVAL", recovery.value().plan().action());
+            assertEquals(direct.value(), recovery.value().plan());
+            assertEquals(direct.statements(), recovery.statements(), "恢复不应重复锁定同一组资金与订单");
+            System.out.println("REFUND_WAIT_SQL " + recovery.statements());
             approveRefund(f,refund,true,1);
             jobLeases.retry(lease,300000,"REFUND_APPROVAL_PENDING");
         });

@@ -39,8 +39,8 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
 
     private RefundView requestAudited(Actor actor,String key,String orderNo,long amount,List<RefundSelection> input,
                                       String reason,long attempt) {
-        Checks.text(orderNo,64); Checks.text(key,128); Checks.text(reason,255); money(amount);
-        var selected=normalize(input); long sum=selected.stream().mapToLong(RefundSelection::amount).sum();
+        Checks.text(orderNo,64); Checks.text(key,128); Checks.text(reason,255); RefundComponents.money(amount);
+        var selected=RefundComponents.normalize(input); long sum=selected.stream().mapToLong(RefundSelection::amount).sum();
         if(sum!=amount) throw new TradeException("REFUND_ALLOCATION_INVALID","退款明细合计必须等于申请金额");
         var hashParts=new ArrayList<Object>(List.of(orderNo,amount,reason));
         for(var item:selected) { hashParts.add(item.componentType()); hashParts.add(item.orderItemId()); hashParts.add(item.quantity()); hashParts.add(item.amount()); }
@@ -50,7 +50,7 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
             var source=funds.lockNormalSource(actor.tenantId(),orderId);
             if(!source.disposition().equals("NORMAL") || source.amount()!=order.payableAmount() || !source.currency().equals(order.currency()))
                 throw new TradeException("REFUND_BINDING_CONFLICT","订单正常实收与冻结金额不一致");
-            var components=components(order,selected);
+            var components=RefundComponents.components(order,selected);
             var policy=policies.evaluate(actor.tenantId(),source.currency(),source.refundedAmount()+source.reservedAmount()+amount,false);
             var now=now();
             String no="RF-"+UUID.randomUUID();
@@ -186,7 +186,7 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
                 throw new TradeException("REFUND_APPROVAL_CONFLICT","审批决定已受理，不能覆盖或换版本");
             return view(tenant,row);
         }
-        if(!row.status().equals("PENDING_APPROVAL") || row.approvalDeadline()==null || !now().isBefore(row.approvalDeadline()))
+        if(!RefundState.from(row.status()).canApprove(row.approvalDeadline(), now()))
             throw new TradeException("REFUND_APPROVAL_INVALID","审批状态或受理期限无效");
         changed(mapper.decide(tenant,number,row.version(),approve?"READY":"REJECTED",decisionVersion,approver.key(),decision,evidenceRef,now()));
         if(!approve) {
@@ -203,32 +203,38 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
     /** 仅本地许可；调用方还要在同事务末尾校验任务租约，提交后才调用原渠道。 */
     @Override @Transactional(propagation=Propagation.MANDATORY)
     public Plan prepare(long tenant,String number) {
-        var row=lock(tenant,number); String action;
+        return prepareLocked(tenant, lock(tenant, number));
+    }
+
+    /** 共享当前事务中已锁定的订单、资金占用和退款行，避免恢复路径再次获取整组锁。 */
+    private Plan prepareLocked(long tenant, RefundRow row) {
+        String number = row.refundNo();
+        var state = RefundState.from(row.status());
         // 数据库约束之外再验证批准依据，防未来内部状态迁移误把待审批改成就绪。
-        if(Set.of("READY","SUBMITTED").contains(row.status()) &&
+        if(state.needsApprovalEvidence() &&
             (row.approvalRef()!=null?(row.decisionVersion()==null || !"APPROVE".equals(row.approvalDecision())):
                 (row.policyVersion()==0 || row.policyLimit()==0)))
             throw new TradeException("REFUND_APPROVAL_INVALID","缺少冻结政策或有效批准决定");
-        if(row.status().equals("READY")) {
+        if(state == RefundState.READY) {
             funds.markSubmitted(tenant,number);
             changed(mapper.markSubmitted(tenant,number,row.version(),now()));
             recordEffect(new Actor(tenant,SYSTEM,"refund-dispatch"),"refund.channel.submitted",row,"提交原渠道",
                 null,row.status(),"SUBMITTED",row.version(),row.version()+1);
-            action="CREATE";
-        } else action=switch(row.status()) { case "SUBMITTED"->"QUERY"; case "PENDING_APPROVAL"->"WAIT_APPROVAL"; default->"DONE"; };
+        }
         var source=funds.lockSource(tenant,row.receiptNo());
         return new Plan(tenant,row.refundNo(),row.merchantRefundNo(),row.receiptNo(),source.attemptId(),
-            source.channelCode(),source.channelMerchantNo(),source.providerTransactionNo(),row.amount(),row.currency(),action,source.amount());
+            source.channelCode(),source.channelMerchantNo(),source.providerTransactionNo(),row.amount(),row.currency(),state.action(),source.amount());
     }
 
     /** 成功后订单只更新财务状态，组件与资金始终同事务，不触发实物回库。 */
     @Override @Transactional(propagation=Propagation.MANDATORY)
     public RefundView confirmSucceeded(long tenant,String number,String providerRefundNo,long amount,String currency,Instant occurredAt,String evidenceRef) {
         var row=lock(tenant,number);
-        if(!Set.of("SUBMITTED","SUCCEEDED").contains(row.status()))
+        var state = RefundState.from(row.status());
+        if(!state.accepts(RefundState.SUCCEEDED))
             throw new TradeException("REFUND_TERMINAL_CONFLICT","未派发或已释放的矛盾成功须耐久保留并核对");
         funds.confirmSucceeded(tenant,number,providerRefundNo,amount,currency,occurredAt,evidenceRef);
-        if(row.status().equals("SUCCEEDED")) return view(tenant,row);
+        if(state == RefundState.SUCCEEDED) return view(tenant,row);
         for(var item:mapper.items(tenant,row.refundId())) changed(mapper.confirmBudget(tenant,row.orderId(),item.componentKey(),item.amount(),now()));
         changed(mapper.markSucceeded(tenant,number,row.version(),providerRefundNo,now()));
         recordEffect(new Actor(tenant,SYSTEM,"refund-channel"),"refund.channel.succeeded",row,"渠道成功已核验",
@@ -242,8 +248,9 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
     @Override @Transactional(propagation=Propagation.MANDATORY)
     public RefundView confirmFailed(long tenant,String number,String evidenceRef) {
         Checks.text(evidenceRef,255); var row=lock(tenant,number);
-        if(row.status().equals("FAILED")) return view(tenant,row);
-        if(!row.status().equals("SUBMITTED")) throw new TradeException("REFUND_TERMINAL_CONFLICT","当前退款不能按渠道失败释放");
+        var state = RefundState.from(row.status());
+        if(state == RefundState.FAILED) return view(tenant,row);
+        if(!state.accepts(RefundState.FAILED)) throw new TradeException("REFUND_TERMINAL_CONFLICT","当前退款不能按渠道失败释放");
         funds.releaseVerifiedFailure(tenant,number,evidenceRef); releaseComponents(tenant,row);
         changed(mapper.markFailed(tenant,number,row.version(),now()));
         recordEffect(new Actor(tenant,SYSTEM,"refund-channel"),"refund.channel.failed",row,"渠道失败已核验",
@@ -258,14 +265,19 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
     public RefundView expireApproval(long tenant,String number) {
         var row=lock(tenant,number);
         if(row.status().equals("EXPIRED")) return view(tenant,row);
-        if(!row.status().equals("PENDING_APPROVAL") || row.approvalDeadline()==null || now().isBefore(row.approvalDeadline()))
+        return view(tenant, expireLocked(tenant, row));
+    }
+
+    private RefundRow expireLocked(long tenant, RefundRow row) {
+        String number = row.refundNo();
+        if(!RefundState.from(row.status()).canExpire(row.approvalDeadline(), now()))
             throw new TradeException("REFUND_APPROVAL_INVALID","当前申请不能按审批到期释放");
         funds.releaseUnsubmitted(tenant,number,"refund:approval-expired"); releaseComponents(tenant,row);
         changed(mapper.markExpired(tenant,number,row.version(),now()));
         recordEffect(new Actor(tenant,SYSTEM,"refund-recovery"),"refund.approval.expired",row,"审批期限届满",
             null,row.status(),"EXPIRED",row.version(),row.version()+1);
         refreshOrder(tenant,row,"REFUND_RELEASED"); outbox.append(tenant,"refund.expired.internal.v0",number);
-        return view(tenant,mapper.lockRefund(tenant,number).getFirst());
+        return mapper.lockRefund(tenant,number).getFirst();
     }
 
     /** 内部短事务读取已冻结的证据归属；不改变派发状态，也不要求会员仍可交易。 */
@@ -284,11 +296,12 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
     @Override @Transactional(propagation=Propagation.MANDATORY)
     public Step prepareRecovery(long tenant,String number) {
         var row=lock(tenant,number);
-        if(row.status().equals("PENDING_APPROVAL") && !now().isBefore(row.approvalDeadline())) {
-            expireApproval(tenant,number);
-            return new Step(prepare(tenant,number),null);
+        var state = RefundState.from(row.status());
+        if (state.canExpire(row.approvalDeadline(), now())) {
+            row = expireLocked(tenant, row);
         }
-        return new Step(prepare(tenant,number),row.status().equals("PENDING_APPROVAL")?row.approvalDeadline():null);
+        return new Step(prepareLocked(tenant, row),
+            RefundState.from(row.status()) == RefundState.PENDING_APPROVAL ? row.approvalDeadline() : null);
     }
 
     /** 原号重放不新建申请、不重新占款，已完成/释放或待审批不能复活。 */
@@ -348,44 +361,6 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
             row.policyVersion(),row.version(),row.createdAt(),mapper.items(tenant,row.refundId()).stream()
                 .map(i->new RefundSelection(i.componentType(),i.orderItemId()==null?null:Long.toString(i.orderItemId()),i.quantity(),i.amount())).toList(),row.businessNo());
     }
-    private List<RefundSelection> normalize(List<RefundSelection> input) {
-        if(input==null || input.isEmpty() || input.size()>100) throw new TradeException("INVALID_ARGUMENT","退款明细数量必须为1至100");
-        var result=new ArrayList<RefundSelection>(); var keys=new HashSet<String>();
-        for(var item:input) {
-            if(item==null || item.componentType()==null || !Set.of("GOODS","FREIGHT","TAX").contains(item.componentType()) || item.quantity()<0)
-                throw new TradeException("REFUND_ALLOCATION_INVALID","退款组件类型或数量无效");
-            money(item.amount()); String id=null;
-            if(item.componentType().equals("GOODS")) {
-                if(item.orderItemId()==null || !item.orderItemId().matches("[1-9][0-9]{0,18}"))
-                    throw new TradeException("REFUND_ALLOCATION_INVALID","商品明细编号格式无效");
-                try { id=Long.toString(Checks.positive(Long.parseLong(item.orderItemId()))); }
-                catch(NumberFormatException invalid) { throw new TradeException("REFUND_ALLOCATION_INVALID","商品明细编号无效"); }
-            } else if(item.orderItemId()!=null || item.quantity()!=0) throw new TradeException("REFUND_ALLOCATION_INVALID","非商品组件不能附带商品编号或数量");
-            var normalized=new RefundSelection(item.componentType(),id,item.quantity(),item.amount());
-            if(!keys.add(componentKey(normalized))) throw new TradeException("REFUND_ALLOCATION_INVALID","同一退款不能重复金额组件");
-            result.add(normalized);
-        }
-        result.sort(Comparator.comparing(this::componentKey)); return List.copyOf(result);
-    }
-    private List<Component> components(OrderRefundPort.Snapshot order,List<RefundSelection> selected) {
-        var result=new ArrayList<Component>();
-        for(var item:selected) {
-            long limit;
-            if(item.componentType().equals("GOODS")) {
-                var original=order.items().stream().filter(i->i.itemId().equals(item.orderItemId())).findFirst()
-                    .orElseThrow(()->new TradeException("REFUND_ALLOCATION_INVALID","商品明细不属于原订单"));
-                if(item.quantity()>original.quantity()) throw new TradeException("REFUND_ALLOCATION_INVALID","涉及商品数量超过原订单");
-                limit=original.payableAmount();
-            } else limit=item.componentType().equals("FREIGHT")?order.freightAmount():order.taxAmount();
-            if(item.amount()>limit) throw new TradeException("REFUND_COMPONENT_EXCEEDED","本次金额超过组件冻结上限");
-            result.add(new Component(componentKey(item),limit,item));
-        }
-        return result;
-    }
-    private String componentKey(RefundSelection item) { return item.componentType().equals("GOODS")?"GOODS:"+item.orderItemId():item.componentType(); }
     private void changed(int rows) { if(rows!=1) throw new TradeException("STATE_CONFLICT","退款状态或组件额度改变"); }
-    private void money(long amount) { if(amount<=0 || amount>9007199254740991L) throw new TradeException("INVALID_ARGUMENT","退款金额必须为有效正整数"); }
     private Instant now() { return clock.instant().truncatedTo(ChronoUnit.MILLIS); }
-    /** 服务端冻结组件上限与规范化申请，不能由前端提供limit。 */
-    private record Component(String key,long limit,RefundSelection selection) {}
 }
