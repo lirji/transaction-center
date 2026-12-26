@@ -37,11 +37,11 @@ public interface InventoryMapper {
 
     /** 仅允许对本次已按规格顺序扣减的余额进行批量当前读。 */
     List<Balance> lockReservedBalances(@Param("tenant") long tenant, @Param("warehouse") long warehouse,
-                                       @Param("lines") List<ReservationLedger> lines);
+                                       @Param("lines") List<InventoryMovement> lines);
 
     /** 每行绑定真实预占键和独立操作号，不共享流水。 */
     int insertReservationLedgers(@Param("tenant") long tenant, @Param("warehouse") long warehouse,
-                                 @Param("actor") String actor, @Param("lines") List<ReservationLedger> lines);
+                                 @Param("actor") String actor, @Param("lines") List<InventoryMovement> lines);
 
     /** 按租户稳定键读取预占编号。 */
     String findReservationId(@Param("tenant") long tenant, @Param("reservationKey") String reservationKey);

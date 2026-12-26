@@ -234,8 +234,8 @@
     INSERT INTO tc_inventory_ledger(tenant_id,operation_ref,warehouse_id,sku_id,operation_type,
       available_delta,reserved_delta,sold_delta,total_delta,reason,actor_key) VALUES
     <foreach collection="lines" item="line" separator=",">
-      (#{tenant},#{line.operation},#{warehouse},#{line.sku},'RESERVE',
-       -#{line.quantity},#{line.quantity},0,0,#{line.key},#{actor})
+      (#{tenant},#{line.operation},#{warehouse},#{line.sku},#{line.type},
+       #{line.availableDelta},#{line.reservedDelta},#{line.soldDelta},0,#{line.key},#{actor})
     </foreach>
   </insert>
 </mapper>

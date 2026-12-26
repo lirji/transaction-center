@@ -60,7 +60,7 @@ public class Outbox {
         insertV1(event, InventoryChangedEventCodec.encode(event));
     }
 
-    /** 同一新订单的预占事件在原事务成对追加，按完整事件号批量入队。 */
+    /** 同一订单的预占或结转事件在原事务成对追加，按完整事件号批量入队。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void inventoryReservations(long tenant, List<InventoryChangedEvent> events) {
         if (events.isEmpty() || events.size() > 50)

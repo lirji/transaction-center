@@ -5821,7 +5821,10 @@ class FoundationTest {
                 var order = orders.create(actor, "o-" + action + size, Long.parseLong(quote.quoteId()),
                     f.warehouse(), shipping());
                 long id = Long.parseLong(order.orderId());
-                if ("close".equals(action)) tx.executeWithoutResult(s -> orders.beginPaymentClose(tenant, id));
+                if ("close".equals(action)) {
+                    tx.executeWithoutResult(s -> orders.beginPaymentClose(tenant, id));
+                    assertEquals(size, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+                }
                 var sample = probe.measure(() -> {
                     switch (action) {
                         case "cancel" -> orders.cancel(actor, "cancel-" + size, order.orderNo(), "主动取消");
@@ -5833,7 +5836,15 @@ class FoundationTest {
                     return true;
                 });
                 System.out.printf("SETTLE_BUDGET action=%s size=%d sql=%d%n", action, size, sample.statements());
-                assertTrue(sample.statements() > 0);
+                // bda1210 每增加一行需 11 条。保留 3 条命令、1 条锁定和 2 条更新，每单统一追加 4 条。
+                int fixed = Map.of("cancel", 16, "paid", 12, "close", 7).get(action);
+                int budget = fixed + 6 * size + 4;
+                assertTrue(sample.statements() > 0 && sample.statements() <= budget, action + " 超出预算 " + budget);
+                boolean paid = "paid".equals(action);
+                assertEquals(size, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type=? "
+                    + "AND reason LIKE ? AND available_delta=? AND reserved_delta=-1 AND sold_delta=? AND total_delta=0",
+                    tenant, paid ? "CONFIRM" : "RELEASE", order.orderNo() + ":%", paid ? 0 : 1, paid ? 1 : 0));
+                assertEquals(0, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
             }
         }
     }
@@ -5927,6 +5938,69 @@ class FoundationTest {
         assertEquals(2, order.items().size());
         assertEquals(before + 2, flow.created());
         assertEquals(10, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+    }
+
+    @Test void oppositeTerminalOnLastSkuRollsBackEarlierRelease() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long other = publishedSku(actor, "settle-conflict", 100, "CNY");
+        inventory.adjust(actor, "stock", f.warehouse(), other, 5, "补货");
+        var quote = quotes.create(actor, "quote", List.of(new QuoteSelection(Long.toString(f.sku()), 2L),
+            new QuoteSelection(Long.toString(other), 3L)));
+        var order = orders.create(actor, "order", Long.parseLong(quote.quoteId()), f.warehouse(), shipping());
+        String no = order.orderNo();
+        inventory.confirm(actor, "previous", no + ":" + other);
+        assertCode("STATE_CONFLICT", () -> orders.cancel(actor, "cancel", no, "撤销"));
+        assertEquals("PENDING_PAYMENT", orders.read(actor, no).status());
+        assertEquals(2, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(3, count("SELECT SUM(sold) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
+    }
+
+    @Test void settlementPublicationFailureRollsBackAndReplaysWithoutDuplicateEvents() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long other = publishedSku(actor, "settle-retry", 100, "CNY");
+        inventory.adjust(actor, "stock", f.warehouse(), other, 5, "补货");
+        var quote = quotes.create(actor, "quote", List.of(new QuoteSelection(Long.toString(f.sku()), 2L),
+            new QuoteSelection(Long.toString(other), 3L)));
+        var order = orders.create(actor, "order", Long.parseLong(quote.quoteId()), f.warehouse(), shipping());
+        String no = order.orderNo();
+        long tasks = count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?", tenant);
+        long events = count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=?", tenant);
+        var target = org.springframework.test.util.AopTestUtils.<com.lrj.trade.jobs.JobLeaseService>getUltimateTargetObject(jobLeases);
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw new IllegalStateException("模拟结转任务写入后中断");
+        }).doCallRealMethod().when(target).enqueueNewPublications(eq(tenant), anyList());
+        assertThrows(IllegalStateException.class, () -> orders.cancel(actor, "cancel", no, "撤销"));
+        assertEquals("PENDING_PAYMENT", orders.read(actor, no).status());
+        assertEquals(tasks, count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?", tenant));
+        assertEquals(events, count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=?", tenant));
+        assertEquals(5, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
+
+        // 第一行已有旧命令回执，重试只允许第二行追加事件。
+        String key = no + ":" + f.sku();
+        String receipt = inventory.release(actor, "cancel:" + key, key);
+        assertEquals("CANCELLED", orders.cancel(actor, "cancel", no, "撤销").status());
+        assertEquals(receipt, inventory.release(actor, "cancel:" + key, key));
+        assertCode("IDEMPOTENCY_CONFLICT", () -> inventory.release(actor, "cancel:" + key, no + ":" + other));
+        assertEquals(15, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
+        assertEquals(6, count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.inventory-changed.v1'", tenant));
+        for (var item : quote.items()) {
+            String payload = jdbc.queryForObject("SELECT payload FROM tc_outbox WHERE tenant_id=? AND event_type='trade.inventory-changed.v1' AND aggregate_id=? ORDER BY id DESC LIMIT 1",
+                String.class, tenant, f.warehouse() + ":" + item.skuId());
+            var event = InventoryChangedEventCodec.decode(payload);
+            assertEquals(3, event.aggregateVersion());
+            assertEquals(0, event.data().reserved());
+            assertEquals(event.data().stockTotal(), event.data().available());
+            assertEquals(1, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_ref=? AND reason=? AND available_delta=?",
+                tenant, event.data().operationNo(), no + ":" + item.skuId(), item.quantity()));
+        }
     }
 
     @Test void batchReservesOnceAndSupportsSingleLineReplayAndCancellation() throws Exception {

@@ -10,7 +10,8 @@ import com.lrj.trade.catalog.CatalogPort;
 import com.lrj.trade.core.*;
 import java.util.HashMap;
 import java.util.List;
-import java.util.UUID;
+import java.util.ArrayList;
+import java.util.function.BiConsumer;
 import com.lrj.trade.inventory.mapper.InventoryMapper;
 import com.lrj.trade.inventory.model.*;
 import org.springframework.stereotype.Service;
@@ -80,7 +81,7 @@ public class InventoryService implements InventoryTradingPort {
             mapper.insertBalanceIfAbsent(actor.tenantId(),warehouse,sku);
             int changed=mapper.adjustBalance(delta,delta,actor.tenantId(),warehouse,sku,Math.max(0,-delta));
             if(changed!=1) throw new TradeException("INSUFFICIENT_STOCK","盘点不能使可售库存为负");
-            return ledger(actor,warehouse,sku,"ADJUST",delta,0,0,delta,reason);
+            return ledger(actor, warehouse, InventoryMovement.adjust(sku, delta, reason));
         });
     }
     /** 同一事务的订单预检和实际预占共用许可，独立预占仍在幂等命令内部准入。 */
@@ -95,7 +96,7 @@ public class InventoryService implements InventoryTradingPort {
             catalog.requireSku(actor.tenantId(), sku, true);
             deductAvailable(actor.tenantId(), warehouse, sku, quantity);
             mapper.insertReservation(actor.tenantId(),reservationKey,warehouse,sku,quantity);
-            ledger(actor,warehouse,sku,"RESERVE",-quantity,quantity,0,0,reservationKey);
+            ledger(actor, warehouse, InventoryMovement.reserve(sku, quantity, reservationKey));
             return mapper.findReservationId(actor.tenantId(),reservationKey);
         });
     }
@@ -104,16 +105,7 @@ public class InventoryService implements InventoryTradingPort {
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void reserveForOrder(Actor actor, long warehouse, List<Allocation> lines) {
-        if (lines.isEmpty() || lines.size() > 50)
-            throw new TradeException("INVALID_ARGUMENT", "订单预占明细数量无效");
-        long previous = 0;
-        for (var line : lines) {
-            Checks.text(line.key(), 128);
-            validateReservation(warehouse, line.sku(), line.quantity());
-            if (line.sku() <= previous)
-                throw new TradeException("INVALID_ARGUMENT", "订单预占规格必须严格递增");
-            previous = line.sku();
-        }
+        validateAllocations(warehouse, lines);
         var pending = lines.stream().map(line -> new Commands.Pending(line.key(),
             Checks.hash(warehouse, line.sku(), line.quantity()))).toList();
         long tenant = actor.tenantId();
@@ -126,7 +118,7 @@ public class InventoryService implements InventoryTradingPort {
             var rows = mapper.insertedReservations(tenant, lines);
             if (rows.size() != lines.size()) throw new TradeException("STATE_CONFLICT", "预占记录读取不完整");
             var results = new HashMap<String, String>();
-            var ledgers = new java.util.ArrayList<ReservationLedger>(lines.size());
+            var ledgers = new ArrayList<InventoryMovement>(lines.size());
             // 必须使用实际回读的编号。每个预占生成独立操作号，流水与事件共用。
             for (int i = 0; i < lines.size(); i++) {
                 var line = lines.get(i);
@@ -134,14 +126,32 @@ public class InventoryService implements InventoryTradingPort {
                 if (row.warehouse() != warehouse || row.sku() != line.sku() || row.quantity() != line.quantity()
                     || !"RESERVED".equals(row.status()))
                     throw new TradeException("STATE_CONFLICT", "预占记录与订单明细不符");
-                ledgers.add(new ReservationLedger(line.sku(), line.quantity(), line.key(), UUID.randomUUID().toString()));
+                ledgers.add(InventoryMovement.reserve(line.sku(), line.quantity(), line.key()));
                 results.put(line.key(), row.id());
             }
-            if (mapper.insertReservationLedgers(tenant, warehouse, actor.key(), ledgers) != lines.size())
-                throw new TradeException("STATE_CONFLICT", "预占流水写入不完整");
-            events.appendReservations(tenant, warehouse, ledgers);
+            appendLedgers(actor, warehouse, ledgers);
             return results;
         });
+    }
+
+    private void appendLedgers(Actor actor, long warehouse, List<InventoryMovement> ledgers) {
+        if (ledgers.isEmpty()) return;
+        if (mapper.insertReservationLedgers(actor.tenantId(), warehouse, actor.key(), ledgers) != ledgers.size())
+            throw new TradeException("STATE_CONFLICT", "预占流水写入不完整");
+        events.appendReservations(actor.tenantId(), warehouse, ledgers);
+    }
+
+    private void validateAllocations(long warehouse, List<Allocation> lines) {
+        if (lines.isEmpty() || lines.size() > 50)
+            throw new TradeException("INVALID_ARGUMENT", "订单预占明细数量无效");
+        long previous = 0;
+        for (var line : lines) {
+            Checks.text(line.key(), 128);
+            validateReservation(warehouse, line.sku(), line.quantity());
+            if (line.sku() <= previous)
+                throw new TradeException("INVALID_ARGUMENT", "订单预占规格必须严格递增");
+            previous = line.sku();
+        }
     }
 
     private void validateReservation(long warehouse, long sku, long quantity) {
@@ -161,7 +171,30 @@ public class InventoryService implements InventoryTradingPort {
     /** 调用方必须取得可靠关单终态；本服务不依据TTL主动释放库存。 */
     public String release(Actor actor,String key,String reservationKey) { return transition(actor,key,reservationKey,false); }
 
-    private String transition(Actor actor,String key,String reservationKey,boolean confirm) {
+    /** 保留逐项命令与余额的加锁顺序，仅合并真实状态变化产生的流水及发布任务。 */
+    @Override
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void settleForOrder(Actor actor, long warehouse, List<Allocation> lines, Settlement settlement) {
+        validateAllocations(warehouse, lines);
+        var ledgers = new ArrayList<InventoryMovement>(lines.size());
+        for (var line : lines) {
+            transition(actor, settlement.prefix + line.key(), line.key(), settlement == Settlement.PAID,
+                (row, change) -> {
+                    if (row.warehouse() != warehouse || row.sku() != line.sku() || row.quantity() != line.quantity())
+                        throw new TradeException("STATE_CONFLICT", "预占记录与订单明细不符");
+                    ledgers.add(change);
+                });
+        }
+        appendLedgers(actor, warehouse, ledgers);
+    }
+
+    private String transition(Actor actor, String key, String reservationKey, boolean confirm) {
+        return transition(actor, key, reservationKey, confirm, (row, change) ->
+            ledger(actor, row.warehouse(), change));
+    }
+
+    private String transition(Actor actor, String key, String reservationKey, boolean confirm,
+                              BiConsumer<Reservation, InventoryMovement> write) {
         Checks.text(reservationKey,128);
         String target=confirm?"CONFIRMED":"RELEASED";
         return commands.run(actor,"inventory."+target,key,Checks.hash(reservationKey),()->{
@@ -171,14 +204,13 @@ public class InventoryService implements InventoryTradingPort {
             if(target.equals(r.status())) return r.id();
             // 相反终态不可互转，否则同一份库存可能既售出又重新可售。
             if(!"RESERVED".equals(r.status())) throw new TradeException("STATE_CONFLICT","库存预占已进入相反终态");
-            long available=confirm?0:r.quantity();
-            long sold=confirm?r.quantity():0;
-            if(mapper.settleReservedBalance(available,r.quantity(),sold,actor.tenantId(),r.warehouse(),r.sku(),r.quantity())!=1)
+            var change = InventoryMovement.settle(r, reservationKey, confirm);
+            if(mapper.settleReservedBalance(change.availableDelta(),r.quantity(),change.soldDelta(),actor.tenantId(),r.warehouse(),r.sku(),r.quantity())!=1)
                 throw new IllegalStateException("库存预占余额与事实不一致");
             // 预占未进入目标状态时，余额结转也必须随事务回滚。
             if (mapper.updateReservationStatus(target, actor.tenantId(), r.id()) != 1)
                 throw new TradeException("STATE_CONFLICT", "库存预占状态已改变");
-            ledger(actor,r.warehouse(),r.sku(),confirm?"CONFIRM":"RELEASE",available,-r.quantity(),sold,0,reservationKey);
+            write.accept(r, change);
             return r.id();
         });
     }
@@ -204,16 +236,15 @@ public class InventoryService implements InventoryTradingPort {
         if(mapper.countWarehouse(tenant,warehouse)!=1)
             throw new TradeException("NOT_FOUND","仓库不存在");
     }
-    private String ledger(Actor actor,long warehouse,long sku,String type,long available,long reserved,long sold,long total,String reason) {
-        String ref=UUID.randomUUID().toString();
-        if (mapper.insertLedger(actor.tenantId(),ref,warehouse,sku,type,available,reserved,sold,total,reason,actor.key()) != 1)
+
+    private String ledger(Actor actor, long warehouse, InventoryMovement change) {
+        String ref = change.operation();
+        if (mapper.insertLedger(actor.tenantId(), ref, warehouse, change.sku(), change.type(),
+                change.availableDelta(), change.reservedDelta(), change.soldDelta(), change.totalDelta(),
+                change.key(), actor.key()) != 1)
             throw new TradeException("STATE_CONFLICT", "库存流水写入不完整");
-        outbox.append(actor.tenantId(),"inventory.changed.internal.v0",ref);
-        events.append(actor.tenantId(),warehouse,sku,ref);
+        outbox.append(actor.tenantId(), "inventory.changed.internal.v0", ref);
+        events.append(actor.tenantId(), warehouse, change.sku(), ref);
         return ref;
     }
-
-
-
-
 }

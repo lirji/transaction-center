@@ -15,6 +15,17 @@ public interface InventoryTradingPort {
     /** 稳定预占键沿用订单明细中的订单号和规格编号。 */
     record Allocation(String key, long sku, long quantity) {}
 
+    /** 沿用单行命令的幂等键前缀，区分支付、直接取消和可靠关单。 */
+    enum Settlement {
+        PAID("paid:"), CANCELLED("cancel:"), CLOSED("close:");
+
+        final String prefix;
+        Settlement(String prefix) { this.prefix = prefix; }
+    }
+
+    /** 仅在订单已验证支付或释放条件后调用，按 SKU 升序结转实物行。 */
+    void settleForOrder(Actor actor, long warehouse, List<Allocation> lines, Settlement settlement);
+
     /** 调用方必须先确认合法收款事实或零元订单，不能由前端直接调用。 */
     String confirm(Actor actor,String key,String reservationKey);
     /** 调用方必须有可靠关单屏障，不能依据本地TTL释放未决支付库存。 */

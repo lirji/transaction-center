@@ -2,7 +2,7 @@ package com.lrj.trade.inventory;
 import com.lrj.trade.core.*;
 import com.lrj.trade.inventory.mapper.InventoryMapper;
 import com.lrj.trade.inventory.model.Balance;
-import com.lrj.trade.inventory.model.ReservationLedger;
+import com.lrj.trade.inventory.model.InventoryMovement;
 import java.util.ArrayList;
 import java.util.List;
 import java.time.Clock;
@@ -25,9 +25,9 @@ public class InventoryEventWriter {
         outbox.inventoryChanged(snapshot(tenant, rows.getFirst(), operation));
     }
 
-    /** 只供预占写入路径使用，按持锁的仓库和规格逐项核实快照归属。 */
+    /** 预占和结转共用当前读，按持锁的仓库和规格逐项核实快照归属。 */
     @Transactional(propagation = Propagation.MANDATORY)
-    void appendReservations(long tenant, long warehouse, List<ReservationLedger> lines) {
+    void appendReservations(long tenant, long warehouse, List<InventoryMovement> lines) {
         var balances = mapper.lockReservedBalances(tenant, warehouse, lines);
         if (balances.size() != lines.size()) throw new TradeException("STATE_CONFLICT", "预占余额读取不完整");
         var events = new ArrayList<InventoryChangedEvent>(lines.size());
@@ -35,7 +35,9 @@ public class InventoryEventWriter {
             var balance = balances.get(i);
             var line = lines.get(i);
             if (!Long.toString(warehouse).equals(balance.warehouseId())
-                    || !Long.toString(line.sku()).equals(balance.skuId()) || balance.reserved() < line.quantity())
+                    || !Long.toString(line.sku()).equals(balance.skuId())
+                    || balance.reserved() < line.reservedDelta() || balance.sold() < line.soldDelta()
+                    || balance.available() < line.availableDelta())
                 throw new TradeException("STATE_CONFLICT", "预占流水与余额不符");
             events.add(snapshot(tenant, balance, line.operation()));
         }

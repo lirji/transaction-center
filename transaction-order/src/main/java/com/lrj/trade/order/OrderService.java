@@ -213,8 +213,7 @@ public class OrderService implements OrderPaymentPort {
             String target=safe?"CANCELLED":"CLOSING";
             if(mapper.cancel(actor.tenantId(),Long.parseLong(order.orderId()),order.version(),target,reason,safe?now:null,now)!=1)
                 throw new TradeException("VERSION_CONFLICT","订单状态已改变");
-            if(safe) for(var item:mapper.items(actor.tenantId(),Long.parseLong(order.orderId())))
-                if(item.reservationKey()!=null) inventory.release(actor,"cancel:"+item.reservationKey(),item.reservationKey());
+            if (safe) settleInventory(actor, order, InventoryTradingPort.Settlement.CANCELLED);
             audit.append(actor,"order."+target,"ORDER",number,reason,order.version(),order.version()+1);
             outbox.append(actor.tenantId(),"order."+target.toLowerCase(Locale.ROOT)+".internal.v0",number);
             if(safe) outbox.orderCancelled(OrderCancelledEvent.create(actor.tenantId(),new OrderCancelledEvent.Data(
@@ -267,8 +266,7 @@ public class OrderService implements OrderPaymentPort {
             || !Set.of("PENDING_PAYMENT","CLOSING").contains(order.status()) || !order.financialStatus().equals("UNPAID"))
             throw new TradeException("STATE_CONFLICT","订单不允许正常收款确认");
         var actor=new Actor(tenant,"urn:trade:payment","settlement");
-        for(var item:mapper.items(tenant,id))
-            if(item.reservationKey()!=null) inventory.confirm(actor,"paid:"+item.reservationKey(),item.reservationKey());
+        settleInventory(actor, order, InventoryTradingPort.Settlement.PAID);
         var fact=tradeFacts.confirmPaidOrder(tenant,Long.parseLong(order.memberId()),id,amount,currency);
         if(mapper.markPaid(tenant,id,order.version(),fact.confirmedAt())!=1)
             throw new TradeException("VERSION_CONFLICT","订单状态已改变");
@@ -299,8 +297,7 @@ public class OrderService implements OrderPaymentPort {
         if(!order.status().equals("CLOSING") || !order.financialStatus().equals("UNPAID"))
             throw new TradeException("STATE_CONFLICT","订单不允许关单释放");
         var actor=new Actor(tenant,"urn:trade:payment","close");
-        for(var item:mapper.items(tenant,id))
-            if(item.reservationKey()!=null) inventory.release(actor,"close:"+item.reservationKey(),item.reservationKey());
+        settleInventory(actor, order, InventoryTradingPort.Settlement.CLOSED);
         var now=clock.instant().truncatedTo(ChronoUnit.MILLIS);
         if(mapper.finishClose(tenant,id,order.version(),now)!=1)
             throw new TradeException("VERSION_CONFLICT","订单状态已改变");
@@ -309,6 +306,14 @@ public class OrderService implements OrderPaymentPort {
         outbox.orderCancelled(OrderCancelledEvent.create(tenant,new OrderCancelledEvent.Data(
             order.orderId(),order.memberId(),now,order.version()+1,"PAYMENT_NONPAYABLE")));
     }
+    private void settleInventory(Actor actor, OrderHeader order, InventoryTradingPort.Settlement settlement) {
+        var lines = mapper.items(actor.tenantId(), Long.parseLong(order.orderId())).stream()
+            .filter(item -> item.reservationKey() != null)
+            .map(item -> new InventoryTradingPort.Allocation(item.reservationKey(),
+                Long.parseLong(item.skuId()), item.quantity())).toList();
+        if (!lines.isEmpty()) inventory.settleForOrder(actor, Long.parseLong(order.warehouseId()), lines, settlement);
+    }
+
     private OrderHeader own(Actor actor,long member,String number,boolean lock) {
         Checks.text(number,64);
         return (lock?mapper.lockOwn(actor.tenantId(),member,number):mapper.findOwn(actor.tenantId(),member,number))
