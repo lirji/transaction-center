@@ -1,0 +1,24 @@
+# 仅隔离沙箱使用。分别挂载公开验签目录和含签名材料的 Worker 目录。
+services:
+  trade-api:
+    environment:
+      TRADE_ALIPAY_SANDBOX_ENABLED: "true"
+      TRADE_ALIPAY_SANDBOX_FILE: /run/secrets/alipay.json
+    volumes:
+      - type: bind
+        source: ${TRADE_ALIPAY_API_FILE:?需要沙箱验签文件}
+        target: /run/secrets/alipay.json
+        read_only: true
+        bind:
+          create_host_path: false
+  trade-worker:
+    environment:
+      TRADE_ALIPAY_SANDBOX_ENABLED: "true"
+      TRADE_ALIPAY_SANDBOX_FILE: /run/secrets/alipay.json
+    volumes:
+      - type: bind
+        source: ${TRADE_ALIPAY_WORKER_FILE:?需要沙箱签名文件}
+        target: /run/secrets/alipay.json
+        read_only: true
+        bind:
+          create_host_path: false

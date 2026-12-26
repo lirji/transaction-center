@@ -48,20 +48,31 @@ DEFAULTS = {
     'TRADE_AUTOMATIC_ADMISSION_INTERVAL_MILLIS': '15000', 'TRADE_AUTOMATIC_ADMISSION_MAX_AGE_MILLIS': '45000',
 }
 
-def resolve(overrides):
+def resolve(overrides, sandbox=False):
     """env-file为空且清除宿主TRADE变量，使结果可复现且不携带真实账号。"""
     env = {k: v for k, v in os.environ.items() if not k.startswith(('TRADE_', 'COMPOSE_', 'DEV_INFRA_'))}
     env.update({k: 'configuration-test' for k in ['TRADE_DB_USER', 'TRADE_DB_PASSWORD',
         'TRADE_MIGRATION_USER', 'TRADE_MIGRATION_PASSWORD', 'TRADE_JWT_ISSUER', 'TRADE_JWT_JWKS']})
     env.update(overrides)
+    extra = ['-f', str(ROOT / 'deploy/compose.alipay-sandbox.yaml')] if sandbox else []
     with tempfile.NamedTemporaryFile() as empty:
         return json.loads(subprocess.check_output(['docker', 'compose', '--env-file', empty.name,
-            '-f', str(ROOT / 'deploy/compose.yaml'), '--profile', 'worker', 'config', '--format', 'json'], env=env))
+            '-f', str(ROOT / 'deploy/compose.yaml'), *extra, '--profile', 'worker', 'config', '--format', 'json'], env=env))
 
 
 def main():
     """检查默认与覆盖，并证明Worker独立关闭入口，解析不会替代应用参数校验。"""
     default = resolve({})['services']
+    files = {'TRADE_ALIPAY_API_FILE': '/tmp/ali-public.json', 'TRADE_ALIPAY_WORKER_FILE': '/tmp/ali-worker.json'}
+    isolated = resolve(files, sandbox=True)['services']
+    for role in ('api', 'worker'):
+        name = 'trade-' + role
+        assert 'TRADE_ALIPAY_SANDBOX_ENABLED' not in default[name]['environment']
+        assert isolated[name]['environment']['TRADE_ALIPAY_SANDBOX_ENABLED'] == 'true'
+        mount, = isolated[name]['volumes']
+        assert mount['source'] == files['TRADE_ALIPAY_' + role.upper() + '_FILE']
+        assert mount['target'] == isolated[name]['environment']['TRADE_ALIPAY_SANDBOX_FILE']
+        assert mount['read_only'] and mount['type'] == 'bind'
     for key, value in DEFAULTS.items():
         assert default['trade-api']['environment'][key] == value, key
     overrides = {k: ('true' if k.endswith('ENABLED') else '17' if v.isdigit() else 'test-value')
