@@ -44,6 +44,29 @@
     </foreach>
   </insert>
 
+  <insert id="insertBatchIfAbsent">
+    INSERT INTO tc_command(tenant_id, actor_key, operation, request_key, request_hash) VALUES
+    <foreach collection="entries" item="entry" separator=",">
+      (#{tenant}, #{actorKey}, #{operation}, #{entry.key}, #{entry.hash})
+    </foreach>
+    ON DUPLICATE KEY UPDATE id=id
+  </insert>
+
+  <resultMap id="lockedCommand" type="com.lrj.trade.core.model.LockedCommand" autoMapping="false">
+    <constructor>
+      <arg column="request_key" javaType="java.lang.String"/>
+      <arg column="request_hash" javaType="java.lang.String"/>
+      <arg column="result_ref" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+
+  <select id="lockBatch" resultMap="lockedCommand" useCache="false">
+    SELECT request_key, request_hash, result_ref FROM tc_command FORCE INDEX (uk_command)
+    WHERE tenant_id=#{tenant} AND actor_key=#{actorKey} AND operation=#{operation} AND request_key IN
+    <foreach collection="entries" item="entry" open="(" separator="," close=")">#{entry.key}</foreach>
+    FOR UPDATE
+  </select>
+
   <update id="saveBatch">
     UPDATE tc_command SET version=version+1, result_ref=CASE request_key
     <foreach collection="receipts" item="receipt">

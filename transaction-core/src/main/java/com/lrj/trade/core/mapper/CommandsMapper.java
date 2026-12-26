@@ -16,6 +16,14 @@ public interface CommandsMapper {
     int insertNewBatch(@Param("tenant") long tenant, @Param("actorKey") String actorKey,
                        @Param("operation") String operation, @Param("entries") List<Commands.Pending> entries);
 
+    /** 同一作用域内按调用顺序建立占位，保留既有摘要与回执。 */
+    void insertBatchIfAbsent(@Param("tenant") long tenant, @Param("actorKey") String actorKey,
+                             @Param("operation") String operation, @Param("entries") List<Commands.Pending> entries);
+
+    /** 当前读结果按键匹配，不能依赖数据库返回顺序。 */
+    List<LockedCommand> lockBatch(@Param("tenant") long tenant, @Param("actorKey") String actorKey,
+                                  @Param("operation") String operation, @Param("entries") List<Commands.Pending> entries);
+
     /** 仅补齐本批未完成命令的结果。 */
     int saveBatch(@Param("tenant") long tenant, @Param("actorKey") String actorKey,
                   @Param("operation") String operation, @Param("receipts") List<Commands.Receipt> receipts);

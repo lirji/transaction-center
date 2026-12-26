@@ -1,5 +1,8 @@
 package com.lrj.trade.core;
 
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -51,6 +54,45 @@ public class Commands {
             return new Receipt(entry.key(), ref);
         }).toList();
         if (results.size() != entries.size() || mapper.saveBatch(tenant, owner, operation, receipts) != entries.size())
+            throw new TradeException("STATE_CONFLICT", "幂等结果保存失败");
+    }
+
+    /** 批内独立的幂等动作。仅在尚无成功回执时执行，不允许外部副作用。 */
+    public record Step(String key, String hash, Supplier<String> action) {}
+
+    /** 调用方持有主单锁，按业务锁序传入独立命令。先核验整批摘要，再按原顺序执行缺失动作。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void runReplayableBatch(Actor actor, String operation, List<Step> steps) {
+        if (steps.isEmpty() || steps.size() > 50)
+            throw new TradeException("INVALID_ARGUMENT", "批量命令条数无效");
+        var keys = new HashSet<String>();
+        var entries = new ArrayList<Pending>(steps.size());
+        for (var step : steps) {
+            Checks.text(step.key(), 128);
+            if (!keys.add(step.key())) throw new TradeException("INVALID_ARGUMENT", "批量命令键重复");
+            entries.add(new Pending(step.key(), step.hash()));
+        }
+        long tenant = actor.tenantId();
+        String owner = actor.key();
+        // 重复键的影响行数依赖驱动配置，以完整的加锁当前读为准。
+        mapper.insertBatchIfAbsent(tenant, owner, operation, entries);
+        var locked = new HashMap<String, LockedCommand>();
+        for (var row : mapper.lockBatch(tenant, owner, operation, entries))
+            locked.put(row.key(), row);
+        for (var step : steps) {
+            var row = locked.get(step.key());
+            if (row == null) throw new TradeException("STATE_CONFLICT", "幂等命令读取不完整");
+            if (!step.hash().equals(row.hash()))
+                throw new TradeException("IDEMPOTENCY_CONFLICT", "相同幂等键的请求内容不同");
+        }
+        var receipts = new ArrayList<Receipt>();
+        for (var step : steps) {
+            if (locked.get(step.key()).ref() != null) continue;
+            String ref = step.action().get();
+            Checks.text(ref, 64);
+            receipts.add(new Receipt(step.key(), ref));
+        }
+        if (!receipts.isEmpty() && mapper.saveBatch(tenant, owner, operation, receipts) != receipts.size())
             throw new TradeException("STATE_CONFLICT", "幂等结果保存失败");
     }
 

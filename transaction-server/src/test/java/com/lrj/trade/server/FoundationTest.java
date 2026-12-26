@@ -5802,6 +5802,64 @@ class FoundationTest {
         }
     }
 
+    @Test void concurrentCommandBatchesKeepReceiptsBoundToTheirOriginalKeys() throws Exception {
+        var commands = application.getBean(Commands.class);
+        var actor = actor();
+        var tx = new TransactionTemplate(transactions);
+        var calls = new AtomicLong();
+        var steps = List.of(
+            new Commands.Step("sku-2", Checks.hash("two"), () -> { calls.incrementAndGet(); return "second"; }),
+            new Commands.Step("sku-10", Checks.hash("ten"), () -> { calls.incrementAndGet(); return "tenth"; }));
+        // 业务顺序和字符串排序相反，重放仍必须按请求键关联原结果。
+        parallel(8, () -> {
+            tx.executeWithoutResult(s -> commands.runReplayableBatch(actor, "test.settle", steps));
+            return true;
+        });
+        assertEquals(2, calls.get());
+        assertEquals("second", commands.run(actor, "test.settle", "sku-2", Checks.hash("two"), () -> fail("重复执行")));
+        assertEquals("tenth", commands.completed(actor, "test.settle", "sku-10", Checks.hash("ten")));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='test.settle' AND version=1",
+            actor.tenantId()));
+        var other = new Actor(actor.tenantId(), actor.issuer(), actor.subject() + "-other");
+        tx.executeWithoutResult(s -> commands.runReplayableBatch(other, "test.settle", steps));
+        assertEquals(4, calls.get());
+    }
+
+    @Test void replayableBatchFillsPendingAndFreshCommandsButLeavesOldReceiptsUntouched() {
+        var commands = application.getBean(Commands.class);
+        var actor = actor();
+        var tx = new TransactionTemplate(transactions);
+        String operation = "test.mixed";
+        commands.run(actor, operation, "done", Checks.hash("done"), () -> "historical");
+        var mapper = application.getBean(com.lrj.trade.core.mapper.CommandsMapper.class);
+        mapper.insertIfAbsent(actor.tenantId(), actor.key(), operation, "pending", Checks.hash("pending"));
+        var steps = List.of(
+            new Commands.Step("done", Checks.hash("done"), () -> fail("不可重写旧结果")),
+            new Commands.Step("pending", Checks.hash("pending"), () -> "recovered"),
+            new Commands.Step("new", Checks.hash("new"), () -> "created"));
+        tx.executeWithoutResult(s -> commands.runReplayableBatch(actor, operation, steps));
+        assertEquals("historical", commands.completed(actor, operation, "done", Checks.hash("done")));
+        assertEquals("recovered", commands.completed(actor, operation, "pending", Checks.hash("pending")));
+        assertEquals("created", commands.completed(actor, operation, "new", Checks.hash("new")));
+        assertEquals(3, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation=? AND version=1",
+            actor.tenantId(), operation));
+    }
+
+    @Test void batchDigestMismatchRejectsBeforeBusinessAndRollsBackPlaceholders() {
+        var commands = application.getBean(Commands.class);
+        var actor = actor();
+        var tx = new TransactionTemplate(transactions);
+        commands.run(actor, "test.reject", "old", Checks.hash("original"), () -> "saved");
+        var fresh = new Commands.Step("new", Checks.hash("new"), () -> fail("摘要未核验不得执行业务"));
+        var conflict = new Commands.Step("old", Checks.hash("changed"), () -> fail("旧回执不可覆盖"));
+        assertCode("IDEMPOTENCY_CONFLICT", () -> tx.executeWithoutResult(s ->
+            commands.runReplayableBatch(actor, "test.reject", List.of(fresh, conflict))));
+        assertCode("INVALID_ARGUMENT", () -> tx.executeWithoutResult(s ->
+            commands.runReplayableBatch(actor, "test.reject", List.of(fresh, fresh))));
+        assertEquals("saved", commands.completed(actor, "test.reject", "old", Checks.hash("original")));
+        assertEquals(1, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='test.reject'", actor.tenantId()));
+    }
+
     @Test void concurrentSettlementTiming() throws Exception {
         var f = orderFixture(101);
         var actor = f.actor();
@@ -5876,9 +5934,9 @@ class FoundationTest {
                     return true;
                 });
                 System.out.printf("SETTLE_BUDGET action=%s size=%d sql=%d%n", action, size, sample.statements());
-                // bda1210 每增加一行需 11 条。保留 3 条命令、1 条锁定和 2 条更新，每单统一追加 4 条。
+                // 每行保留 1 条预占锁定和 2 条条件更新，整单共用 3 条命令及 4 条流水与发布语句。
                 int fixed = Map.of("cancel", 16, "paid", 12, "close", 7).get(action);
-                int budget = fixed + 6 * size + 4;
+                int budget = fixed + 3 * size + 7;
                 assertTrue(sample.statements() > 0 && sample.statements() <= budget, action + " 超出预算 " + budget);
                 boolean paid = "paid".equals(action);
                 assertEquals(size, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type=? "
