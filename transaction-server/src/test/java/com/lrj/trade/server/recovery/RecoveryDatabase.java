@@ -24,7 +24,7 @@ final class RecoveryDatabase extends DelegatingDataSource implements AutoCloseab
     RecoveryDatabase(MySQLContainer source, MySQLContainer replica) throws Exception {
         this.source=source;
         this.replica=replica;
-        String password=UUID.randomUUID().toString();
+        String password=UUID.randomUUID().toString().replace("-","");
         admin(source,"CREATE USER 'drill'@'%' IDENTIFIED BY '"+password+"'; GRANT REPLICATION SLAVE ON *.* TO 'drill'@'%'");
         String[] position=position();
         admin(replica,"CHANGE REPLICATION SOURCE TO SOURCE_HOST='mysql-11', SOURCE_PORT=3306, "+
