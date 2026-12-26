@@ -1,6 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lrj.trade.refund.mapper.RefundMapper">
+  <select id="allocations" resultType="com.lrj.trade.refund.model.AllocationRow" useCache="false">
+    SELECT i.component_key AS componentKey,i.order_item_id AS itemId,i.quantity,i.amount,
+      b.refunded_amount AS refundedAmount,b.allocation_quantity AS previousQuantity,
+      i.evidence_version AS evidenceVersion,i.reversal_minor AS reversalMinor
+    FROM tc_refund_item i JOIN tc_refund_component_budget b
+      ON b.tenant_id=i.tenant_id AND b.order_id=i.order_id AND b.component_key=i.component_key
+    WHERE i.tenant_id=#{tenant} AND i.refund_id=#{refund} ORDER BY i.component_key
+  </select>
+  <update id="advanceQuantity">
+    UPDATE tc_refund_component_budget SET allocation_quantity=#{quantity,jdbcType=BIGINT}
+    WHERE tenant_id=#{tenant} AND order_id=#{order} AND component_key=#{key} AND allocation_quantity=#{previous}
+  </update>
+  <update id="sealAllocation">
+    UPDATE tc_refund_item SET evidence_version=#{version},reversal_minor=#{reversal,jdbcType=BIGINT}
+    WHERE tenant_id=#{tenant} AND refund_id=#{refund} AND component_key=#{key} AND evidence_version IS NULL
+  </update>
   <resultMap id="RefundQueueItem" type="com.lrj.trade.refund.model.RefundQueueItem" autoMapping="false"><constructor>
     <arg column="id" javaType="java.lang.String"/>
     <arg column="refund_no" javaType="java.lang.String"/>

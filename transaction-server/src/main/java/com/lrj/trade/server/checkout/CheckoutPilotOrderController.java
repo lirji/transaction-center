@@ -1,6 +1,8 @@
 package com.lrj.trade.server.checkout;
 
 import com.lrj.trade.core.Actor;
+import com.lrj.trade.core.Commands;
+import com.lrj.trade.order.OrderService;
 import com.lrj.trade.core.TradeException;
 import com.lrj.trade.order.model.OrderView;
 import com.lrj.trade.order.model.ShippingAddress;
@@ -28,9 +30,14 @@ public class CheckoutPilotOrderController {
     public static final String EVIDENCE_PATH = CheckoutPilotQuoteController.PATH + "/{reference}/order-evidence";
     private final ObjectProvider<CheckoutPilotOrderService> orders;
     private final CheckoutPilotQuoteService quotes;
+    private final Commands commands;
+    private final OrderService history;
 
     /** 订单金额和身份只从服务端证据及认证上下文读取。 */
-    public CheckoutPilotOrderController(ObjectProvider<CheckoutPilotOrderService> orders, CheckoutPilotQuoteService quotes) {
+    public CheckoutPilotOrderController(ObjectProvider<CheckoutPilotOrderService> orders, CheckoutPilotQuoteService quotes,
+            Commands commands, OrderService history) {
+        this.commands = commands;
+        this.history = history;
         this.orders = orders;
         this.quotes = quotes;
     }
@@ -48,7 +55,15 @@ public class CheckoutPilotOrderController {
             }
         }
         var service = orders.getIfAvailable();
-        if (service == null) throw new TradeException("NOT_FOUND", "试点原生下单未启用");
+        if (service == null) {
+            // 暂停新增时仍允许提交成功但丢失响应的买家按原键取回订单，绝不重新建单。
+            var buyer = actor(jwt);
+            quotes.requireBuyerTenant(buyer);
+            String hash = CheckoutPilotOrderService.requestHash(buyer, body.tradeQuoteRef(), warehouse, body.address());
+            String number = commands.completed(buyer, CheckoutPilotOrderService.OPERATION, key, hash);
+            if (number == null) throw new TradeException("NOT_FOUND", "试点原生下单未启用");
+            return history.read(buyer, number);
+        }
         return service.create(actor(jwt), key, body.tradeQuoteRef(), warehouse, body.address());
     }
 

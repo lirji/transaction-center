@@ -11,6 +11,11 @@ public interface OrderRefundPort {
     Snapshot lockTrusted(long tenant,long order);
     /** 同事务更新资金展示状态及证据版本，不改变履约、首单或库存。 */
     Change recordRefundChange(long tenant,long order,long refundedAmount);
+    /** 已授权的试点签价行，仅在原订单事务内读取，旧单无配对不推算。 */
+    List<PricedItem> pricedItems(long tenant,long order);
+    /** 只传递退款冲正所需的不可变金额和原始归属。 */
+    record PricedItem(long itemId,String lineKey,long quantity,long unitPrice,long discount,
+                      String reference,String application,String campaign,String funder,String allocationVersion,String callerKey) {}
     /** 锁内成功推进后的订单身份和证据版本，不是退款申请或会员版本。 */
     record Change(String orderId,String memberId,long evidenceVersion) {}
     /** 冻结订单和明细快照，不暴露地址或库存内部操作键。 */

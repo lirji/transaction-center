@@ -26,7 +26,7 @@ import tools.jackson.databind.ObjectMapper;
 @ConditionalOnProperty(name = {"trade.checkout-pilot.enabled", "trade.checkout-pilot.freeze-enabled",
     "trade.checkout-pilot.order-enabled", "trade.checkout-pilot.funding-enabled"}, havingValue = "true")
 public class CheckoutPilotOrderService {
-    private static final String OPERATION = "checkout-pilot.order";
+    static final String OPERATION = "checkout-pilot.order";
     private static final String OWNER_SCOPE = "commerce-checkout-owner-v1";
     private static final String IDENTIFIER = "[A-Za-z0-9_.:@/-]{1,64}";
     private static final int MAX_BUYERS = 1000;
@@ -83,8 +83,7 @@ public class CheckoutPilotOrderService {
         Checks.text(key, 128);
         if (warehouse != null) Checks.positive(warehouse);
         long tenant = actor.tenantId();
-        var hash = Checks.hash(actor.key(), reference, warehouse, address == null ? null : address.recipient(),
-            address == null ? null : address.phone(), address == null ? null : address.address());
+        var hash = requestHash(actor, reference, warehouse, address);
         String completed = commands.completed(actor, OPERATION, key, hash);
         if (completed != null) return orders.read(actor, completed);
         var row = mapper.findByReference(tenant, reference)
@@ -118,11 +117,29 @@ public class CheckoutPilotOrderService {
             }
             var order = orders.createCheckout(actor, price, warehouse, address, nativeMerchant);
             var binding = new NativeBinding(reference, Long.parseLong(order.orderId()), hash, frozen.proofHash(),
-                clock.instant().truncatedTo(ChronoUnit.MILLIS), basket.campaign(), basket.funder(), source.eligibleSkuId());
+                clock.instant().truncatedTo(ChronoUnit.MILLIS), basket.campaign(), basket.funder(), source.eligibleSkuId(), quotes.callerKey());
             if (mapper.bindOrder(tenant, binding) != 1) throw invalid();
+            // 按实际原生 SKU 绑定，禁止在退款阶段使用可能已轮换的商品配对。
+            if (order.items().size() != basket.lines().size()) throw invalid();
+            for (var sourceLine : basket.lines()) {
+                long sku = skuLinks.get(sourceLine.commerceSkuId()).tradeSkuId();
+                var item = order.items().stream().filter(i -> i.skuId().equals(Long.toString(sku)))
+                    .findFirst().orElseThrow(CheckoutPilotOrderService::invalid);
+                if (item.quantity() != sourceLine.quantity() || item.payableAmount() != sourceLine.payable()
+                        || item.unitPrice() != sourceLine.unitPrice()
+                        || mapper.bindLine(tenant, binding.orderId(), Long.parseLong(item.itemId()), sourceLine.commerceSkuId()) != 1) {
+                    throw invalid();
+                }
+            }
             return order.orderNo();
         });
         return orders.read(actor, number);
+    }
+
+    /** 暂停新增与正常下单必须使用同一份完整参数摘要。 */
+    static String requestHash(Actor actor, String reference, Long warehouse, ShippingAddress address) {
+        return Checks.hash(actor.key(), reference, warehouse, address == null ? null : address.recipient(),
+            address == null ? null : address.phone(), address == null ? null : address.address());
     }
 
     private static String replay(CheckoutPilotQuoteMapper.BoundOrder bound, String hash) {

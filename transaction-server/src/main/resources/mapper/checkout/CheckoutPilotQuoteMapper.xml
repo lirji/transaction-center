@@ -33,15 +33,19 @@
     </select>
     <select id="authorized" useCache="false" resultType="_boolean">
         SELECT EXISTS(SELECT 1 FROM tc_checkout_pilot_authority
-            WHERE tenant_id=#{tenant} AND quote_ref=#{reference} AND authority='TRADE'
+            WHERE tenant_id=#{tenant} AND quote_ref=#{reference} AND authority='TRADE' AND allocation_version='QUANTITY_V1'
               AND commerce_tenant=#{source.commerceTenantId} AND commerce_quote_id=#{source.commerceQuoteId}
               AND merchant_id=#{source.merchantId} AND store_id=#{source.storeId} AND scope_version=#{source.scopeVersion}
             FOR SHARE)
     </select>
+    <insert id="bindLine">
+        INSERT INTO tc_checkout_pilot_line(tenant_id,order_id,order_item_id,commerce_sku)
+        VALUES(#{tenant},#{order},#{item},#{sku})
+    </insert>
     <update id="bindOrder">
         UPDATE tc_checkout_pilot_quote_ref SET native_order_id=#{binding.orderId}, order_request_hash=#{binding.requestHash},
             order_bound_at=#{binding.boundAt},campaign_id=#{binding.campaign},funder_id=#{binding.funder},
-            eligible_sku=#{binding.eligibleSku},allocation_version='QUANTITY_V1'
+            eligible_sku=#{binding.eligibleSku},allocation_version='QUANTITY_V1',allocation_caller=#{binding.callerKey}
         WHERE tenant_id=#{tenant} AND quote_ref=#{binding.quoteRef} AND native_order_id IS NULL
           AND price_proof_hash=#{binding.proofHash} AND price_expires_at &gt; UTC_TIMESTAMP(3)
     </update>

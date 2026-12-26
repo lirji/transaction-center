@@ -153,6 +153,9 @@ public class CheckoutPilotQuoteService {
         }
     }
 
+    /** 原始授权机器摘要仅在交易内部冻结，用于历史分摊二次校验。 */
+    String callerKey() { return scope.callerKey(); }
+
     /** 买家使用原生交易身份，只在配对租户内获取试点引用。 */
     void requireBuyerTenant(Actor caller) {
         if (caller.tenantId() != scope.tenantId()) {

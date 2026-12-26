@@ -73,7 +73,7 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
                 mapper.initializeBudget(actor.tenantId(),orderId,component.key(),item.componentType(),itemId,component.limit(),now);
                 if(mapper.reserveBudget(actor.tenantId(),orderId,component.key(),component.limit(),item.amount(),now)!=1)
                     throw new TradeException("REFUND_COMPONENT_EXCEEDED","累计退款不能超过本组件冻结金额");
-                mapper.insertItem(actor.tenantId(),row.refundId(),orderId,component.key(),item.componentType(),itemId,item.quantity(),item.amount(),now);
+                changed(mapper.insertItem(actor.tenantId(),row.refundId(),orderId,component.key(),item.componentType(),itemId,item.quantity(),item.amount(),now));
             }
             refreshOrder(actor.tenantId(),row,"REFUND_RESERVED");
             recordEffect(actor,REQUEST,row,reason,attempt,null,row.status(),0,0);
@@ -330,6 +330,10 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
         if(!source.disposition().equals("NORMAL")) return;
         var change=orders.recordRefundChange(tenant,row.orderId(),source.refundedAmount());
         if(!change.orderId().equals(source.orderId())) throw new TradeException("STATE_CONFLICT","退款与订单证据归属不一致");
+        // 双事件共用一个已提交的退款版本。预占、失败释放、异常收款补偿均不生成冲正。
+        if ("REFUND_SUCCEEDED".equals(reason)) {
+            RefundAllocations.seal(mapper,orders,tenant,row,change.evidenceVersion());
+        }
         var data=new RefundEvidenceEvent.Data(change.orderId(),change.memberId(),row.refundNo(),row.amount(),source.amount(),
             source.refundedAmount(),source.reservedAmount(),source.amount()-source.refundedAmount(),
             source.amount()-source.refundedAmount()-source.reservedAmount(),source.currency(),change.evidenceVersion(),reason);

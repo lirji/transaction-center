@@ -7,6 +7,14 @@ import org.apache.ibatis.annotations.*;
 /** 退款应用自己的持久化接口，所有SQL位于XML且显式限定租户。 */
 @Mapper
 public interface RefundMapper {
+    /** 读取当前退款的商品金额、组件累计及历史分摊，不重新查询活动。 */
+    List<AllocationRow> allocations(@Param("tenant") long tenant,@Param("refund") long refund);
+    /** 在成功事务内更新累计可分摊数量，无签收规则时保留空值。 */
+    int advanceQuantity(@Param("tenant") long tenant,@Param("order") long order,@Param("key") String key,
+                        @Param("previous") long previous,@Param("quantity") Long quantity);
+    /** 成功证据只写一次，冲正分为空表示需人工核对。 */
+    int sealAllocation(@Param("tenant") long tenant,@Param("refund") long refund,@Param("key") String key,
+                       @Param("version") long version,@Param("reversal") Long reversal);
     /** 使用租户/状态/主键复合索引有界查询，禁止跨租户后台扫描。 */
     List<RefundQueueItem> listQueue(@Param("tenant") long tenant,@Param("status") String status,@Param("after") long after,@Param("limit") int limit);
     /** 当前已提交非终态申请按主键分页，用于滚动升级收尾补漏。 */

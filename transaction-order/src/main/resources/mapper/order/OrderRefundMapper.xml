@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lrj.trade.order.mapper.OrderRefundMapper">
+  <select id="pricedItems" resultType="com.lrj.trade.order.OrderRefundPort$PricedItem" useCache="false">
+    SELECT i.id AS itemId,l.commerce_sku AS lineKey,i.quantity,i.unit_price AS unitPrice,i.discount_amount AS discount,
+      q.quote_ref AS reference,q.funding_application_id AS application,q.campaign_id AS campaign,
+      q.funder_id AS funder,q.allocation_version AS allocationVersion,q.allocation_caller AS callerKey
+    FROM tc_checkout_pilot_quote_ref q
+    JOIN tc_checkout_pilot_line l ON l.tenant_id=q.tenant_id AND l.order_id=q.native_order_id
+    JOIN tc_order_item i ON i.tenant_id=l.tenant_id AND i.order_id=l.order_id AND i.id=l.order_item_id
+    WHERE q.tenant_id=#{tenant} AND q.native_order_id=#{order}
+      AND q.funding_receipt_hash IS NOT NULL AND q.allocation_version IS NOT NULL
+    ORDER BY i.id
+  </select>
   <resultMap id="charges" type="com.lrj.trade.order.OrderRefundPort$Charges"><constructor>
     <arg column="freight_amount" javaType="_long"/><arg column="tax_amount" javaType="_long"/>
   </constructor></resultMap>

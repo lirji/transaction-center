@@ -42,6 +42,11 @@ public class OrderRefundService implements OrderRefundPort {
             throw new TradeException("VERSION_CONFLICT","订单退款证据版本改变");
         return new Change(row.orderId(),row.memberId(),row.version()+1);
     }
+    /** 商城行映射与金额均来自下单事务，与当前试点开关无关。 */
+    @Override public java.util.List<PricedItem> pricedItems(long tenant,long order) {
+        return refunds.pricedItems(tenant,order);
+    }
+
     private OrderHeader lock(long tenant,long order) {
         Checks.positive(tenant); Checks.positive(order);
         return orders.lockPaymentOrder(tenant,order).stream().findFirst().orElseThrow(()->new TradeException("NOT_FOUND","订单不存在"));
