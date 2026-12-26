@@ -7,7 +7,35 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+PILOT_DEFAULTS = {
+    'TRADE_CHECKOUT_PILOT_ENABLED': 'false',
+    'TRADE_CHECKOUT_PILOT_FREEZE_ENABLED': 'false',
+    'TRADE_CHECKOUT_PILOT_ORDER_ENABLED': 'false',
+    'TRADE_CHECKOUT_PILOT_FUNDING_ENABLED': 'false',
+    'TRADE_CHECKOUT_PILOT_FUNDING_KEY_ID': '',
+    'TRADE_CHECKOUT_PILOT_FUNDING_PUBLIC_KEY': '',
+    'TRADE_CHECKOUT_PILOT_TENANT_ID': '0',
+    'TRADE_CHECKOUT_PILOT_CALLER_KEY': '',
+    'TRADE_CHECKOUT_PILOT_SCOPE_VERSION': '',
+    'TRADE_CHECKOUT_PILOT_COMMERCE_BASE_URL': '',
+    'TRADE_CHECKOUT_PILOT_COMMERCE_TOKEN': '',
+    'TRADE_CHECKOUT_PILOT_COMMERCE_TENANT': '',
+    'TRADE_CHECKOUT_PILOT_MERCHANT_ID': '',
+    'TRADE_CHECKOUT_PILOT_STORE_ID': '',
+    'TRADE_CHECKOUT_PILOT_SKU_ID': '',
+    'TRADE_CHECKOUT_PILOT_MARKETING_KEY_ID': '',
+    'TRADE_CHECKOUT_PILOT_MARKETING_PUBLIC_KEY': '',
+    'TRADE_CHECKOUT_PILOT_MARKETING_TENANT': '',
+    'TRADE_CHECKOUT_PILOT_MARKETING_ORGANIZATION': '',
+    'TRADE_CHECKOUT_PILOT_MARKETING_SHOP': '',
+    'TRADE_CHECKOUT_PILOT_MARKETING_CAMPAIGN': '',
+    'TRADE_CHECKOUT_PILOT_MARKETING_FUNDER': '',
+    'TRADE_CHECKOUT_PILOT_NATIVE_MERCHANT_NO': '',
+    'TRADE_CHECKOUT_PILOT_MEMBER_LINKS': '',
+    'TRADE_CHECKOUT_PILOT_SKU_LINKS': '',
+}
 DEFAULTS = {
+    **PILOT_DEFAULTS,
     'TRADE_WORKER_GUARDED_TENANT': '0',
     'TRADE_ADMIN_EVIDENCE_ENABLED': 'false', 'TRADE_ADMIN_QUERY_CONCURRENCY': '4',
     'TRADE_ADMIN_QUERY_TENANT_CONCURRENCY': '2', 'TRADE_ADMIN_QUERY_TENANT_RATE': '20',
@@ -54,6 +82,8 @@ def main():
         assert custom['trade-worker']['environment'][key] == 'false', key
     for key in ['TRADE_WORKER_ENABLED', 'TRADE_OUTBOX_ENABLED', 'TRADE_OUTBOX_MAINTENANCE_ENABLED']:
         assert custom['trade-api']['environment'][key] == 'false', key
+    for key, value in PILOT_DEFAULTS.items():
+        assert custom['trade-worker']['environment'][key] == value, key
     assert custom['trade-worker']['environment']['TRADE_BIND'] == '127.0.0.1'
     assert not custom['trade-worker'].get('ports')
     assert resolve({'TRADE_ADMIN_QUERY_CONCURRENCY': '0'})['services']['trade-api']['environment']['TRADE_ADMIN_QUERY_CONCURRENCY'] == '0'
