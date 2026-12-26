@@ -1,3 +1,4 @@
+import { ColumnNavigation } from './ColumnNavigation'
 import type { ComponentPropsWithoutRef } from 'react'
 import { cloneElement, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactElement, type ReactNode, type TableHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
@@ -143,6 +144,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   }
 
   const content = (
+    <>
     <div ref={scroller} className={`table-scroll ${tools ? 'table-scroll-managed' : ''}`} role="region" aria-label={label} tabIndex={0}
       onClickCapture={(event) => {
         if (event.target instanceof Element && event.target.closest('a[href]')) rememberListScroll(`${scrollKey}:window`)
@@ -158,6 +160,8 @@ export function DataTable({ label, className = '', children, tools = true, onRef
         {applyHiddenColumns(children, hidden)}
       </table>
     </div>
+    <ColumnNavigation target={scroller} label={label} />
+    </>
   )
 
   return (
