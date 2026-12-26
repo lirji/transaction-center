@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ImageOff, Upload } from 'lucide-react'
@@ -157,6 +158,8 @@ export function ProductImageEditor({ product, close }: {
   const [imageUrl, setImageUrl] = useState(product.imageUrl ?? '')
   const [error, setError] = useState('')
   const client = useQueryClient()
+  const draft = useDraftGuard('展示图修改', imageUrl !== (product.imageUrl ?? ''))
+  function cancel() { draft.request(close) }
   const save = useMutation({
     mutationFn: (value: string | null) => api.saveProductImage(product.productId, { version: product.version, imageUrl: value }),
     onSuccess: async () => {
@@ -176,7 +179,8 @@ export function ProductImageEditor({ product, close }: {
     save.mutate(value || null)
   }
   return <Modal title="编辑商品展示图" description="使用可访问的 HTTPS 图片地址。地址留空将清除当前图片。"
-    onClose={close} pending={save.isPending}>
+    onClose={cancel} pending={save.isPending}>
+    {draft.dialog}
     <form className="modal-form-grid" onSubmit={submit}>
       <MutationBanner error={save.error} />
       <Field label="HTTPS 图片地址" error={error}>
@@ -184,7 +188,7 @@ export function ProductImageEditor({ product, close }: {
       </Field>
       {product.imageUrl && <div className="queue-actions"><ProductThumbnail url={product.imageUrl} /><span>当前展示图</span></div>}
       <footer className="modal-actions">
-        <Button onClick={close} disabled={save.isPending}>取消</Button>
+        <Button onClick={cancel} disabled={save.isPending}>取消</Button>
         <Button tone="primary" type="submit" loading={save.isPending}>保存展示图</Button>
       </footer>
     </form>

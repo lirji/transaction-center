@@ -37,6 +37,13 @@ describe('ReturnsPage', () => {
     for (const id of ['RT-A', 'RT-B']) {
       fireEvent.change(input, { target: { value: id } })
       await user.click(screen.getByRole('button', { name: '读取' }))
+      if (id === 'RT-B') {
+        await user.click(screen.getByRole('button', { name: '继续编辑' }))
+        expect(screen.getByLabelText('验收凭证')).toHaveValue('proof-RT-A')
+        expect(screen.getByLabelText('回库数量')).toHaveValue('2')
+        await user.click(screen.getByRole('button', { name: '读取' }))
+        await user.click(screen.getByRole('button', { name: '放弃修改' }))
+      }
       await screen.findByText('ORDER-' + id)
       expect(screen.getByLabelText('验收凭证')).toHaveValue('')
       expect(screen.getByLabelText('回库数量')).toHaveValue('0')
