@@ -82,12 +82,16 @@ public class InventoryService implements InventoryTradingPort {
             return ledger(actor,warehouse,sku,"ADJUST",delta,0,0,delta,reason);
         });
     }
-    /** 供未来订单本地事务调用；不暴露公共HTTP接口，稳定键必须来自订单明细。 */
+    /** 同一事务的订单预检和实际预占共用许可，独立预占仍在幂等命令内部准入。 */
+    @Override public void admitReservation(Actor actor,long warehouse,long sku) {
+        admission.acquire(actor.tenantId(),warehouse,sku);
+    }
+    /** 稳定键来自订单明细，许可不能替代数据库可售量条件更新。 */
     public String reserve(Actor actor,String reservationKey,long warehouse,long sku,long quantity) {
         Checks.positive(warehouse); Checks.positive(sku); Checks.positive(quantity);
         if(quantity>1_000_000_000L) throw new TradeException("INVALID_ARGUMENT","预占数量超限");
         return commands.run(actor,"inventory.reserve",reservationKey,Checks.hash(warehouse,sku,quantity),()->{
-            admission.acquire(actor.tenantId(),warehouse,sku);
+            admitReservation(actor,warehouse,sku);
             catalog.requireSku(actor.tenantId(),sku,true);
             if(mapper.reserveBalance(quantity,quantity,actor.tenantId(),warehouse,sku,quantity)!=1)
                 throw new TradeException("INSUFFICIENT_STOCK","可售库存不足");

@@ -122,6 +122,11 @@ public class OrderService implements OrderPaymentPort {
         var now=clock.instant().truncatedTo(ChronoUnit.MILLIS);
         // 商户锁等待之后再验证，避免用刚刚过期的报价创建订单。
         if(!now.isBefore(quote.expiresAt())) throw new TradeException("QUOTE_EXPIRED","报价已过期");
+        // 按报价顺序先取齐实物行许可，避免末行繁忙时回滚主单、明细和前序库存流水。
+        for (var item : quote.items()) {
+            if ("PHYSICAL".equals(item.stockType()))
+                inventory.admitReservation(actor,warehouse,Long.parseLong(item.skuId()));
+        }
         boolean free=quote.payableAmount()==0;
         long gross=quote.items().stream().mapToLong(item -> Math.multiplyExact(item.unitPrice(), item.quantity())).reduce(0, Math::addExact);
         String no = null;

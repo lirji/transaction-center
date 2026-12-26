@@ -167,6 +167,10 @@ jobs:
             transaction-server/target/surefire-reports/*.xml
 
   inventory-capacity:
+    outputs:
+      passed: ${{ steps.evidence.outputs.passed }}
+      revision: ${{ steps.evidence.outputs.revision }}
+      run: ${{ steps.evidence.outputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 16
     steps:
@@ -178,6 +182,11 @@ jobs:
           cache: maven
       - name: Measure hot inventory contention and check stock conservation
         run: mvn -B -Dtest=HotInventoryIT -Dsurefire.failIfNoSpecifiedTests=false test > build-hot.log 2>&1
+      - name: Check hot inventory evidence
+        id: evidence
+        run: |
+          test -s transaction-server/target/capacity/hot.json
+          python3 scripts/readiness/payment.py inventory-capacity
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -192,7 +201,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     if: always()
-    needs: [verify, frontend, multi-instance, recovery-drill]
+    needs: [verify, frontend, multi-instance, recovery-drill, inventory-capacity]
     steps:
       - uses: actions/checkout@v4
       - name: Summarize this revision and block incomplete verification

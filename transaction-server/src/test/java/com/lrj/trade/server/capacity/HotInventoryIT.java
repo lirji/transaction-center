@@ -22,6 +22,8 @@ import org.springframework.boot.test.context.*;
 import org.springframework.context.annotation.*;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.*;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.*;
 import org.testcontainers.mysql.MySQLContainer;
 import tools.jackson.databind.json.JsonMapper;
@@ -132,6 +134,49 @@ class HotInventoryIT {
         return new Result(r,no,(System.nanoTime()-start)/1000,probe.statements,probe.insert);
     }
 
+    @Autowired PlatformTransactionManager transactions;
+
+    @Test @Timeout(60)
+    void busyLastSkuSkipsWritesAndAllowsReplayAndRetry() throws Exception {
+        gate.current=new HotSkuAdmission(1,4096);
+        var requests=seed(100,100,2);
+        var first=submit(requests.getFirst());
+        assertNotNull(first.order);
+        assertTrue(first.insert);
+        var next=requests.getLast();
+        long tenant=next.actor.tenantId();
+        var held=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        // 另一笔事务只持有末行许可，确保前一行的许可随拒绝回滚释放。
+        try(var executor=Executors.newSingleThreadExecutor()) {
+            var holder=executor.submit(()->new TransactionTemplate(transactions).executeWithoutResult(tx->{
+                gate.acquire(tenant,next.warehouse,Long.parseLong(next.second));
+                held.countDown();
+                try {assertTrue(release.await(20,TimeUnit.SECONDS));}
+                catch(InterruptedException e) {Thread.currentThread().interrupt();throw new AssertionError(e);}
+            }));
+            try {
+                assertTrue(held.await(10,TimeUnit.SECONDS));
+                assertEquals(first.order,submit(first.request).order);
+                var rejected=submit(next);
+                assertNull(rejected.order);
+                assertFalse(rejected.insert);
+                assertEquals(1,gate.current.trackedKeys());
+                assertEquals(1,gate.current.rejectedCount());
+                assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='order.create' AND request_key=?",
+                    Integer.class,tenant,next.key));
+                verifyStock(tenant,List.of(first));
+            } finally {release.countDown();}
+            holder.get();
+        }
+        assertEquals(0,gate.current.trackedKeys());
+        var retry=submit(next);
+        assertNotNull(retry.order);
+        assertEquals(retry.order,submit(next).order);
+        verifyStock(tenant,List.of(first,retry));
+        assertEquals(0,gate.current.trackedKeys());
+    }
+
     @Test @Timeout(900)
     void hotInventoryMatrix() throws Exception {
         var rows=new ArrayList<Row>();
@@ -162,6 +207,7 @@ class HotInventoryIT {
                 var ok=results.stream().filter(r->r.order!=null).sorted(Comparator.comparingLong(Result::micros)).toList();
                 var busy=results.stream().filter(r->r.order==null).toList();
                 assertFalse(ok.isEmpty());
+                assertTrue(busy.stream().noneMatch(Result::insert));
                 assertTrue(ok.stream().allMatch(Result::insert));
                 assertEquals(0,gate.current.trackedKeys());
                 assertEquals(busy.size(),gate.current.rejectedCount());
@@ -175,6 +221,8 @@ class HotInventoryIT {
             }
         }
         assertEquals(36,rows.size());
+        // 防止种子退回单会员，被更早的会员锁串行化而没有实际覆盖热点拒绝。
+        assertTrue(rows.stream().anyMatch(r->r.permits==2 && r.hotPercent==90 && r.busy>0));
         var dir=Files.createDirectories(Path.of("target/capacity"));
         Files.writeString(dir.resolve("hot.json"),JsonMapper.builder().build().writerWithDefaultPrettyPrinter().writeValueAsString(rows));
     }
