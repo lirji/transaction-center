@@ -475,3 +475,22 @@
   .change-summary { padding-inline: 8px; }
   .change-summary > div { gap: 3px; grid-template-columns: minmax(0, 1fr) 38px 16px 50px; font-size: 13px; }
 }
+
+.record-navigation {
+  grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap;
+  gap: 4px; padding: 6px 10px; border-top: 1px solid var(--line);
+  font-size: var(--font-size-table); color: var(--ink-600); font-variant-numeric: tabular-nums;
+}
+.record-navigation span { margin-right: auto; white-space: nowrap; }
+.record-navigation strong { color: var(--accent); }
+.record-navigation button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  min-height: 34px; padding-inline: 8px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--paper); font: inherit; color: var(--accent); cursor: pointer;
+}
+.record-navigation button[aria-disabled=true] { color: var(--ink-600); background: var(--surface); cursor: default; }
+.record-navigation button[aria-disabled=false]:hover { background: var(--accent-soft); }
+@media (max-width: 600px), (pointer: coarse) {
+  .record-navigation button { min-height: 42px; padding-inline: 6px; }
+}
+.table-scroll:has(> .record-list) { scroll-margin-block: calc(var(--topbar-height) + 54px) 60px; }

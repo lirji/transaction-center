@@ -1,5 +1,7 @@
 import { animate } from 'motion/mini'
 import { toast } from 'sonner'
+import { RecordNavigation } from './RecordNavigation'
+import { alignRow, firstVisibleRow } from './rowViewport'
 import { ColumnNavigation } from './ColumnNavigation'
 import type { ComponentPropsWithoutRef } from 'react'
 import { lazy, Suspense, cloneElement, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactElement, type ReactNode, type TableHTMLAttributes } from 'react'
@@ -58,7 +60,7 @@ export function Modal({ title, description, children, onClose, pending, variant 
   const card = useRef<HTMLDialogElement>(null)
   const id = useId()
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = card.current
     if (!dialog) return
     const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -141,6 +143,18 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   const options = useRef<HTMLButtonElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const scroll = useRef(0)
+  const rowAnchor = useRef(0)
+  const aligned = useRef({ index: 0, top: 0 })
+  function rememberRow() {
+    // 末屏剩余行不足以顶齐表头。用户未纵向滚动时，往返视图仍以原记录为准。
+    const node = scroller.current
+    rowAnchor.current = node && node.scrollTop === aligned.current.top ? aligned.current.index : firstVisibleRow(node)
+  }
+  function toggleExpanded() {
+    rememberRow()
+    setSettings(false)
+    setExpanded(value => !value)
+  }
   const sourceColumns = tools ? tableColumns(children) : []
   const readable = tools && canReadRecords(children, sourceColumns)
   const columns = readable ? orderedColumns(sourceColumns, preferences.order) : sourceColumns
@@ -158,7 +172,12 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   useLayoutEffect(() => {
     let left = 0
     try { left = Number(sessionStorage.getItem(scrollKey)) || 0 } catch { /* 允许使用不保存滚动位置的浏览器 */ }
-    if (scroller.current) scroller.current.scrollLeft = left
+    if (scroller.current) {
+      scroller.current.scrollLeft = left
+      alignRow(scroller.current, rowAnchor.current)
+      aligned.current = { index: rowAnchor.current, top: scroller.current.scrollTop }
+      rowAnchor.current = 0
+    }
     scroll.current = left
   }, [scrollKey, expanded, records])
 
@@ -190,7 +209,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
         {applyColumns(children, hidden, columns, widths)}
       </table>}
     </div>
-    {!records && <ColumnNavigation target={scroller} label={label} />}
+    {records ? <RecordNavigation target={scroller} label={label} /> : <ColumnNavigation target={scroller} label={label} />}
     </>
   )
 
@@ -198,7 +217,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
     <div className="table-view">
       {tools && (
         <div className="table-tools" role="group" aria-label={`${label}工具`}>
-          {readable && <Button tone="ghost" className="view-toggle" onClick={() => save({ ...preferences, records: !records })}>
+          {readable && <Button tone="ghost" className="view-toggle" onClick={() => { rememberRow(); save({ ...preferences, records: !records }) }}>
             {records ? <><Rows3 size={15} aria-hidden="true" />表格视图</> : <><PanelsTopLeft size={15} aria-hidden="true" />逐条核对</>}
           </Button>}
           {query && <Button tone="ghost" title="刷新" loading={query.refreshing} onClick={query.refresh}><RefreshCw size={14} aria-hidden="true" /><span>刷新</span></Button>}
@@ -206,7 +225,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
             onClick={() => { setColumnSearch(''); setSettings(!settings) }}><Columns3 size={14} aria-hidden="true" /><span>显示设置</span>
             {hidden.size > 0 && <span className="column-count" aria-label={`已隐藏 ${hidden.size} 列`}>{hidden.size}</span>}
           </button>
-          <Button tone="ghost" title="放大表格" aria-haspopup="dialog" onClick={() => { setSettings(false); setExpanded(true) }}><Expand size={14} aria-hidden="true" /><span>放大表格</span></Button>
+          <Button tone="ghost" title="放大表格" aria-haspopup="dialog" onClick={toggleExpanded}><Expand size={14} aria-hidden="true" /><span>放大表格</span></Button>
           {settings && <FloatingPanel anchor={options} width={348} role="group" label={label + '显示设置'} className="table-settings" onClose={() => setSettings(false)}>
             <div onKeyDown={(event) => {
               if (event.key === 'Escape') {
@@ -219,6 +238,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
                 <strong>{columns.length ? `已显示 ${columns.length - hidden.size} / ${columns.length} 列` : '表格布局'}</strong>
                 <Button data-popup-focus={records || undefined} tone="ghost" onClick={() => {
                   setColumnSearch('')
+                  if (records) rememberRow()
                   save({ hidden: [], compact: false })
                   setSettings(false)
                   options.current?.focus()
@@ -268,7 +288,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
           </FloatingPanel>}
         </div>
       )}
-      {expanded ? <Modal variant="table" title={label} onClose={() => setExpanded(false)}>{content}</Modal> : content}
+      {expanded ? <Modal variant="table" title={label} onClose={toggleExpanded}>{content}</Modal> : content}
     </div>
   )
 }
