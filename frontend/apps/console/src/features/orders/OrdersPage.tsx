@@ -264,7 +264,7 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
           <span>订单号</span>
           <strong><CopyValue value={selectedOrder.businessNo ?? selectedOrder.orderNo} name="订单号" /></strong>
         </div>
-        <dl>
+        <dl key={selectedOrder.orderNo}>
           <div><dt>应付金额</dt><dd>{formatMinor(selectedOrder.payableAmount, selectedOrder.currency)}</dd></div>
           <div><dt>订单状态</dt><dd><Badge tone={statusTone(selectedOrder.status)}>{orderLabels[selectedOrder.status]}</Badge></dd></div>
           <div><dt>资金状态</dt><dd><Badge tone={statusTone(selectedOrder.financialStatus)}>{financialLabels[selectedOrder.financialStatus]}</Badge></dd></div>

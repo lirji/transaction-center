@@ -1,4 +1,4 @@
-import { ReviewNavigation } from '../../components/ReviewNavigation'
+import { ReviewDrawer } from '../../components/ReviewDrawer'
 import { SavedFilters } from '../../components/SavedFilters'
 import { paymentLabels } from './paymentLabels'
 import { NumberedPagePager } from '../../components/NumberedPager'
@@ -6,7 +6,7 @@ import { useNumberedList, pageProjection } from '../../shared/ui/useNumberedList
 import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Badge, Button, Field, Modal, PageHeader, Panel, DataTable, CopyValue } from '../../components/ui'
+import { Badge, Button, Field, PageHeader, Panel, DataTable, CopyValue } from '../../components/ui'
 import { api, type AdminPaymentView } from '../../shared/api/client'
 import { formatMinor, formatMinorAmount } from '../../shared/api/money'
 import { FormValidationError, parseMemberId, parseTimeWindow } from '../../shared/api/validate'
@@ -50,11 +50,10 @@ export function PaymentRows({ rows }: { rows: AdminPaymentView[] }) {
         ))}
       </tbody>
     </DataTable>
-    {selected && <Modal variant="drawer" title={selected.businessNo ?? selected.paymentNo}
-      description="支付速览" onClose={() => setPreview(undefined)}>
-      <div className="drawer-body order-preview">
-        <ReviewNavigation index={index} count={rows.length} select={i => setPreview(rows[i].paymentNo)} />
-        <dl>
+    {selected && <ReviewDrawer title={selected.businessNo ?? selected.paymentNo} description="支付速览"
+      index={index} count={rows.length} select={i => setPreview(rows[i].paymentNo)} close={() => setPreview(undefined)}
+      footer={<Link className="button primary" state={listState}
+        to={`/payments/${encodeURIComponent(selected.paymentNo)}`}>查看完整支付详情</Link>}>
           <div><dt>期望金额</dt><dd>{formatMinor(selected.expectedAmount, selected.currency)}</dd></div>
           <div><dt>支付状态</dt><dd><Badge tone={statusTone(selected.status)}>{paymentLabels[selected.status]}</Badge></dd></div>
           <div><dt>订单号</dt><dd><Link to={`/orders/${encodeURIComponent(selected.orderNo)}`}>{selected.orderBusinessNo ?? selected.orderNo}</Link></dd></div>
@@ -63,11 +62,7 @@ export function PaymentRows({ rows }: { rows: AdminPaymentView[] }) {
             : '—'}</dd></div>
           <div><dt>关闭屏障（北京时间）</dt><dd>{formatBeijingTime(selected.closeFenceAt)}</dd></div>
           <div><dt>更新时间（北京时间）</dt><dd>{formatBeijingTime(selected.updatedAt)}</dd></div>
-        </dl>
-      </div>
-      <footer className="modal-actions drawer-footer"><Link className="button primary" state={listState}
-        to={`/payments/${encodeURIComponent(selected.paymentNo)}`}>查看完整支付详情</Link></footer>
-    </Modal>}
+    </ReviewDrawer>}
     </>
   )
 }

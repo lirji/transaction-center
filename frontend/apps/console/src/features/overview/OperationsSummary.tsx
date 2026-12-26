@@ -6,7 +6,7 @@ import { NumberedPagePager } from '../../components/NumberedPager'
 import { useLocalListPage, useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
 import { usePageSize } from '../../shared/ui/usePageSize'
 import { useEffect, useRef, useState } from 'react'
-import { RefreshCw, ArrowUpRight, ArrowRight, BarChart3, CalendarDays, ChevronDown, ShoppingBag, Wallet, Receipt, CreditCard } from 'lucide-react'
+import { GitCompareArrows, RefreshCw, ArrowUpRight, ArrowRight, BarChart3, CalendarDays, ChevronDown, ShoppingBag, Wallet, Receipt, CreditCard } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Field, Panel, StateBanner, DataTable } from '../../components/ui'
@@ -32,6 +32,17 @@ function displayAmount(amount: string | number | bigint) {
   return integerFormat.format(BigInt(amount))
 }
 
+function YesterdayDelta({ current, previous }: { current: string | number; previous?: string | number }) {
+  if (previous === undefined) return null
+  const delta = BigInt(current) - BigInt(previous)
+  const format = (value: bigint) => typeof current === 'string'
+    ? displayYuan(value.toString()) + ' 元' : displayAmount(value) + ' 单'
+  return <small className="yesterday-delta">
+    昨日同期 {format(BigInt(previous))}
+    <b>{delta === 0n ? '持平' : (delta > 0n ? '增加 ' : '减少 ') + format(delta > 0n ? delta : -delta)}</b>
+  </small>
+}
+
 export function TodaySummary({ enabled }: { enabled: boolean }) {
   const [trend, setTrend] = useState(false)
   const today = beijingRange('today')
@@ -42,6 +53,26 @@ export function TodaySummary({ enabled }: { enabled: boolean }) {
     enabled,
     retry: false,
   })
+  const [compare, setCompare] = useState(false)
+  // 今日汇总按全天查询，昨日只取截至服务端读取时刻的等长区间。
+  const observed = Date.parse(query.data?.observedAt ?? '')
+  const start = Date.parse(range.createdFrom)
+  const comparable = observed > start && observed < Date.parse(range.createdTo)
+  const yesterday = comparable ? {
+    currency: range.currency,
+    createdFrom: new Date(start - 86400000).toISOString(),
+    createdTo: new Date(observed - 86400000).toISOString(),
+  } : undefined
+  const prior = useQuery({
+    queryKey: ['operations-summary', yesterday],
+    queryFn: ({ signal }) => api.operationsSummary(yesterday!, signal),
+    enabled: enabled && compare && query.isSuccess && comparable,
+    retry: false,
+  })
+  const baseline = compare && prior.isSuccess ? prior.data : undefined
+  const wide = [query.data, baseline].some(row => row && [
+    displayYuan(row.orderPayable), displayYuan(row.netReceipt), formatInteger(row.orderCount), formatInteger(row.paidOrderCount),
+  ].some(value => value.length > 12))
   const analysis = '/analytics?' + new URLSearchParams({ ...range, view: 'explore' })
   const orders = '/orders?' + new URLSearchParams({ ...range, sort: 'CREATED_DESC' })
   return <Panel className="today-summary">
@@ -51,6 +82,9 @@ export function TodaySummary({ enabled }: { enabled: boolean }) {
         <Button tone="ghost" aria-label="刷新今日经营" disabled={!enabled} loading={query.isFetching} onClick={() => void query.refetch()}>
           {!query.isFetching && <RefreshCw size={15} aria-hidden="true" />}
         </Button>
+        <Button tone="ghost" aria-pressed={compare} disabled={!query.isSuccess} onClick={() => setCompare(!compare)}>
+          <GitCompareArrows size={16} aria-hidden="true" />昨日同期
+        </Button>
         <Button tone="ghost" aria-expanded={trend} onClick={() => setTrend(!trend)}>
           <BarChart3 size={16} aria-hidden="true" />{trend ? '收起趋势' : '近 7 天趋势'}
         </Button>
@@ -59,15 +93,26 @@ export function TodaySummary({ enabled }: { enabled: boolean }) {
     </div>
     {enabled ? <QueryGate query={query} emptyTitle="暂无今日汇总" emptyDetail="请在经营分析中核对统计期间。">
       {(result) => <>
-        <div className="today-metrics">
+        {compare && <div className="comparison-context" role="status">
+          {!yesterday ? '读取时间不在今日有效区间，请刷新今日经营。'
+            : prior.isError ? <>昨日同期读取失败<Button tone="ghost" loading={prior.isFetching} onClick={() => void prior.refetch()}>重试同期</Button></>
+            : baseline ? <>对比昨日 00:00 至 {formatBeijingInput(observed).slice(11, 19)}（北京时间）
+              <Link to={'/analytics?' + new URLSearchParams({ ...yesterday, view: 'explore' })}>查看昨日同期明细</Link></>
+            : '正在读取昨日同期…'}
+        </div>}
+        <div className={wide ? 'today-metrics wide-values' : 'today-metrics'}>
           <Link to={orders}><span><ShoppingBag />新建订单<ArrowUpRight /></span>
-            <strong>{formatInteger(result.orderCount)} <small>单</small></strong></Link>
+            <strong>{formatInteger(result.orderCount)} <small>单</small></strong>
+            <YesterdayDelta current={result.orderCount} previous={baseline?.orderCount} /></Link>
           <Link to={orders}><span><Receipt />创建应付额<ArrowUpRight /></span>
-            <strong>{displayYuan(result.orderPayable)} <small>元</small></strong></Link>
+            <strong>{displayYuan(result.orderPayable)} <small>元</small></strong>
+            <YesterdayDelta current={result.orderPayable} previous={baseline?.orderPayable} /></Link>
           <Link to={analysis}><span><CreditCard />确认付费订单<ArrowUpRight /></span>
-            <strong>{formatInteger(result.paidOrderCount)} <small>单</small></strong></Link>
+            <strong>{formatInteger(result.paidOrderCount)} <small>单</small></strong>
+            <YesterdayDelta current={result.paidOrderCount} previous={baseline?.paidOrderCount} /></Link>
           <Link to={analysis}><span><Wallet />净收款<ArrowUpRight /></span>
-            <strong>{displayYuan(result.netReceipt)} <small>元</small></strong></Link>
+            <strong>{displayYuan(result.netReceipt)} <small>元</small></strong>
+            <YesterdayDelta current={result.netReceipt} previous={baseline?.netReceipt} /></Link>
         </div>
         <small className="read-time">读取于 {formatBeijingTime(result.observedAt)}（北京时间）</small>
       </>}

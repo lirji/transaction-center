@@ -55,13 +55,13 @@ export function ReceiptRows({ rows }: { rows: AdminReceiptView[] }) {
       description="实收摘要" onClose={() => setPreview(undefined)}>
       <div className="drawer-body">
         <ReviewNavigation index={index} count={rows.length} select={i => setPreview(rows[i].receiptNo)} />
-        <dl className="summary-fields">
+        <dl key={selected.receiptNo} className="summary-fields">
           <div><dt>实收金额</dt><dd className="summary-amount">{formatMinor(selected.amount, selected.currency)}</dd></div>
           <div><dt>实收分类</dt><dd><Badge tone={selected.disposition === NORMAL_RECEIPT ? 'good' : 'warn'}>{dispositionLabels[selected.disposition]}</Badge></dd></div>
           <div><dt>已退金额</dt><dd>{formatMinor(selected.refundedAmount, selected.currency)}</dd></div>
           <div><dt>退款预占</dt><dd>{formatMinor(selected.refundReservedAmount, selected.currency)}</dd></div>
         </dl>
-        <dl className="kv detail-meta">
+        <dl key={selected.receiptNo + "-meta"} className="kv detail-meta">
           <dt>渠道</dt><dd>{selected.channelCode}</dd>
           <dt>渠道支付时间（北京时间）</dt><dd>{formatBeijingTime(selected.providerPaidAt)}</dd>
           <dt>确认时间（北京时间）</dt><dd>{formatBeijingTime(selected.confirmedAt)}</dd>
