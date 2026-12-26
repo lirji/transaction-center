@@ -612,6 +612,84 @@ test.describe('transaction console', () => {
     await expect(expand).toBeFocused()
   })
 
+  test('逐条核对返回定位原订单，浏览器后退定位最近点击的另一单', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 740 })
+    const rows = Array.from({ length: 20 }, (_, i) => ({ ...order, orderId: String(i + 1), orderNo: 'ORD-' + (i + 1) }))
+    await page.route('**/admin/orders?**', route => route.fulfill({ json: {
+      items: rows, nextAfter: null, hasMore: false, observedAt: order.updatedAt,
+    } }))
+    await page.route('**/admin/orders/ORD-*', route => route.fulfill({ json: {
+      ...rows.find(row => route.request().url().endsWith('/' + row.orderNo)),
+      observedAt: order.updatedAt, items: [], fulfillment: null,
+    } }))
+    await page.goto('/orders?status=PAID')
+    await page.getByRole('button', { name: '逐条核对' }).click()
+    const link = (name: string) => page.getByRole('link', { name, exact: true })
+    await link('ORD-15').click()
+    await link('返回订单列表').click()
+    await expect(link('ORD-15')).toBeFocused()
+    await expect(link('ORD-15')).toBeInViewport({ ratio: 1 })
+    await expect(page.locator('#order-row-ORD-15')).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: test.info().outputPath('return-record.png') })
+    await link('ORD-9').click()
+    await expect(page.getByRole('heading', { name: 'ORD-9' })).toBeVisible()
+    await page.goBack()
+    await expect(link('ORD-9')).toBeFocused()
+    await expect(link('ORD-9')).toBeInViewport({ ratio: 1 })
+    await page.getByRole('button', { name: '速览订单 ORD-12', exact: true }).click()
+    await link('打开完整详情').click()
+    await link('返回订单列表').click()
+    await expect(page.getByRole('dialog', { name: '订单速览' })).toContainText('ORD-12')
+    await page.keyboard.press('Escape')
+    await expect(link('ORD-12')).toBeFocused()
+    await expect(link('ORD-12')).toBeInViewport({ ratio: 1 })
+    await expect(page).toHaveURL(/status=PAID$/)
+  })
+
+  test('面包屑返回表格时按订单识别，刷新详情后列表可重排', async ({ page }) => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ ...order, orderNo: 'ORD-' + (i + 1), orderId: String(i + 1) }))
+    let reverse = false
+    await page.route('**/admin/orders?**', route => route.fulfill({ json: {
+      items: reverse ? [...rows].reverse() : rows, nextAfter: null, hasMore: false, observedAt: order.updatedAt,
+    } }))
+    await page.route('**/admin/orders/ORD-3', route => route.fulfill({ json: {
+      ...rows[2], observedAt: order.updatedAt, items: [], fulfillment: null,
+    } }))
+    await page.goto('/orders?status=PAID')
+    const target = page.getByRole('link', { name: 'ORD-3', exact: true })
+    await target.click()
+    await expect(page.getByRole('heading', { name: 'ORD-3' })).toBeVisible()
+    reverse = true
+    await page.reload()
+    await page.getByRole('navigation', { name: '当前位置' }).getByRole('link', { name: '订单' }).click()
+    await expect(target).toBeFocused()
+    await expect(target).toBeInViewport({ ratio: 1 })
+    await expect(page).toHaveURL(/status=PAID$/)
+    await page.screenshot({ path: test.info().outputPath('return-table.png') })
+  })
+
+  test('订单详情失败仍能返回，原记录已移出结果时不选中其他订单', async ({ page }) => {
+    let removed = false
+    await page.route('**/admin/orders?**', route => route.fulfill({ json: {
+      items: [removed ? { ...order, orderNo: 'ORD-2', orderId: '2' } : order],
+      nextAfter: null, hasMore: false, observedAt: order.updatedAt,
+    } }))
+    await page.route('**/admin/orders/ORD-1', route => {
+      removed = true
+      return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: '订单不存在', retryable: false } })
+    })
+    await page.goto('/orders?status=PAID')
+    await page.getByRole('link', { name: 'ORD-1' }).click()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('alert')).toBeVisible()
+    await page.getByRole('link', { name: '返回订单列表' }).click()
+    await expect(page).toHaveURL(/status=PAID$/)
+    await expect(page.getByRole('link', { name: 'ORD-2' })).toBeVisible()
+    await expect(page.getByRole('region', { name: '订单列表' })).toBeFocused()
+    await expect(page.getByRole('link', { name: 'ORD-2' })).not.toBeFocused()
+  })
+
   test('逐条核对在本页翻屏，表格和放大视图保留当前记录', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 740 })
     let reads = 0
@@ -862,6 +940,22 @@ test.describe('transaction console', () => {
     await expect(openPreview).toBeFocused()
   })
 
+  test('同一订单有多条日志时返回原日志入口', async ({ page }) => {
+    const items = ['E12', 'E11'].map(id => ({
+      id, occurredAt: '2026-09-08T00:00:00Z', resourceType: 'ORDER', resourceId: 'ORD-1',
+      action: 'order.create', actorId: 'a'.repeat(64), result: 'RECORDED', traceId: 'b'.repeat(32), errorCode: null,
+    }))
+    await page.route('**/admin/operation-audits**', route => route.fulfill({ json: { items, nextCursor: null } }))
+    await page.route('**/admin/orders/ORD-1', route => route.fulfill({ json: {
+      ...order, observedAt: order.updatedAt, items: [], fulfillment: null,
+    } }))
+    await page.goto('/operation-logs')
+    const links = page.getByRole('link', { name: 'ORD-1' })
+    await links.nth(1).click()
+    await page.getByRole('link', { name: '返回操作日志' }).click()
+    await expect(links.nth(1)).toBeFocused()
+  })
+
   for (const width of [1440, 390]) {
     test(`opens and filters the operation log at ${width}px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 900 })
@@ -1045,6 +1139,7 @@ test('product dialogs keep draft input on failure and return to the original lis
   await expect(page.getByRole('button', { name: '编辑', exact: true })).toBeFocused()
   await page.getByRole('link', { name: '返回列表' }).click()
   await expect(page).toHaveURL(/\/products\?status=DRAFT$/)
+  await expect(product).toBeFocused()
 })
 
 test('keeps advanced order filters visible in the applied count and clears the cursor', async ({ page }, testInfo) => {

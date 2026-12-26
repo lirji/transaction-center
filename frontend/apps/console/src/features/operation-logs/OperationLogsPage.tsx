@@ -100,7 +100,7 @@ function OperationRows({ rows }: { rows: OperationAuditEntry[] }) {
       </thead>
       <tbody>
         {rows.map((row) => (
-          <tr key={row.id} className={current === row || (!current && state?.auditRow === row.id) ? 'selected-order' : undefined}>
+          <tr key={row.id} id={`audit-row-${row.id}`} className={current === row || (!current && state?.auditRow === row.id) ? 'selected-order' : undefined}>
             <td className="time-cell">{formatBeijingTime(row.occurredAt)}</td>
             <td>{resourceLabels[row.resourceType] ?? row.resourceType}</td>
             <td><ResourceReference row={row} /></td>

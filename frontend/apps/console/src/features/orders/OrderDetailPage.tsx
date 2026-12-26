@@ -64,11 +64,17 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
     retry: false,
     enabled: Boolean(orderNo),
   })
-  if (detail.isLoading) {
-    return <div className="workspace"><StateBanner tone="loading" title="正在读取订单" detail="正在读取订单摘要及商品明细。" /></div>
-  }
-  if (detail.isError || !detail.data) {
-    return <div className="workspace"><AuditReturn /><QueryError query={detail} /></div>
+  const returnLink = <Link className="button secondary" to={{ pathname: listPath, search: listSearch }}
+    state={{ returnedOrder: orderNo, orderPreview: location.state?.orderPreview, returnPath: location.pathname,
+      restoreListScroll: typeof location.state?.ordersSearch === 'string' }}>返回订单列表</Link>
+  if (detail.isLoading || detail.isError || !detail.data) {
+    return <div className="workspace">
+      <PageHeader title="订单详情" description="核对订单状态、冻结商品与关联交易。"
+        actions={<>{returnLink}<AuditReturn /></>} />
+      {detail.isLoading
+        ? <StateBanner tone="loading" title="正在读取订单" detail="正在读取订单摘要及商品明细。" />
+        : <QueryError query={detail} />}
+    </div>
   }
 
   const order = detail.data
@@ -97,9 +103,7 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
               setCopyResult('复制失败，可选中订单号手动复制')
             }
           }}>复制订单号</button>
-          <Link className="button secondary" to={{ pathname: listPath, search: listSearch }}
-            state={{ returnedOrder: order.orderNo, orderPreview: location.state?.orderPreview,
-              restoreListScroll: typeof location.state?.ordersSearch === 'string' }}>返回订单列表</Link>
+          {returnLink}
           <AuditReturn />
           {showFulfill ? <Link className="button primary" to={`/fulfillment?orderNo=${encodeURIComponent(order.orderNo)}`}>声明履约</Link> : null}
         </>}
