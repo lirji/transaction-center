@@ -4,10 +4,10 @@ import { useEffect, type ReactNode } from 'react'
 import { PageHeader, CopyValue } from './ui'
 
 export function AuditReturn() {
-  const { state } = useLocation()
+  const { state, pathname } = useLocation()
   if (typeof state?.fromAudit !== 'string') return null
   return <Link className="button secondary" to={{ pathname: '/operation-logs', search: state.fromAudit }}
-    state={{ restoreListScroll: true, auditRow: state.auditRow, auditPreview: state.auditPreview, channelSearch: state.channelSearch }}><ArrowLeft size={15} aria-hidden="true" />返回操作日志</Link>
+    state={{ restoreListScroll: true, returnPath: pathname, auditRow: state.auditRow, auditPreview: state.auditPreview, channelSearch: state.channelSearch }}><ArrowLeft size={15} aria-hidden="true" />返回操作日志</Link>
 }
 
 export function RecordHeader({ title, description, listPath, listLabel, actions, reference }: {
@@ -18,13 +18,13 @@ export function RecordHeader({ title, description, listPath, listLabel, actions,
   listLabel: string
   actions?: ReactNode
 }) {
-  const { state } = useLocation()
+  const { state, pathname } = useLocation()
   const search = typeof state?.listSearch === 'string' ? state.listSearch : undefined
   return <PageHeader title={title} description={description} actions={<>
     <AuditReturn />
     {reference && <CopyValue name={reference.name} value={reference.value}><span>{reference.name}</span></CopyValue>}
     <Link className="button secondary" to={{ pathname: listPath, search }}
-      state={search !== undefined ? { restoreListScroll: true } : undefined}>
+      state={search !== undefined ? { restoreListScroll: true, returnPath: pathname } : undefined}>
       <ArrowLeft size={15} aria-hidden="true" />{listLabel}
     </Link>
     {actions}

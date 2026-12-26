@@ -139,7 +139,7 @@ export function AppShell() {
               {isDetail ? (
                 <>
                   <li><Link to={{ pathname: sectionPath, search: typeof listSearch === 'string' ? listSearch : '' }}
-                    state={typeof listSearch === 'string' ? { restoreListScroll: true, returnedOrder: location.state?.listOrderRef,
+                    state={typeof listSearch === 'string' ? { restoreListScroll: true, returnPath: location.pathname, returnedOrder: location.state?.listOrderRef,
                       orderPreview: location.state?.orderPreview } : undefined}>{current?.label}</Link><ChevronRight size={14} aria-hidden="true" /></li>
                   <li aria-current="page">详情</li>
                 </>
