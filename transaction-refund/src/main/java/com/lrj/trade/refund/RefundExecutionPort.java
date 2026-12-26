@@ -14,7 +14,13 @@ public interface RefundExecutionPort {
     RefundView expireApproval(long tenant,String refundNo);
     /** 固定请求和原扣款绑定；不携带密钥，不提供绕过事务的网络执行方法。 */
     record Plan(long tenantId,String refundNo,String merchantRefundNo,String receiptNo,String paymentAttemptId,
-        String channelCode,String channelMerchantNo,String providerTransactionNo,long amount,String currency,String action) {
+        String channelCode,String channelMerchantNo,String providerTransactionNo,long amount,String currency,String action,Long receiptAmount) {
+        /** 历史调用方可缺省原收款总额，要求总额的渠道禁止用本次退款额代替。 */
+        public Plan(long tenantId,String refundNo,String merchantRefundNo,String receiptNo,String paymentAttemptId,
+                String channelCode,String channelMerchantNo,String providerTransactionNo,long amount,String currency,String action) {
+            this(tenantId,refundNo,merchantRefundNo,receiptNo,paymentAttemptId,channelCode,channelMerchantNo,
+                providerTransactionNo,amount,currency,action,null);
+        }
         /** 不默认记录资金标识或渠道商户。 */
         @Override public String toString() { return "RefundPlan[REDACTED]"; }
     }

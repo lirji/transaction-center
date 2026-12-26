@@ -216,7 +216,7 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
         } else action=switch(row.status()) { case "SUBMITTED"->"QUERY"; case "PENDING_APPROVAL"->"WAIT_APPROVAL"; default->"DONE"; };
         var source=funds.lockSource(tenant,row.receiptNo());
         return new Plan(tenant,row.refundNo(),row.merchantRefundNo(),row.receiptNo(),source.attemptId(),
-            source.channelCode(),source.channelMerchantNo(),source.providerTransactionNo(),row.amount(),row.currency(),action);
+            source.channelCode(),source.channelMerchantNo(),source.providerTransactionNo(),row.amount(),row.currency(),action,source.amount());
     }
 
     /** 成功后订单只更新财务状态，组件与资金始终同事务，不触发实物回库。 */
@@ -296,7 +296,7 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
         if(!plan.action().equals("QUERY")) return current;
         return new Step(new Plan(plan.tenantId(),plan.refundNo(),plan.merchantRefundNo(),plan.receiptNo(),
             plan.paymentAttemptId(),plan.channelCode(),plan.channelMerchantNo(),plan.providerTransactionNo(),
-            plan.amount(),plan.currency(),"CREATE"),null);
+            plan.amount(),plan.currency(),"CREATE",plan.receiptAmount()),null);
     }
 
     /** 审批真正生效和受理重放统一使用同一个动作编码。 */
