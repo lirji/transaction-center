@@ -5802,6 +5802,46 @@ class FoundationTest {
         }
     }
 
+    @Test void concurrentSettlementTiming() throws Exception {
+        var f = orderFixture(101);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        var selections = new ArrayList<QuoteSelection>();
+        selections.add(new QuoteSelection(Long.toString(f.sku()), 1L));
+        for (int i = 1; i < 5; i++) {
+            String number = "hot-close-" + i;
+            long sku = publishedSku(actor, number, 100, "CNY");
+            inventory.adjust(actor, number, f.warehouse(), sku, 101, "竞争造数");
+            selections.add(new QuoteSelection(Long.toString(sku), 1L));
+        }
+        var numbers = new ArrayList<String>();
+        for (int i = 0; i <= 100; i++) {
+            var quote = quotes.create(actor, "hot-q-" + i, selections);
+            numbers.add(orders.create(actor, "hot-o-" + i, Long.parseLong(quote.quoteId()),
+                f.warehouse(), shipping()).orderNo());
+        }
+        orders.cancel(actor, "warm", numbers.getFirst(), "预热");
+        var index = new AtomicLong();
+        long before = rowLockWaitMs();
+        var samples = parallel(100, () -> {
+            int i = Math.toIntExact(index.incrementAndGet());
+            return probe.timeSettlement(() ->
+                assertEquals("CANCELLED", orders.cancel(actor, "hot-c-" + i, numbers.get(i), "撤销").status()));
+        });
+        long waited = rowLockWaitMs() - before;
+        var elapsed = samples.stream().mapToLong(StatementProbe.Timing::elapsedUs).sorted().toArray();
+        var window = samples.stream().mapToLong(StatementProbe.Timing::windowUs).sorted().toArray();
+        System.out.printf("SETTLE_CONTENTION n=100 threads=12 sku=5 p95Us=%d p99Us=%d window95Us=%d window99Us=%d waitMs=%d%n",
+            elapsed[94], elapsed[98], window[94], window[98], waited);
+        assertEquals(505, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(505, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RELEASED'", tenant));
+        assertEquals(505, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
+    }
+
+    private long rowLockWaitMs() {
+        return jdbc.queryForObject("SHOW GLOBAL STATUS LIKE 'Innodb_row_lock_time'", (rs, n) -> rs.getLong(2));
+    }
+
     @Test void orderSettlementBudget() {
         var f = orderFixture(30);
         var actor = f.actor();
