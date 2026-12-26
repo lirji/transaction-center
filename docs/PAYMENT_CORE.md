@@ -1,5 +1,7 @@
 # 支付核心：受理、收款与可靠关闭
 
+支付尝试自 V055 起按创建时固定版本决策。参见[业务入口、条件更新与回退](COLA_STATE_MACHINE_IMPLEMENTATION.md)。
+
 > 时效说明（2026-09-08）：本文保留 V007 支付核心设计与当时验收范围。后续已增加耐久 Inbox、恢复 Worker、异常补偿和退款资金流水；正文早期“待实现”不能作为当前能力清单。参见 [业务说明](BUSINESS_GUIDE.md)、[异常补偿](REFUND_COMPENSATION.md) 和 [退款恢复](REFUND_RECOVERY_WORKER.md)。真实渠道接入仍需外部验收。
 
 ## 当前交付边界

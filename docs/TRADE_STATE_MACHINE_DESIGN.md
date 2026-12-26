@@ -1,5 +1,7 @@
 # 交易状态机设计
 
+支付尝试已进入 [P1 实施](COLA_STATE_MACHINE_IMPLEMENTATION.md)，实际状态事件见[生成矩阵](COLA_STATE_MACHINE_FLOW.md)。下文保留设计评审记录。
+
 [原方案](COLA_PAYMENT_INTEGRATION.md) · [问题清单与实施阶段](PAYMENT_IMPLEMENTATION_PLAN.md) · 基线 a4381c7 · 待实施
 
 先在支付尝试上验证 COLA。以下矩阵按现有持久化状态整理，事件名是内部决策语义。除已发布的 trade.* 事件外，不据此扩展公共协议。每行未列出的组合默认拒绝，跨域事实由所属模块裁决。
