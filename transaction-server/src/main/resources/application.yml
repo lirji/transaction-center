@@ -185,6 +185,8 @@ trade:
     key-base64: ${TRADE_ADDRESS_KEY_BASE64:}
     key-version: ${TRADE_ADDRESS_KEY_VERSION:}
   order:
+    pool-headroom: ${TRADE_ORDER_POOL_HEADROOM:0}
+    pool-pressure-enabled: ${TRADE_ORDER_POOL_PRESSURE_ENABLED:false}
     ttl-seconds: ${TRADE_ORDER_TTL_SECONDS:900}
   security:
     # 下方访问令牌配置与审批回执配置相互独立，不能互换接收方。

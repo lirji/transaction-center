@@ -1,0 +1,40 @@
+groups:
+  - name: transaction-center-capacity
+    interval: 15s
+    rules:
+      - alert: TradeConnectionPoolPressure
+        expr: |
+          (hikaricp_connections_active{job=~"transaction-center-(api|worker)"}
+            / (hikaricp_connections_max > 0) >= 0.9)
+          or (hikaricp_connections_pending{job=~"transaction-center-(api|worker)"} > 0)
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 数据库连接池持续高占用或有线程等待
+      - alert: TradeHttpThreadPressure
+        expr: |
+          tomcat_threads_busy_threads{job="transaction-center-api"}
+            / (tomcat_threads_config_max_threads > 0) >= 0.9
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: API 请求线程持续高占用
+      - alert: TradeOrderCapacityRejected
+        expr: increase(trade_order_capacity_rejected_total{job="transaction-center-api"}[5m]) >= 10
+        labels: {severity: warning}
+        annotations:
+          summary: 下单容量拒绝频繁
+      - alert: TradeAdmissionCapacityLow
+        expr: |
+          (trade_automatic_admission_disk_free_ratio{job="transaction-center-api"} < 1.5)
+          or (trade_automatic_admission_backlog_ratio{job="transaction-center-api"} >= 0.8)
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 数据库卷余量或 Outbox 积压接近暂停阈值
+      - alert: TradeAutomaticAdmissionBlocked
+        expr: trade_automatic_admission_blocked{job="transaction-center-api"} == 1
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 自动准入已持续暂停新增订单和支付

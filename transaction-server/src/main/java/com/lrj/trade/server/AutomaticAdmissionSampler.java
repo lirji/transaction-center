@@ -20,6 +20,9 @@ public final class AutomaticAdmissionSampler implements SmartLifecycle,AutoClose
     private final Clock clock;
     private final long high,low,minBytes,recoveryBytes,interval;
     private boolean paused=true;
+    /** 仅发布已核验的数据库卷和积压样本，抓取时不访问存储。 */
+    private record Capacity(long free,long backlog,java.time.Instant observedAt) {}
+    private volatile Capacity capacity;
     private final Object stateLock=new Object();
     private final java.util.concurrent.locks.ReentrantLock refreshLock=new java.util.concurrent.locks.ReentrantLock();
     private volatile boolean closed;
@@ -34,6 +37,13 @@ public final class AutomaticAdmissionSampler implements SmartLifecycle,AutoClose
         this.gate=gate;this.queue=queue;this.disk=disk;this.clock=clock;this.high=high;this.low=low;
         this.minBytes=minBytes;this.recoveryBytes=recoveryBytes;this.interval=interval;
         Gauge.builder("trade.automatic.admission.blocked",gate,g->g.blocked()?1:0).register(meters);
+        Gauge.builder("trade.automatic.admission.disk.free.ratio",this,s->s.ratio(true)).register(meters);
+        Gauge.builder("trade.automatic.admission.backlog.ratio",this,s->s.ratio(false)).register(meters);
+    }
+    private double ratio(boolean diskSignal) {
+        var current=capacity;
+        if(current==null || !gate.fresh(current.observedAt())) return Double.NaN;
+        return diskSignal ? (double)current.free()/minBytes : (double)current.backlog()/high;
     }
     /** 一次采样有任意不完整信号立即关闭，不沿用旧健康样本掩盖故障。 */
     public void refresh() {
@@ -54,15 +64,16 @@ public final class AutomaticAdmissionSampler implements SmartLifecycle,AutoClose
                 // 过期曾关闭许可时也重新经过低水位，不能因内存旧状态绕过滞回。
                 paused=(paused || gate.blocked()) ? !(count<=low && free>=recoveryBytes) : count>=high || free<minBytes;
                 gate.publish(paused,snapshot.observedAt());
+                capacity=new Capacity(free,count,snapshot.observedAt());
             }
-        } catch(RuntimeException error) { synchronized(stateLock) {if(generation==started) {paused=true;gate.unavailable();}} }
+        } catch(RuntimeException error) { synchronized(stateLock) {if(generation==started) {paused=true;capacity=null;gate.unavailable();}} }
         finally {refreshLock.unlock();}
     }
     /** 单个固定延迟任务，不积累外部提交；旧探测线程未退出时不能增开线程。 */
     @Override public synchronized void start() {
         if(running) return;
         if(executor!=null && !executor.isTerminated()) throw new IllegalStateException("旧自动准入采样尚未退出");
-        synchronized(stateLock) {generation++;closed=false;gate.unavailable();paused=true;}
+        synchronized(stateLock) {generation++;closed=false;capacity=null;gate.unavailable();paused=true;}
         executor=new ScheduledThreadPoolExecutor(1,r->{var t=new Thread(r,"trade-automatic-admission");t.setDaemon(true);return t;});
         executor.setRemoveOnCancelPolicy(true);executor.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
         running=true;executor.scheduleWithFixedDelay(this::refresh,0,interval,TimeUnit.MILLISECONDS);
@@ -70,11 +81,11 @@ public final class AutomaticAdmissionSampler implements SmartLifecycle,AutoClose
     /** 先关闭新增许可再有界排空；底层文件系统阻塞无法强制终止时保持失败关闭。 */
     @Override public synchronized void stop() {
         running=false;
-        synchronized(stateLock) {generation++;closed=true;gate.unavailable();}
+        synchronized(stateLock) {generation++;closed=true;capacity=null;gate.unavailable();}
         var current=executor;if(current==null) return;current.shutdown();
         try { if(!current.awaitTermination(5,TimeUnit.SECONDS)) current.shutdownNow(); }
         catch(InterruptedException error) { current.shutdownNow();Thread.currentThread().interrupt(); }
-        gate.unavailable();
+        capacity=null;gate.unavailable();
     }
     /** 生命周期停止后再通知容器，回调不能跳过关闭许可。 */
     @Override public void stop(Runnable callback) { try {stop();} finally {callback.run();} }

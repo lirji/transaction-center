@@ -35,7 +35,7 @@ jobs:
           cache-dependency-path: scripts/contracts/requirements.txt
       - name: Install locked contract dependencies
         run: python -m pip install --require-hashes -r scripts/contracts/requirements.txt
-      - name: Verify financial and Outbox alerts
+      - name: Verify capacity, financial and Outbox alerts
         run: bash scripts/verify-monitoring.sh
       - name: Verify Compose configuration without secrets
         run: python3 scripts/verify-compose-config.py

@@ -1,0 +1,75 @@
+rule_files: [capacity-alerts.yml]
+evaluation_interval: 15s
+tests:
+  - name: independent-pools-short-spike-and-recovery
+    interval: 15s
+    input_series:
+      - series: 'hikaricp_connections_active{job="transaction-center-api",instance="a",pool="main"}'
+        values: '9+0x8 8+0x3'
+      - series: 'hikaricp_connections_max{job="transaction-center-api",instance="a",pool="main"}'
+        values: '10+0x12'
+      - series: 'hikaricp_connections_pending{job="transaction-center-worker",instance="b",pool="main"}'
+        values: '1+0x8 0+0x3'
+      - series: 'hikaricp_connections_pending{job="transaction-center-api",instance="c",pool="main"}'
+        values: '2+0x6 0+0x5'
+      - series: 'tomcat_threads_busy_threads{job="transaction-center-api",instance="a",name="http"}'
+        values: '90+0x8 89+0x3'
+      - series: 'tomcat_threads_config_max_threads{job="transaction-center-api",instance="a",name="http"}'
+        values: '100+0x12'
+      - series: 'trade_order_capacity_rejected_total{job="transaction-center-api",instance="a",reason="pool"}'
+        values: '0+2x8 0+0x3'
+    alert_rule_test:
+      - eval_time: 1m45s
+        alertname: TradeConnectionPoolPressure
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TradeConnectionPoolPressure
+        exp_alerts:
+          - exp_labels: {job: transaction-center-api, instance: a, pool: main, severity: warning}
+            exp_annotations: {summary: 数据库连接池持续高占用或有线程等待}
+          - exp_labels: {job: transaction-center-worker, instance: b, pool: main, severity: warning}
+            exp_annotations: {summary: 数据库连接池持续高占用或有线程等待}
+      - eval_time: 2m
+        alertname: TradeHttpThreadPressure
+        exp_alerts:
+          - exp_labels: {job: transaction-center-api, instance: a, name: http, severity: warning}
+            exp_annotations: {summary: API 请求线程持续高占用}
+      - eval_time: 2m
+        alertname: TradeOrderCapacityRejected
+        exp_alerts:
+          - exp_labels: {job: transaction-center-api, instance: a, reason: pool, severity: warning}
+            exp_annotations: {summary: 下单容量拒绝频繁}
+      - eval_time: 3m
+        alertname: TradeConnectionPoolPressure
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TradeHttpThreadPressure
+        exp_alerts: []
+  - name: disk-and-backlog-before-admission-pause
+    interval: 15s
+    input_series:
+      - series: 'trade_automatic_admission_disk_free_ratio{job="transaction-center-api",instance="a"}'
+        values: '1.4+0x4 NaN+0x3 2+0x3'
+      - series: 'trade_automatic_admission_backlog_ratio{job="transaction-center-api",instance="b"}'
+        values: '0.8+0x4 0.5+0x7'
+      - series: 'trade_automatic_admission_blocked{job="transaction-center-api",instance="a"}'
+        values: '0+0x4 1+0x5 0+0x1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TradeAdmissionCapacityLow
+        exp_alerts:
+          - exp_labels: {job: transaction-center-api, instance: a, severity: warning}
+            exp_annotations: {summary: 数据库卷余量或 Outbox 积压接近暂停阈值}
+          - exp_labels: {job: transaction-center-api, instance: b, severity: warning}
+            exp_annotations: {summary: 数据库卷余量或 Outbox 积压接近暂停阈值}
+      - eval_time: 2m15s
+        alertname: TradeAdmissionCapacityLow
+        exp_alerts: []
+      - eval_time: 2m15s
+        alertname: TradeAutomaticAdmissionBlocked
+        exp_alerts:
+          - exp_labels: {job: transaction-center-api, instance: a, severity: critical}
+            exp_annotations: {summary: 自动准入已持续暂停新增订单和支付}
+      - eval_time: 3m
+        alertname: TradeAutomaticAdmissionBlocked
+        exp_alerts: []

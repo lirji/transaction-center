@@ -70,6 +70,24 @@ class AutomaticAdmissionTest {
         }
         assertTrue(gate.blocked());
     }
+    @Test void capacitySignalsFollowVerifiedVolumeAndDiscardFailedSamples() {
+        var gate=new AutomaticAdmissionGate(true,clock,45000);
+        var free=new AtomicLong(125);
+        var registry=new SimpleMeterRegistry();
+        try(var sampler=new AutomaticAdmissionSampler(gate,()->snapshot(8),free::get,clock,registry,10,5,100,150,5000)) {
+            var disk=registry.get("trade.automatic.admission.disk.free.ratio").gauge();
+            var backlog=registry.get("trade.automatic.admission.backlog.ratio").gauge();
+            assertTrue(Double.isNaN(disk.value()));
+            sampler.refresh();
+            assertEquals(1.25,disk.value());
+            assertEquals(0.8,backlog.value());
+            free.set(-1);
+            sampler.refresh();
+            assertTrue(Double.isNaN(disk.value()));
+            assertTrue(Double.isNaN(backlog.value()));
+            assertTrue(gate.blocked());
+        }
+    }
     @Test void slowProbeCannotReopenAfterStopAndCannotQueueConcurrentRefreshes() throws Exception {
         var gate=new AutomaticAdmissionGate(true,clock,45000);var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var reads=new AtomicInteger();
         var sampler=new AutomaticAdmissionSampler(gate,()->{reads.incrementAndGet();entered.countDown();try {release.await();} catch(InterruptedException e) {throw new IllegalStateException(e);} return snapshot(0);},()->200,clock,new SimpleMeterRegistry(),10,5,100,150,5000);

@@ -184,3 +184,19 @@ curl -fsS http://127.0.0.1:8400/actuator/health
 此实验验证连接占满时能否继续处理资金。人为暂停时间计入耗时，不能据此估算自然流量延迟收益。未经过真实渠道或公网，未模拟同一业务行的锁冲突。
 
 [7909a0d 隔离库对照](https://github.com/lirji/transaction-center/actions/runs/51950118523) 中，未预留组 100 笔下单首次全部受理，暂停期间 20 笔资金事务均等待连接。预留 2 组 80 笔下单首次受理，20 笔在执行 SQL 前被限流并于恢复后原键重试成功，10 笔收款与 10 笔部分退款在恢复下单前全部完成。两组重放核账与库存检查通过。此结果仅覆盖上述受控竞争场景，默认值仍为 0。
+
+## P13 容量预警与下单过载保护
+
+`TRADE_ORDER_POOL_HEADROOM` 默认 0。单独配置正数保留原有下单并发上限。可额外设置 `TRADE_ORDER_POOL_PRESSURE_ENABLED=true`，启用时预留量必须大于零且小于连接池上限。仅使用默认 Hikari 数据源。两个下单入口取得并发许可后检查本机池状态，池尚未初始化、有等待者或活跃连接数达到上限减预留量时，释放许可并返回原有可重试 429。下次请求重新判断。其他业务仍可并发借用连接，瞬时检查无法保证硬隔离。此开关独立于磁盘和积压准入，不改变回调、退款、支付及后台恢复路径。
+
+在 Prometheus 加载 `deploy/monitoring/capacity-alerts.yml`，API 与 Worker 的 job 分别为 `transaction-center-api`、`transaction-center-worker`，建议每 15 秒抓取一次。使用已有 `trade.metrics.read` 授权。API 线程观测需开启 `SERVER_TOMCAT_MBEANREGISTRY_ENABLED=true`，检查受保护端点是否有 tomcat_threads_busy_threads 和 tomcat_threads_config_max_threads。未采集的指标不会触发对应规则。仅将使用有界 Tomcat 工作线程池的实例纳入该线程规则。
+
+| 告警 | 初始演练条件 | 排查与恢复 |
+| --- | --- | --- |
+| TradeConnectionPoolPressure | 单池活跃占比至少 90% 或有等待者持续 2 分钟 | 检查慢查询、长事务和跨实例总连接预算 |
+| TradeHttpThreadPressure | 单连接器忙线程占比至少 90% 持续 2 分钟 | 结合连接等待、下游耗时定位阻塞 |
+| TradeOrderCapacityRejected | 单实例单原因 5 分钟估算拒绝至少 10 次 | slots 查并发许可，pool 查共享连接压力。保留原幂等键退避重试 |
+| TradeAdmissionCapacityLow | 数据库卷可用字节低于暂停值的 1.5 倍或积压下界达到高水位的 80%，持续 1 分钟 | 核实卷映射、发布消费速率和人工隔离队列 |
+| TradeAutomaticAdmissionBlocked | 自动准入持续暂停 1 分钟 | 先确认采样有效，再核对磁盘与积压恢复水位和人工策略 |
+
+后两项仅在启用[磁盘与积压自动准入](AUTOMATIC_ADMISSION_DESIGN.md)后生效。比例以配置的暂停阈值为分母，可超过 1。无有效样本时返回 NaN，自动准入保持关闭。磁盘指标只来自已核对的数据库卷。上线前按真实容量校准阈值，使用 `bash scripts/verify-monitoring.sh` 离线回放，核对预警、暂停与恢复。告警本身不修改开关。

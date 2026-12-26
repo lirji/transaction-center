@@ -51,6 +51,7 @@ import tools.jackson.databind.ObjectMapper;
 /** 以契约HTTP对端和真实MySQL核对权限、首份证据及并发重放。 */
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT, properties={
+    "server.tomcat.mbeanregistry.enabled=true",
     "trade.security.issuer=https://checkout.test", "trade.security.jwk-set-uri=https://checkout.test/keys",
     "trade.security.audience=transaction-center", "trade.checkout-pilot.enabled=true",
     "trade.checkout-pilot.tenant-id=906021", "trade.checkout-pilot.scope-version=lc02-store-r1",

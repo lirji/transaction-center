@@ -39,6 +39,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @org.springframework.context.annotation.Import({StatementProbe.class,CheckoutSimulator.class,com.lrj.trade.server.alipay.AlipayFixture.class,com.lrj.trade.server.wechat.WechatFixture.class,com.lrj.trade.server.sxf.SxfSimulator.class})
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
+    "server.tomcat.mbeanregistry.enabled=true",
     "trade.security.issuer=https://identity.test", "trade.security.jwk-set-uri=https://identity.test/keys",
     "trade.payment.attempt.tenants[910010].mode=ENFORCE",
     "trade.payment.attempt.tenants[910011].mode=ENFORCE",
@@ -1309,6 +1310,17 @@ class FoundationTest {
         assertEquals(3,tables.size());assertTrue(tables.stream().allMatch(p->"ix_job_publication_age".equals(p.get("key"))));
     }
 
+    @Test void orderPressureGuardSeesConnectionBorrowedOutsideOrderAndRecovers() throws Exception {
+        var source=application.getBean(com.zaxxer.hikari.HikariDataSource.class);
+        var budget=new OrderConnectionBudget(source,source.getMaximumPoolSize()-1,true);
+        try(var connection=source.getConnection()) {
+            assertFalse(connection.isClosed());
+            var busy=assertThrows(TradeException.class,()->budget.execute(()->fail("不能进入下单")));
+            assertEquals(OrderConnectionBudget.BUSY,busy.code());
+        }
+        assertEquals("ok",budget.execute(()->"ok"));
+    }
+
     @Test void outboxMaintenanceQueueSnapshotAndMetricsEndpointAreProtected() throws Exception {
         var source=application.getBean(OutboxQueueSnapshotPort.class);var before=source.snapshot();long tenant=TENANTS.incrementAndGet();
         new TransactionTemplate(transactions).executeWithoutResult(t->{jobLeases.enqueue(tenant,JobType.OUTBOX_PUBLISH,UUID.randomUUID().toString());jobLeases.enqueue(tenant,JobType.OUTBOX_PUBLISH,UUID.randomUUID().toString());});
@@ -1325,6 +1337,9 @@ class FoundationTest {
         assertEquals(403,request("GET","/actuator/prometheus","metrics-admin",null).statusCode());
         var response=request("GET","/actuator/prometheus","metrics-reader",null);assertEquals(200,response.statusCode(),response.body());
         assertTrue(response.body().contains("jvm_memory_used_bytes"));
+        for(String metric:List.of("hikaricp_connections_active","hikaricp_connections_max","hikaricp_connections_pending",
+                "tomcat_threads_busy_threads","tomcat_threads_config_max_threads","trade_order_capacity_rejected_total"))
+            assertTrue(response.body().contains(metric+"{"),metric);
     }
 
     private MemberRegisteredEvent legacyPublication(long tenant) {
