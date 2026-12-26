@@ -1,6 +1,6 @@
 import { admin, commandHeaders, request } from './transport'
 import { cursorQuery } from './keys'
-import { parseArray, parseWith } from './schemas'
+import { parseArray, parseWith } from './primitives'
 import { reconciliationCaseSchema, reconciliationQueryResultSchema, reconciliationOperationSchema } from './reconciliationSchemas'
 
 export const reconciliationApi = {

@@ -3,7 +3,7 @@ import { useParams } from 'react-router-dom'
 import { CircleCheck, Clock3, RefreshCw, ShieldCheck, ScanLine } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { z } from 'zod'
-import { fetchCheckout } from '../../shared/api/client'
+import { fetchCheckout } from '../../shared/api/transport'
 import { useAuth } from '../../shared/auth/useAuth'
 import './checkout.css'
 

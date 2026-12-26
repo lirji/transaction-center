@@ -1,34 +1,7 @@
+import { ApiProblem, currentToken, handleUnauthorized } from './session'
 import { runtimeConfig } from '../config/runtime'
-import { failureSchema, type Failure } from './schemas'
+import { failureSchema, type Failure } from './primitives'
 import { bodyHash, rememberIdempotencyKey, strongEtag } from './keys'
-
-let accessTokenProvider: () => string | undefined = () => undefined
-let unauthorizedHandler: () => void = () => undefined
-
-export function setAccessTokenProvider(provider: () => string | undefined) {
-  accessTokenProvider = provider
-}
-
-export function setUnauthorizedHandler(handler: () => void) {
-  unauthorizedHandler = handler
-}
-
-export class ApiProblem extends Error {
-  readonly receivedAt = Date.now()
-  readonly status: number
-  readonly code?: string
-  readonly retryable?: boolean
-  readonly traceId?: string
-
-  constructor(readonly failure: Failure, status: number, readonly retryAfterSeconds?: number) {
-    super(failure.message)
-    this.name = 'ApiProblem'
-    this.status = status
-    this.code = failure.code
-    this.retryable = failure.retryable
-    this.traceId = failure.traceId
-  }
-}
 
 export function isUncertainWrite(error: unknown) {
   return error instanceof ApiProblem && [0, 502, 504].includes(error.status)
@@ -61,7 +34,7 @@ function mergeHeaders(token: string | undefined, init?: RequestInit): Headers {
 
 export async function request<T>(path: string, init: RequestInit | undefined, parse: (value: unknown) => T, format: 'json' | 'blob' = 'json'): Promise<T> {
   const method = (init?.method ?? 'GET').toUpperCase()
-  const token = accessTokenProvider()
+  const token = currentToken()
   const controller = new AbortController()
   const timeout = window.setTimeout(() => controller.abort(), runtimeConfig.requestTimeoutMs)
   const parentAbort = init?.signal
@@ -79,7 +52,7 @@ export async function request<T>(path: string, init: RequestInit | undefined, pa
       headers: mergeHeaders(token, init),
       signal: controller.signal,
     })
-    if (response.status === 401 && token === accessTokenProvider()) unauthorizedHandler()
+    if (response.status === 401) handleUnauthorized(token)
     if (!response.ok) {
       const raw = await response.json().catch(() => undefined)
       const parsed = failureSchema.safeParse(raw)
@@ -167,11 +140,11 @@ export const admin = '/api/v1/trade/admin'
 
 // 展示密文解密结果不进入通用查询缓存、错误对象或日志。
 export async function fetchCheckout(paymentNo: string, signal: AbortSignal) {
-  const token = accessTokenProvider()
+  const token = currentToken()
   const response = await fetch(`${runtimeConfig.apiBaseUrl}/api/v1/trade/payments/${encodeURIComponent(paymentNo)}/checkout`, {
     signal, cache: 'no-store', headers: mergeHeaders(token), redirect: 'error', referrerPolicy: 'no-referrer',
   })
-  if (response.status === 401 && token === accessTokenProvider()) unauthorizedHandler()
+  if (response.status === 401) handleUnauthorized(token)
   if (![200, 202, 409].includes(response.status)) throw new Error('无法读取支付进度')
   return { status: response.status, serverDate: response.headers.get('Date'), retry: response.headers.get('Retry-After'), data: await response.json() as unknown }
 }

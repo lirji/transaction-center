@@ -1,3 +1,4 @@
+import { refundListKey } from '../../shared/api/keys'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { refundQueueItemSchema } from '../../shared/api/schemas'
 import { useLocalListPage, useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
@@ -62,7 +63,7 @@ export function RefundsPage() {
 
   const policy = useQuery({ queryKey: ['refund-policy'], queryFn: api.refundPolicy, enabled: policyOpen, retry: false })
   const queue = useNumberedList({
-    queryKey: ['refunds', after, pageSize, filters],
+    queryKey: refundListKey(filters, after, pageSize),
     queryFn: ({ signal }) => api.refunds({ ...filters, after, limit: pageSize }, signal),
     retry: false,
     enabled: !memberUrlError && !incompleteWindow,

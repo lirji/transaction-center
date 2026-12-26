@@ -3,7 +3,8 @@ import { RefreshCw, FilterX } from 'lucide-react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { Button, EmptyState, StateBanner } from '../../components/ui'
 import { TableQueryContext } from './tableQuery'
-import { ApiProblem, isUncertainWrite, describeProblem, isVersionConflict } from '../api/client'
+import { ApiProblem } from '../api/session'
+import { isUncertainWrite, describeProblem, isVersionConflict } from '../api/transport'
 
 type QueryView<T> = Pick<UseQueryResult<T>, 'data' | 'isLoading' | 'isError' | 'error' | 'isFetching'>
   & { refetch: () => Promise<unknown> }

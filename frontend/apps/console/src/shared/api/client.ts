@@ -1,11 +1,14 @@
-import { admin, ApiProblem, commandHeaders, request } from './transport'
+import { channelApi } from './channels'
+import { reviewApi } from './reviews'
+import { missingPageEndpoint, numberedApi } from './numbered'
+import { admin, commandHeaders, request } from './transport'
 import { outboxApi } from './outbox'
 import { reconciliationApi } from './reconciliation'
-export { ApiProblem, describeProblem, fetchCheckout, isUncertainWrite, isVersionConflict, setAccessTokenProvider, setUnauthorizedHandler } from './transport'
-import type { ZodType } from 'zod'
+export { ApiProblem, setAccessTokenProvider, setUnauthorizedHandler } from './session'
+export { describeProblem, fetchCheckout, isUncertainWrite, isVersionConflict } from './transport'
 import {
   adminAttemptViewSchema,
-  orderFundsSchema, reviewReceiptSchema, reviewViewSchema,
+  orderFundsSchema,
   adminJobDetailSchema,
   adminJobViewSchema,
   adminOrderDetailSchema,
@@ -22,7 +25,6 @@ import {
   adminReturnViewSchema,
   admissionPolicySchema,
   balanceSchema,
-  channelViewSchema,
   commandResourceSchema,
   consentDocumentSchema,
   customerEligibilityResultSchema,
@@ -32,8 +34,6 @@ import {
   merchantSchema,
   operationAuditPageSchema,
   numberedOrderPageSchema,
-  numberedPageSchema,
-  type NumberedPage,
   operationsFinancialFactSchema,
   operationsSummarySchema,
   operationsAnalysisSchema,
@@ -93,24 +93,14 @@ import {
 } from './schemas'
 import { forgetIdempotencyKey, cursorQuery, numberedPageQuery, pageQuery, refundQueueQuery, type QueryScalar, type RefundQueueQuery } from './keys'
 
-const HTTP_NOT_FOUND = 404
-const HTTP_METHOD_NOT_ALLOWED = 405
-
-
 export type OperationsRange = { createdFrom: string; createdTo: string; currency: string }
 
 export const api = {
+  ...channelApi,
+  ...reviewApi,
+  ...numberedApi,
   orderFunds: (orderNo: string, signal?: AbortSignal) =>
     request(`${admin}/orders/${encodeURIComponent(orderNo)}/funds`, { signal }, (value) => parseWith(orderFundsSchema, value)),
-  latestReview: (kind: string, target: string, version: number, signal?: AbortSignal) =>
-    request(`${admin}/operations-reviews/${kind}/${encodeURIComponent(target)}?version=${version}`, { signal },
-      (value) => parseWith(reviewViewSchema, value)),
-  submitReview: (kind: string, target: string, body: { action: string; expectedVersion: number; ticket?: string; reviewNo?: string }, previous?: string | null) =>
-    request(`${admin}/operations-reviews/${kind}/${encodeURIComponent(target)}`, {
-      method: 'POST',
-      headers: commandHeaders(`review:${kind}:${target}:${previous ?? 'new'}:${body.action}`, body, body.expectedVersion),
-      body: JSON.stringify(body),
-    }, (value) => parseWith(reviewReceiptSchema, value)),
   members: (query: { after?: string; limit?: number; memberId?: string; status?: string; registeredFrom?: string; registeredTo?: string } = {}) =>
     request(`${admin}/members${pageQuery(query)}`, undefined, (value) => parseArray(memberSchema, value)),
   changeMemberStatus: (id: string, body: { expectedVersion: number; targetStatus: 'ACTIVE' | 'FROZEN'; reason: string }) =>
@@ -267,22 +257,6 @@ export const api = {
       { signal }, (value) => parseWith(refundAuditHistorySchema, value))
   },
 
-  paymentChannels: (after = '0', limit = 20, signal?: AbortSignal) =>
-    request(`${admin}/payment-channels${cursorQuery(after, limit)}`, { signal }, (value) => parseArray(channelViewSchema, value)),
-  createPaymentChannel: (body: {
-    channelCode: string
-    channelMerchantNo: string
-    currency: string
-    credentialRef: string
-    returnUrlId: string
-    returnUrl: string
-  }) =>
-    request(`${admin}/payment-channels`, {
-      method: 'POST',
-      headers: commandHeaders(`channel:${body.channelCode}`, body),
-      body: JSON.stringify(body),
-    }, (value) => parseWith(resourceSchema, value)),
-
   returns: (query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
     request(`${admin}/returns${pageQuery(query)}`, { signal }, (value) => parsePage(adminReturnViewSchema, value)),
   returnByNo: (returnNo: string) =>
@@ -327,25 +301,13 @@ export const api = {
   },
   orders: (query: Record<string, QueryScalar> = {}) =>
     request(`${admin}/orders${pageQuery(query)}`, undefined, (value) => parsePage(adminOrderViewSchema, value)),
-  numberedList: async <T>(path: string, schema: ZodType<T>, page: number, limit: number,
-      filters: Record<string, QueryScalar>, signal?: AbortSignal): Promise<NumberedPage<T> | undefined> => {
-    try {
-      return await request(`${admin}/${path}${numberedPageQuery(page, limit, filters)}`, { signal },
-        (value) => parseWith(numberedPageSchema(schema), value))
-    } catch (cause) {
-      if (cause instanceof ApiProblem && (cause.status === HTTP_NOT_FOUND || cause.status === HTTP_METHOD_NOT_ALLOWED)) {
-        return undefined
-      }
-      throw cause
-    }
-  },
   numberedOrders: async (page: number, limit: number, filters: Record<string, QueryScalar>, signal?: AbortSignal) => {
     try {
       return await request(`${admin}/order-pages${numberedPageQuery(page, limit, filters)}`,
         { signal }, (value) => parseWith(numberedOrderPageSchema, value))
     } catch (cause) {
       // 仅在路由明确不可用时回退。权限和暂时故障仍按原错误处理。
-      if (cause instanceof ApiProblem && (cause.status === HTTP_NOT_FOUND || cause.status === HTTP_METHOD_NOT_ALLOWED)) return undefined
+      if (missingPageEndpoint(cause)) return undefined
       throw cause
     }
   },

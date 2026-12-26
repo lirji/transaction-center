@@ -1,3 +1,4 @@
+import { refundListKey } from '../../shared/api/keys'
 import type { AdminOrderDetail } from '../../shared/api/schemas'
 import { AuditReturn } from '../../components/WorkspaceNavigation'
 import { NumberedPagePager, NumberedCursorPager } from '../../components/NumberedPager'
@@ -235,7 +236,7 @@ function OrderRefunds({ orderNo }: { orderNo: string }) {
   const [after, setAfter, refundPage, setRefundPage] = useLocalListPage<string>('0')
   const [pageSize, setPageSize] = usePageSize('order-detail-refunds', 20, () => setAfter('0'))
   const query = useNumberedList({
-    queryKey: ['admin-refunds', orderNo, 'ALL', after, pageSize],
+    queryKey: refundListKey({ orderNo, status: 'ALL' }, after, pageSize),
     queryFn: ({ signal }) => api.refunds({ orderNo, status: 'ALL', after, limit: pageSize }, signal),
     retry: false,
   }, { path: 'numbered-pages/refunds', schema: refundQueueItemSchema, after: after, page: refundPage, pageSize: pageSize, filters: { orderNo, status: 'ALL' } }, pageItems)

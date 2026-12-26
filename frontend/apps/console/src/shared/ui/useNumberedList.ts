@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery, type QueryFunctionContext, type QueryKey } from '@tanstack/react-query'
 import type { ZodType } from 'zod'
-import { api } from '../api/client'
+import { numberedApi } from '../api/numbered'
 import type { QueryScalar } from '../api/keys'
 import type { NumberedPage, Page } from '../api/schemas'
 
@@ -35,7 +35,7 @@ export function useNumberedList<Row, Data>(options: {
     queryKey: [...options.queryKey, source.page],
     queryFn: async (context) => {
       const page = String(source.after) === '0'
-        ? await api.numberedList(source.path, source.schema, source.page, source.pageSize, source.filters ?? {}, context.signal)
+        ? await numberedApi.numberedList(source.path, source.schema, source.page, source.pageSize, source.filters ?? {}, context.signal)
         : undefined
       return page ? { numbered: page, value: project(page) } : { value: await options.queryFn(context) }
     },

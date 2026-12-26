@@ -4,12 +4,12 @@ import { useAdminListSearch } from '../../shared/ui/useAdminListSearch'
 import { OperationsReview } from '../OperationsReview'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
-import { channelViewSchema } from '../../shared/api/schemas'
+import { channelViewSchema } from '../../shared/api/channelSchemas'
 import { useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Field, PageHeader, Panel, StackForm, DataTable } from '../../components/ui'
-import { api } from '../../shared/api/client'
+import { channelApi } from '../../shared/api/channels'
 import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
 import { parseChannelCode, parseCurrencyCode, parseHttpsUrl } from '../../shared/api/validate'
 
@@ -25,9 +25,9 @@ export function PaymentChannelsPage() {
   const [returnUrl, setReturnUrl] = useState('')
   const [formError, setFormError] = useState<{ field: string; message: string }>()
   const queryClient = useQueryClient()
-  const query = useNumberedList({ queryKey: ['payment-channels', after, pageSize], queryFn: ({ signal }) => api.paymentChannels(after, pageSize, signal) }, { path: 'numbered-pages/payment-channels', schema: channelViewSchema, after: after, page: page, pageSize: pageSize }, pageItems)
+  const query = useNumberedList({ queryKey: ['payment-channels', after, pageSize], queryFn: ({ signal }) => channelApi.paymentChannels(after, pageSize, signal) }, { path: 'numbered-pages/payment-channels', schema: channelViewSchema, after: after, page: page, pageSize: pageSize }, pageItems)
   const create = useMutation({
-    mutationFn: api.createPaymentChannel,
+    mutationFn: channelApi.createPaymentChannel,
     onSuccess: async () => { setCredentialRef(''); await queryClient.invalidateQueries({ queryKey: ['payment-channels'] }) },
   })
 

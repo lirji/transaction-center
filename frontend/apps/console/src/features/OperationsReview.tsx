@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Field, Modal } from '../components/ui'
 import { toast } from 'sonner'
-import { api } from '../shared/api/client'
+import { reviewApi } from '../shared/api/reviews'
 import { useAuth } from '../shared/auth/useAuth'
 import { MutationBanner } from '../shared/ui/QueryGate'
 
@@ -33,10 +33,10 @@ function ReviewDialog({ kind, target, version, status, label, changed, close }: 
   const [ticket, setTicket] = useState('')
   const [action, setAction] = useState(channel ? (status === 'ACTIVE' ? 'FREEZE' : 'REOPEN') : 'ESCALATE')
   const queryKey = ['operations-review', auth.tenantId, auth.subject, kind, target, version]
-  const query = useQuery({ queryKey, queryFn: ({ signal }) => api.latestReview(kind, target, version, signal), staleTime: 0, retry: false })
+  const query = useQuery({ queryKey, queryFn: ({ signal }) => reviewApi.latestReview(kind, target, version, signal), staleTime: 0, retry: false })
   const row = query.data
   const submit = useMutation({
-    mutationFn: (decision?: Decision) => api.submitReview(kind, target, decision
+    mutationFn: (decision?: Decision) => reviewApi.submitReview(kind, target, decision
       ? { ...decision, expectedVersion: version }
       : { action, expectedVersion: version, ticket }, row?.reviewNo),
     onSettled: async () => {

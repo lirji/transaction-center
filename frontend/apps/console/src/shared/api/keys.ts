@@ -55,6 +55,11 @@ export type RefundQueueQuery = {
   approvalDeadlineTo?: string
 }
 
+// 编号分页由 useNumberedList 追加页码。概览使用原始数组，单独保留缓存。
+export function refundListKey(filters: Omit<RefundQueueQuery, 'after' | 'limit'>, after: string, limit: number) {
+  return ['refunds', after, limit, { ...filters, status: filters.status ?? 'PENDING_APPROVAL' }] as const
+}
+
 export function refundQueueQuery(query: RefundQueueQuery = {}): string {
   const search = new URLSearchParams()
   search.set('after', query.after === undefined || query.after === '' ? '0' : String(query.after))

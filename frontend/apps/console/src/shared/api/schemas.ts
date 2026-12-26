@@ -1,21 +1,11 @@
 import { z } from 'zod'
-import { idString, memberIdString, currencyCode, isoDateTime } from './primitives'
+import { numberedPageSchema, parseWith, idString, memberIdString, currencyCode, isoDateTime } from './primitives'
 export * from './primitives'
 export * from './outboxSchemas'
 export * from './reconciliationSchemas'
 
-export const failureSchema = z.object({
-  code: z.string(),
-  message: z.string(),
-  traceId: z.string(),
-  retryable: z.boolean(),
-})
-export type Failure = z.infer<typeof failureSchema>
-
-export const resourceSchema = z.object({
-  resourceId: z.string().max(64),
-})
-export type Resource = z.infer<typeof resourceSchema>
+export * from './channelSchemas'
+export * from './reviewSchemas'
 
 export const memberSchema = z.object({
   memberId: memberIdString,
@@ -136,18 +126,6 @@ export const refundQueueItemSchema = z.object({
   version: z.number().int(),
 })
 export type RefundQueueItem = z.infer<typeof refundQueueItemSchema>
-
-export const channelViewSchema = z.object({
-  channelId: idString,
-  merchantNo: z.string().min(1).max(64),
-  channelCode: z.string().min(1).max(64),
-  channelMerchantNo: z.string().min(1).max(255),
-  currency: z.string().min(1).max(3),
-  returnUrlId: z.string().min(1).max(64),
-  status: z.enum(['ACTIVE', 'FROZEN']),
-  version: z.number().int().min(0),
-})
-export type ChannelView = z.infer<typeof channelViewSchema>
 
 export const adminInspectionViewSchema = z.object({
   businessNo: z.string().nullish(),
@@ -548,20 +526,6 @@ export const operationsFinancialFactSchema = z.object({
   kind: operationsFactKind, amount: z.number().int().positive(), currency: currencyCode, confirmedAt: isoDateTime,
 })
 
-export function numberedPageSchema<T extends z.ZodType>(item: T) {
-  return numberedPageMetadataSchema.extend({ items: z.array(item) })
-}
-
-const numberedPageMetadataSchema = z.object({
-  page: z.int().positive(),
-  pageSize: z.int().min(1).max(100),
-  totalCount: z.int().nonnegative(),
-  totalPages: z.int().nonnegative(),
-  observedAt: isoDateTime,
-})
-
-export type NumberedPageMetadata = z.infer<typeof numberedPageMetadataSchema>
-export type NumberedPage<T> = NumberedPageMetadata & { items: T[] }
 export const inventoryAlertStateSchema = z.enum(['OUT_OF_STOCK', 'LOW', 'UNCONFIGURED', 'NORMAL'])
 export const inventoryAlertSchema = z.object({
   warehouseId: z.string(), skuId: z.string(), available: z.int().nonnegative(),
@@ -607,18 +571,6 @@ export function pageSchema<T extends z.ZodType>(item: T) {
 }
 export type Page<T> = { items: T[]; nextAfter: string | null; hasMore: boolean; observedAt: string }
 
-export function parseWith<T>(schema: z.ZodType<T>, value: unknown): T {
-  const result = schema.safeParse(value)
-  if (!result.success) {
-    throw Object.assign(new Error('接口返回与 OpenAPI 合同不符'), { name: 'ContractMismatch' })
-  }
-  return result.data
-}
-
-export function parseArray<T>(schema: z.ZodType<T>, value: unknown): T[] {
-  return parseWith(z.array(schema), value)
-}
-
 export function parsePage<T>(schema: z.ZodType<T>, value: unknown): Page<T> {
   return parseWith(pageSchema(schema), value)
 }
@@ -627,10 +579,4 @@ const minorDigits = z.string().regex(/^\d+$/)
 export const orderFundsSchema = z.object({
   currency: currencyCode, normal: minorDigits, abnormal: minorDigits,
   refunded: minorDigits, reserved: minorDigits, available: minorDigits,
-})
-export const reviewReceiptSchema = z.object({ reviewNo: z.string().uuid() })
-export const reviewViewSchema = z.object({
-  canRequest: z.boolean(), canReview: z.boolean(), reviewNo: z.string().uuid().nullish(),
-  ticket: z.string().nullish(), action: z.enum(['FREEZE', 'REOPEN', 'VERIFIED', 'ESCALATE']).nullish(),
-  status: z.enum(['PENDING', 'APPROVED', 'REJECTED']).nullish(),
 })
