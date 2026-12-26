@@ -62,7 +62,8 @@ class PaymentRecoveryIT {
 
     @TestConfiguration(proxyBeanMethods=false)
     static class Config {
-        @Bean RecoveryDatabase dataSource() throws Exception { return new RecoveryDatabase(SOURCE,REPLICA); }
+        @Bean @org.springframework.boot.flyway.autoconfigure.FlywayDataSource
+        RecoveryDatabase dataSource() throws Exception { return new RecoveryDatabase(SOURCE,REPLICA); }
     }
 
     @DynamicPropertySource static void settings(DynamicPropertyRegistry r) {

@@ -4,13 +4,14 @@
 
 **当前结论为禁止生产放量。** 未取得商户范围、单笔及日累计限额、峰值渠道预算、灰度窗口或值班签收。灰度商户清单为空，新增生产额度为零。这里记录审批边界，不修改现网策略。
 
-[验证工作流](../.github/workflows/verify.yml) 依次核对每个作业的 JUnit 报告，再汇总同一次运行、同一提交的三组结果。下载该次的 `payment-readiness` 制品查看 `payment-readiness.json`，按 commit 和 run 定位对应的原始证据。任一作业失败、取消、证据缺失、测试跳过或用例改名未更新映射时，仓库联验不能通过。JUnit 数量不含浏览器和 Python 的独立用例数。绿色结果仅表示仓库验证通过。
+[验证工作流](../.github/workflows/verify.yml) 依次核对每个作业的 JUnit 报告，再汇总同一次运行、同一提交的四组结果。下载该次的 `payment-readiness` 制品查看 `payment-readiness.json`，按 commit 和 run 定位对应的原始证据。任一作业失败、取消、证据缺失、测试跳过或用例改名未更新映射时，仓库联验不能通过。JUnit 数量不含浏览器和 Python 的独立用例数。绿色结果仅表示仓库验证通过。
 
 | 验收类型 | 证据与复核入口 | 仍需补证 |
 | --- | --- | --- |
 | 领域矩阵 | verify · [P1 至 P11 关键用例](../scripts/readiness/payment.py)，包括状态机版本、风险失租和原路退款 | E10、E20 人工风控接续和真实滚动升级 |
 | Mapper 与合同 | verify · Mapper、OpenAPI、事件编解码和核对脚本反例 | 上下游实际部署版本及签收 |
-| 隔离 MySQL | verification-evidence · 资金守恒、并发、两租户 Kafka ACK 精确回读、退款档案按对象版本恢复 | E21 主库切换、旧主隔离、实测 RTO/RPO，E22 长时积压和下游业务效果 |
+| 隔离 MySQL | verification-evidence · 资金守恒、并发、两租户 Kafka ACK 精确回读、退款档案按对象版本恢复 | 真实渠道与归档设施签收 |
+| E21、E22 [隔离演练](PAYMENT_RELIABILITY_DESIGN.md#e21e22-隔离演练) | payment-recovery-evidence · 旧主拒写、复制追平、按原号重试、两档并发收款及暂停 Kafka 后逐笔回读 | 非计划切换、生产 RTO/RPO、长时积压和下游业务效果 |
 | 多实例 | multi-instance-evidence · API 重启、Worker 暂停失租、强制退出接管 | E12 真实渠道响应丢失，E15 限流及积压消退压测 |
 | 浏览器 | frontend-browser-evidence · 控制台契约、真实 API、MySQL 和测试 OIDC | 生产身份分权、值班演练及授权复核 |
 | 外部联调 | 本工作流不执行，状态 NOT_RUN | 逐商户、渠道、产品验证历史验签、实收、原路退、日切账差与真实凭据，按拟开放范围签收商城、营销、仓储、权益和财务 |
