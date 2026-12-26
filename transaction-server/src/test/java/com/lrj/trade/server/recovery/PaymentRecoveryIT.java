@@ -228,6 +228,9 @@ class PaymentRecoveryIT {
         assertEquals(backlog,done);
         assertEquals(backlog,count("SELECT COUNT(*) FROM tc_outbox WHERE event_type LIKE '%.v1' AND status='SENT' AND published_offset IS NOT NULL"));
         assertTrue(worker.runBatch(TENANT,"recheck",1).isEmpty());
+        long pending=count("SELECT COUNT(*) FROM tc_outbox WHERE event_type LIKE '%.v1' AND status<>'SENT'");
+        assertEquals(0,pending);
+        evidence.put("pendingAfterDrain",pending);
         assertEquals(money,ledger());
         assertEquals(0,count("""
             SELECT COUNT(*) FROM tc_payment_receipt r WHERE r.amount<>(

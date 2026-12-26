@@ -138,6 +138,7 @@ jobs:
 
   recovery-drill:
     outputs:
+      metrics: ${{ steps.evidence.outputs.metrics }}
       passed: ${{ steps.evidence.outputs.passed }}
       revision: ${{ steps.evidence.outputs.revision }}
       run: ${{ steps.evidence.outputs.run }}
