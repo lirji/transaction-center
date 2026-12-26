@@ -33,3 +33,10 @@ HotSku事务复用表若绑定TransactionSynchronizationManager自定义resource
 ## 验证状态
 
 缓存与热点保护阶段387项/28套全量通过，17项边界和真实dev_infra Redis严格坏值验证通过，临时验证ACL已移除；独立审查发现的缺字段缓存解码及旧连接清理问题已关闭。实现默认关闭Redis缓存，无新DDL，共享V029。证据见任务evidence/catalog-protection。生产专用ACL、容量与故障环境验收仍需完成。
+
+## P12 热点等待与集中发布
+
+- 每实例 `TRADE_CATALOG_QUERY_MAX_WAITERS` 默认 64，可设 1 至 4096。该值限制所有商品展示查询等待在途结果的总线程数。回源请求仍受键数、并发和速率预算约束。已完成的结果在 Redis 慢写期间可直接复用。等待超限或超时返回 HTTP 429、`CATALOG_QUERY_BUSY` 和 `Retry-After: 1`，不会再开一次主库读取。中断或超时只结束当前等待，不取消共享回源。
+- 每个实例对同一租户仅合并已提交且尚在排队的目录失效。任务开始前先清除登记，执行期间的再次发布会触发下一次轮换。队列拒绝会撤销登记，后续提交可以重新投递。仍沿用单线程、128 个排队位置及短 TTL，未增加跨实例锁。队列满或 Redis 故障时依然可能短时读到旧展示，成交价格与可售性仍由主库校验。
+- 结合 `trade.catalog.singleflight.waiting`、`trade.catalog.singleflight.rejected`、`trade.catalog.singleflight.timeouts` 和原有数据库回源次数判断请求线程压力。`trade.catalog.cache.coalesced` 只计合并掉的排队任务，不代表执行成功。另看轮换成功、Redis 拒绝和故障计数。调整等待上限前需给支付、退款和其他接口留出请求线程。回退配置时恢复默认并重启，回退代码不需要改库或清空 Redis。
+- 在可用 Docker 的隔离环境运行 `mvn -B '-Dtest=HotInventoryIT#catalogGenerationAndRedisOutageStayBounded' -Dsurefire.failIfNoSpecifiedTests=false test`。使用独立 Redis 7 和 MySQL 容器，覆盖正负缓存、回滚、提交后代次轮换、迟到旧写和实际停服。仅在测试中暂停回源入口以固定竞争顺序。测试以次数及状态断言为准，不证明生产吞吐和尾延迟。

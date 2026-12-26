@@ -121,6 +121,7 @@ trade:
     redis-io-limit: ${TRADE_CATALOG_REDIS_IO_LIMIT:32}
     redis-timeout-ms: ${TRADE_CATALOG_REDIS_TIMEOUT_MS:50}
     query-max-keys: ${TRADE_CATALOG_QUERY_MAX_KEYS:1024}
+    query-max-waiters: ${TRADE_CATALOG_QUERY_MAX_WAITERS:64}
     query-db-concurrency: ${TRADE_CATALOG_QUERY_DB_CONCURRENCY:2}
     query-db-rate: ${TRADE_CATALOG_QUERY_DB_RATE:64}
     query-wait-ms: ${TRADE_CATALOG_QUERY_WAIT_MS:150}

@@ -16,6 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class RedisCatalogCache implements CatalogCachePort,AutoCloseable {
     private static final JsonMapper JSON=JsonMapper.builder().enable(tools.jackson.databind.DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES,tools.jackson.databind.DeserializationFeature.FAIL_ON_NULL_CREATOR_PROPERTIES,tools.jackson.databind.DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES,tools.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).disable(tools.jackson.databind.DeserializationFeature.ACCEPT_FLOAT_AS_INT).disable(tools.jackson.databind.MapperFeature.ALLOW_COERCION_OF_SCALARS).build();
     private final boolean enabled;private final String environment;private final RedisClient client;private final Semaphore io;private final ThreadPoolExecutor invalidations;private final ReentrantLock connecting=new ReentrantLock();private volatile StatefulRedisConnection<String,String> connection;private volatile long reconnectAfter;
+    private final CatalogInvalidations rotations;
     private final AtomicLong failures=new AtomicLong(),invalidated=new AtomicLong(),rejected=new AtomicLong();
     private final AtomicLong lookups = new AtomicLong(), lookupNanos = new AtomicLong();
     private final AtomicLong stores = new AtomicLong(), storeNanos = new AtomicLong();
@@ -27,7 +28,8 @@ public class RedisCatalogCache implements CatalogCachePort,AutoCloseable {
             var uri=RedisURI.Builder.redis(host,port).withAuthentication(user,password.toCharArray()).withTimeout(Duration.ofMillis(timeout)).build();client=RedisClient.create(uri);
             client.setOptions(ClientOptions.builder().autoReconnect(false).socketOptions(SocketOptions.builder().connectTimeout(Duration.ofMillis(200)).build()).timeoutOptions(TimeoutOptions.enabled(Duration.ofMillis(timeout))).build());
             invalidations=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(128),task->{var thread=new Thread(task,"catalog-cache-invalidate");thread.setDaemon(true);return thread;},new ThreadPoolExecutor.AbortPolicy());
-        } else {client=null;invalidations=null;}
+            rotations = new CatalogInvalidations(invalidations, this::rotate);
+        } else {client=null;invalidations=null;rotations=null;}
     }
     /** 代次初始化原子争抢后读取赢家，同代次键才允许命中。 */
     @Override public Probe lookup(Query query) {
@@ -62,7 +64,7 @@ public class RedisCatalogCache implements CatalogCachePort,AutoCloseable {
         if(!enabled) return;if(!TransactionSynchronizationManager.isActualTransactionActive()) throw new IllegalStateException("目录失效必须注册在发布事务内");
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
             /** 网络发生在不继承交易连接的执行器线程，失败由数据TTL兜底。 */
-            @Override public void afterCommit() {try {invalidations.execute(()->rotate(tenant));}catch(RejectedExecutionException full) {rejected.incrementAndGet();}}
+            @Override public void afterCommit() {try {rotations.submit(tenant);}catch(RejectedExecutionException full) {rejected.incrementAndGet();}}
         });
     }
     private void rotate(long tenant) {noTransaction();if(!permit()) return;try {commands().set(generationKey(tenant),UUID.randomUUID().toString(),new SetArgs().px(3_600_000));invalidated.incrementAndGet();}catch(RuntimeException error){failures.incrementAndGet();}finally{io.release();}}
@@ -81,12 +83,12 @@ public class RedisCatalogCache implements CatalogCachePort,AutoCloseable {
     private void canonical(String generation) {if(generation==null || !UUID.fromString(generation).toString().equals(generation)) throw new IllegalArgumentException("目录代次无效");}
     private void noTransaction() {if(TransactionSynchronizationManager.isActualTransactionActive()) throw new IllegalStateException("Redis展示缓存不能在数据库事务内调用");}
     /** 低基数故障计数，不记录Redis地址凭据或业务键。 */
-    public Statistics statistics() {return new Statistics(failures.get(),invalidated.get(),rejected.get(),lookups.get(),lookupNanos.get(),stores.get(),storeNanos.get());}
+    public Statistics statistics() {return new Statistics(failures.get(),invalidated.get(),rejected.get(),lookups.get(),lookupNanos.get(),stores.get(),storeNanos.get(),rotations==null?0:rotations.coalesced());}
     /** 关闭只影响本实例连接和执行器，不删除共享Redis数据。 */
     @jakarta.annotation.PreDestroy
     @Override public void close() {if(invalidations!=null) invalidations.shutdownNow();var found=connection;if(found!=null) found.close();if(client!=null) client.shutdown();}
     /** 值内再次绑定规范查询，防止租户键或分页键串值。 */
     public record Payload(String identity,Value value) {}
     /** 指标计数不含高基数标签。 */
-    public record Statistics(long failures,long invalidations,long rejected,long lookups,long lookupNanos,long stores,long storeNanos) {}
+    public record Statistics(long failures,long invalidations,long rejected,long lookups,long lookupNanos,long stores,long storeNanos,long coalesced) {}
 }

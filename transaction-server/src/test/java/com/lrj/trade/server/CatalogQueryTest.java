@@ -72,4 +72,72 @@ class CatalogQueryTest {
     @Test void outerTransactionIsRejectedBeforeCacheOrDatabase() {
         var cache=mock(CatalogCachePort.class);var loader=mock(CatalogQueryLoader.class);var service=service(cache,loader,1,64);TransactionSynchronizationManager.setActualTransactionActive(true);try{assertThrows(IllegalStateException.class,()->service.product(1,1));}finally{TransactionSynchronizationManager.setActualTransactionActive(false);}verifyNoInteractions(cache,loader);
     }
+
+    @Test void degradedWaitersAreBoundedAndInterruptReleasesCapacity() throws Exception {
+        var cache = mock(CatalogCachePort.class);
+        var loader = mock(CatalogQueryLoader.class);
+        when(cache.lookup(any())).thenThrow(new IllegalStateException("Redis unavailable"));
+        var entered = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        when(loader.load(any())).thenAnswer(call -> {
+            entered.countDown();
+            assertTrue(release.await(5,TimeUnit.SECONDS));
+            return value(1,"商品",1);
+        });
+        var service = new CatalogQueryService(cache,loader,1,1,64,1000,1);
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var leader = executor.submit(()->service.product(1,1));
+            try {
+                assertTrue(entered.await(2,TimeUnit.SECONDS));
+                var thread = new AtomicReference<Thread>();
+                var waiter = executor.submit(()->{
+                    thread.set(Thread.currentThread());
+                    assertEquals("CATALOG_QUERY_BUSY",assertThrows(TradeException.class,()->service.product(1,1)).code());
+                    return Thread.currentThread().isInterrupted();
+                });
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);
+                while (service.statistics().waiting()==0 && System.nanoTime()<until) Thread.sleep(1);
+                assertEquals(1,service.statistics().waiting());
+                assertEquals("CATALOG_QUERY_BUSY",assertThrows(TradeException.class,()->service.product(1,1)).code());
+                assertEquals(1,service.statistics().waiterRejections());
+                thread.get().interrupt();
+                assertTrue(waiter.get(2,TimeUnit.SECONDS));
+                assertEquals(0,service.statistics().waiting());
+                assertEquals(0,service.statistics().timeouts());
+                assertFalse(leader.isDone());
+            } finally { release.countDown(); }
+            assertEquals("商品",leader.get(2,TimeUnit.SECONDS).name());
+        }
+        verify(loader,times(1)).load(any());
+        assertEquals(0,service.statistics().pendingKeys());
+    }
+
+    @Test void timeoutDoesNotCancelLeaderOrCreateFallbackReads() throws Exception {
+        var cache = mock(CatalogCachePort.class);
+        var loader = mock(CatalogQueryLoader.class);
+        when(cache.lookup(any())).thenReturn(new CatalogCachePort.Probe("generation",null,true));
+        var release = new CountDownLatch(1);
+        var entered = new CountDownLatch(1);
+        when(loader.load(any())).thenAnswer(call -> {
+            entered.countDown();
+            assertTrue(release.await(5,TimeUnit.SECONDS));
+            return value(1,"商品",1);
+        });
+        var service = new CatalogQueryService(cache,loader,1,1,64,10,1);
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var leader = executor.submit(()->service.product(1,1));
+            try {
+                assertTrue(entered.await(2,TimeUnit.SECONDS));
+                for (int i=1;i<=2;i++) {
+                    assertEquals("CATALOG_QUERY_BUSY",assertThrows(TradeException.class,()->service.product(1,1)).code());
+                    assertEquals(i,service.statistics().timeouts());
+                    assertEquals(0,service.statistics().waiting());
+                }
+                assertFalse(leader.isDone());
+            } finally { release.countDown(); }
+            assertEquals("商品",leader.get(2,TimeUnit.SECONDS).name());
+        }
+        verify(loader,times(1)).load(any());
+        assertEquals(0,service.statistics().pendingKeys());
+    }
 }

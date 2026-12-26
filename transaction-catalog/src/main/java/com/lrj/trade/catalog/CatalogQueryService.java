@@ -13,7 +13,9 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class CatalogQueryService {
     private final CatalogCachePort cache;
     private final CatalogQueryLoader loader;
-    private final Semaphore flights, reads;
+    private final Semaphore flights, reads, waiters;
+    private final int maxWaiters;
+    private final AtomicLong waiterRejections = new AtomicLong(), timeouts = new AtomicLong();
     private final ConcurrentHashMap<Flight, CompletableFuture<CatalogCachePort.Value>> pending = new ConcurrentHashMap<>();
     private final long waitMillis;
     private final int rate;
@@ -23,9 +25,32 @@ public class CatalogQueryService {
     private final AtomicLong rejected = new AtomicLong(), joined = new AtomicLong();
     private final AtomicLong waitsNanos = new AtomicLong(), waitsCompleted = new AtomicLong();
 
-    /** 预算按实例配置，主库并发默认仅占连接池少量容量。 */
-    public CatalogQueryService(CatalogCachePort cache,CatalogQueryLoader loader,@Value("${trade.catalog.query-max-keys:1024}") int maxKeys,@Value("${trade.catalog.query-db-concurrency:2}") int concurrency,@Value("${trade.catalog.query-db-rate:64}") int rate,@Value("${trade.catalog.query-wait-ms:150}") long waitMillis) {
-        if(maxKeys<1 || maxKeys>65536 || concurrency<1 || concurrency>8 || rate<1 || rate>10000 || waitMillis<1 || waitMillis>1000) throw new IllegalArgumentException("商品展示回源预算无效");this.cache=cache;this.loader=loader;flights=new Semaphore(maxKeys);reads=new Semaphore(concurrency);this.rate=rate;this.tokens=rate;this.waitMillis=waitMillis;
+    /** 保留原有嵌入调用的默认等待预算。 */
+    public CatalogQueryService(CatalogCachePort cache, CatalogQueryLoader loader, int maxKeys, int concurrency,
+            int rate, long waitMillis) {
+        this(cache, loader, maxKeys, concurrency, rate, waitMillis, 64);
+    }
+
+    /** 分开限制实例上的在途键、主库读取和等待线程，避免单一热点耗尽请求线程。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public CatalogQueryService(CatalogCachePort cache, CatalogQueryLoader loader,
+            @Value("${trade.catalog.query-max-keys:1024}") int maxKeys,
+            @Value("${trade.catalog.query-db-concurrency:2}") int concurrency,
+            @Value("${trade.catalog.query-db-rate:64}") int rate,
+            @Value("${trade.catalog.query-wait-ms:150}") long waitMillis,
+            @Value("${trade.catalog.query-max-waiters:64}") int maxWaiters) {
+        if (maxKeys < 1 || maxKeys > 65536 || concurrency < 1 || concurrency > 8 || rate < 1 || rate > 10000
+                || waitMillis < 1 || waitMillis > 1000 || maxWaiters < 1 || maxWaiters > 4096)
+            throw new IllegalArgumentException("商品展示回源预算无效");
+        this.cache = cache;
+        this.loader = loader;
+        flights = new Semaphore(maxKeys);
+        reads = new Semaphore(concurrency);
+        this.maxWaiters = maxWaiters;
+        waiters = new Semaphore(maxWaiters);
+        this.rate = rate;
+        this.tokens = rate;
+        this.waitMillis = waitMillis;
     }
     /** 会员商品页只返回展示数据，后续报价仍走原主库。 */
     @Transactional(propagation=Propagation.NEVER)
@@ -45,13 +70,13 @@ public class CatalogQueryService {
         var key = new Flight(query, probe.available() ? probe.generation() : "DEGRADED");
         var existing = pending.get(key);
         if (existing != null) return await(existing);
-        if (!flights.tryAcquire()) throw busy();
         var created = new CompletableFuture<CatalogCachePort.Value>();
-        existing = pending.putIfAbsent(key, created);
-        if (existing != null) {
-            flights.release();
-            return await(existing);
-        }
+        // 仅在确实要登记新键时占额度。同键并发抵达最后一个空位时仍能共享结果。
+        var selected = pending.computeIfAbsent(key, ignored -> {
+            if (!flights.tryAcquire()) throw busy();
+            return created;
+        });
+        if (selected != created) return await(selected);
 
         try {
             var result = load(query);
@@ -102,6 +127,12 @@ public class CatalogQueryService {
     }
 
     private CatalogCachePort.Value await(CompletableFuture<CatalogCachePort.Value> future) {
+        // Redis 慢写期间结果已可读，直接复用，不占用阻塞等待额度。
+        boolean waiting = !future.isDone();
+        if (waiting && !waiters.tryAcquire()) {
+            waiterRejections.incrementAndGet();
+            throw busy();
+        }
         joined.incrementAndGet();
         long start = System.nanoTime();
         try {
@@ -110,11 +141,13 @@ public class CatalogQueryService {
             Thread.currentThread().interrupt();
             throw busy();
         } catch (TimeoutException error) {
+            timeouts.incrementAndGet();
             throw busy();
         } catch (ExecutionException error) {
             if (error.getCause() instanceof RuntimeException runtime) throw runtime;
             throw new TradeException("CATALOG_QUERY_UNAVAILABLE", "商品展示暂不可用");
         } finally {
+            if (waiting) waiters.release();
             waitsNanos.addAndGet(System.nanoTime() - start);
             waitsCompleted.incrementAndGet();
         }
@@ -122,9 +155,11 @@ public class CatalogQueryService {
     private synchronized boolean ratePermit() {long now=System.nanoTime();tokens=Math.min(rate,tokens+(now-tick)/1_000_000_000d*rate);tick=now;if(tokens<1) return false;tokens-=1;return true;}
     private TradeException busy() {rejected.incrementAndGet();return new TradeException("CATALOG_QUERY_BUSY","商品展示繁忙，请稍后重试");}
     /** 低基数累计指标，不将租户或请求键用于时序标签。 */
-    public Statistics statistics() {return new Statistics(hits.get(),loads.get(),rejected.get(),joined.get(),pending.size(),negativeHits.get(),waitsCompleted.get(),waitsNanos.get());}
+    public Statistics statistics() {return new Statistics(hits.get(),loads.get(),rejected.get(),joined.get(),pending.size(),negativeHits.get(),waitsCompleted.get(),waitsNanos.get(),
+        maxWaiters - waiters.availablePermits(), waiterRejections.get(), timeouts.get());}
     /** 等待者不会跨目录发布代次共享旧结果。 */
     private record Flight(CatalogCachePort.Query query,String generation) {}
     /** 观测只读快照，不从清理后的Map推测累计计数。 */
-    public record Statistics(long hits,long loads,long rejected,long joined,int pendingKeys,long negativeHits,long waitsCompleted,long waitsNanos) {}
+    public record Statistics(long hits,long loads,long rejected,long joined,int pendingKeys,long negativeHits,long waitsCompleted,long waitsNanos,
+        int waiting, long waiterRejections, long timeouts) {}
 }
