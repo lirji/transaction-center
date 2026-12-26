@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useLayoutEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Button, ConfirmDialog, Field, StackForm, StateBanner } from '../../components/ui'
 import { Select } from '../../components/Select'
@@ -11,8 +11,8 @@ import { MutationBanner } from '../../shared/ui/QueryGate'
 const results = { ACCEPTED: '验收通过', PARTIAL: '部分通过', REJECTED: '拒绝验收' }
 type Decision = keyof typeof results
 
-export function InspectionForm({ row, canWrite, lookup }: {
-  row: AdminReturnDetail; canWrite: boolean; lookup: string
+export function InspectionForm({ row, canWrite, lookup, onDirty }: {
+  row: AdminReturnDetail; canWrite: boolean; lookup: string; onDirty: (dirty: boolean) => void
 }) {
   const [result, setResult] = useState<Decision>('ACCEPTED')
   const [quantity, setQuantity] = useState('0')
@@ -46,7 +46,14 @@ export function InspectionForm({ row, canWrite, lookup }: {
     }
   }
 
-  if (row.status === 'INSPECTED' || row.inspection || inspect.isSuccess) {
+  const complete = row.status === 'INSPECTED' || Boolean(row.inspection) || inspect.isSuccess
+  const dirty = canWrite && !complete && (result !== 'ACCEPTED' || quantity !== '0' || Boolean(evidence))
+  useLayoutEffect(() => {
+    onDirty(dirty)
+    return () => onDirty(false)
+  }, [dirty, onDirty])
+
+  if (complete) {
     return <StateBanner tone="info" title="该单已验收" detail={`退货单 ${label}，请在验收记录中核对结果。`} />
   }
   return <>

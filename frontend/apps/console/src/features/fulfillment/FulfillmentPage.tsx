@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { formatMinor } from '../../shared/api/money'
 import { financialLabels, orderLabels } from '../orders/orderStatus'
 import { useState, type FormEvent } from 'react'
@@ -10,10 +11,15 @@ import { useAuth } from '../../shared/auth/useAuth'
 import { TRADE_FULFILLMENT_WRITE } from '../../shared/auth/auth-context'
 
 export function FulfillmentPage() {
+  const [params] = useSearchParams()
+  const initial = params.get('orderNo') ?? ''
+  return <FulfillmentForm key={initial} initial={initial} />
+}
+
+function FulfillmentForm({ initial }: { initial: string }) {
   const auth = useAuth()
   const canWrite = auth.hasScope(TRADE_FULFILLMENT_WRITE)
-  const [params] = useSearchParams()
-  const [orderNo, setOrderNo] = useState(() => params.get('orderNo') ?? '')
+  const [orderNo, setOrderNo] = useState(initial)
   const [checked, setChecked] = useState('')
   const check = useQuery({
     queryKey: ['admin-order', checked], queryFn: ({ signal }) => api.order(checked, signal), enabled: !!checked, retry: false,
@@ -32,14 +38,16 @@ export function FulfillmentPage() {
     },
   })
 
+  const delivery = useDraftGuard('交付信息', canWrite && Boolean(sourceRequestId || deliveryRef))
   function changeOrder(next: string) {
-    if (next.trim() !== orderNo.trim()) {
+    if (next.trim() === orderNo.trim()) return setOrderNo(next)
+    delivery.request(() => {
+      setOrderNo(next)
       setChecked('')
       setSourceRequestId('')
       setDeliveryRef('')
       fulfill.reset()
-    }
-    setOrderNo(next)
+    }, '更换订单会清空当前来源请求号和交付凭证，不会声明交付。')
   }
 
   function submit(event: FormEvent) {
@@ -86,6 +94,7 @@ export function FulfillmentPage() {
           </StackForm>
         </Panel>
       </div>
+      {delivery.dialog}
       {confirmOpen ? (
         <ConfirmDialog
           title="确认整单已交付"

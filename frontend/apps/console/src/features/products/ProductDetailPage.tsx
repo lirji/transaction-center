@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { RecordHeader, WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { useLocalListPage, useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
@@ -47,6 +48,34 @@ function ProductDetail({ id }: { id: string }) {
   const [editSpecKey, setEditSpecKey] = useState('')
   const [editSpecValue, setEditSpecValue] = useState('')
 
+  const initialSpec = editing && Object.entries(editing.specification)[0]
+  const skuEdit = useDraftGuard('SKU 修改', Boolean(editing && (
+    editPrice !== String(editing.unitPrice) || editCurrency !== editing.currency || editStockType !== editing.stockType ||
+    editSpecKey !== (initialSpec?.[0] ?? '') || editSpecValue !== (initialSpec?.[1] ?? '')
+  )))
+  function closeSku() { skuEdit.request(() => setEditing(undefined)) }
+  const writable = product.data?.status === productStatusSchema.enum.DRAFT
+  const changed = writable && Boolean((name && name !== product.data?.name) ||
+    (unitPrice && unitPrice !== String(product.data?.unitPrice)) || (currency && currency !== product.data?.currency))
+  const adding = writable && Boolean(skuNo || skuPrice || skuCurrency || stockType !== 'PHYSICAL' || specKey !== 'color' || specValue)
+  const details = useDraftGuard('商品资料', changed)
+  const extra = useDraftGuard('新增 SKU', adding)
+  function resetDetails() {
+    setName('')
+    setUnitPrice('')
+    setCurrency('')
+    setFormError('')
+  }
+  function resetSku() {
+    setSkuNo('')
+    setSkuPrice('')
+    setSkuCurrency('')
+    setStockType('PHYSICAL')
+    setSpecKey('color')
+    setSpecValue('')
+    setSkuAddError('')
+  }
+
   const invalidate = async () => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['product', id] }),
@@ -57,7 +86,7 @@ function ProductDetail({ id }: { id: string }) {
   const onConflict = (error: unknown) => void invalidateIfVersionConflict(queryClient, error, ['product', id])
   const edit = useMutation({
     mutationFn: (body: { expectedVersion: number; name: string; unitPrice: number; currency: string }) => api.editProduct(id, body),
-    onSuccess: invalidate,
+    onSuccess: async () => { resetDetails(); await invalidate() },
     onError: onConflict,
   })
   const publish = useMutation({
@@ -72,7 +101,7 @@ function ProductDetail({ id }: { id: string }) {
   })
   const addSku = useMutation({
     mutationFn: (body: { expectedVersion: number; skuNo: string; unitPrice: number; currency: string; stockType: 'PHYSICAL' | 'SERVICE'; specification: Record<string, string> }) => api.addSku(id, body),
-    onSuccess: invalidate,
+    onSuccess: async () => { resetSku(); await invalidate() },
     onError: onConflict,
   })
   const saveSku = useMutation({
@@ -160,7 +189,7 @@ function ProductDetail({ id }: { id: string }) {
         title={current.name}
         description={`版本 ${current.version} · 目录价用于商品管理，实际应付额以订单为准。`}
         actions={<>
-          {draft && <Button tone="primary" disabled={publish.isPending} aria-haspopup="dialog" onClick={() => setConfirm('publish')}>发布</Button>}
+          {draft && <Button tone="primary" disabled={publish.isPending || changed || adding || edit.isPending || addSku.isPending} aria-haspopup="dialog" onClick={() => setConfirm('publish')}>发布</Button>}
           {current.status === productStatusSchema.enum.PUBLISHED &&
             <Button disabled={unpublish.isPending} aria-haspopup="dialog" onClick={() => setConfirm('unpublish')}>下架</Button>}
         </>}
@@ -168,6 +197,13 @@ function ProductDetail({ id }: { id: string }) {
       {draft && <WorkSections sections={[
         { id: 'product-skus', label: 'SKU 列表' }, { id: 'product-edit', label: '编辑草稿' }, { id: 'product-add', label: '追加 SKU' },
       ]} />}
+      {details.dialog}
+      {extra.dialog}
+      {(changed || adding) && <div className="draft-notice" role="status">
+        <strong>发布前请处理未保存的内容</strong>
+        {changed && <Button tone="ghost" disabled={edit.isPending} onClick={() => details.request(() => { resetDetails(); edit.reset() }, '将恢复到已保存的商品资料，新增 SKU 的输入不受影响。')}>撤销商品修改</Button>}
+        {adding && <Button tone="ghost" disabled={addSku.isPending} onClick={() => extra.request(() => { resetSku(); addSku.reset() }, '将清空本次新增 SKU 的输入，商品资料不受影响。')}>清空新增 SKU</Button>}
+      </div>}
       <MutationBanner
         error={edit.error ?? addSku.error}
         success={edit.data || publish.data || unpublish.data || addSku.data || saveSku.data ? `记录编号 ${(edit.data ?? publish.data ?? unpublish.data ?? addSku.data ?? saveSku.data)?.resourceId}` : undefined}
@@ -229,7 +265,7 @@ function ProductDetail({ id }: { id: string }) {
         </Panel>
         {draft ? (
           <div className="registry-layout">
-            <Panel id="product-edit" tabIndex={-1}>
+            <Panel id="product-edit" inert={edit.isPending} tabIndex={-1}>
               <h2>编辑草稿</h2>
               <StackForm onSubmit={submitEdit} actions={<Button tone="primary" type="submit" loading={edit.isPending}>保存</Button>}>
                 <Field label="名称" wide><input value={name} placeholder={current.name} onChange={(event) => setName(event.target.value)} /></Field>
@@ -239,7 +275,7 @@ function ProductDetail({ id }: { id: string }) {
                 <Field label="币种"><input value={currency} placeholder={current.currency} onChange={(event) => setCurrency(event.target.value)} /></Field>
               </StackForm>
             </Panel>
-            <Panel id="product-add" tabIndex={-1}>
+            <Panel id="product-add" inert={addSku.isPending} tabIndex={-1}>
               <h2>追加 SKU</h2>
               <StackForm onSubmit={submitSku} actions={<Button tone="primary" type="submit" loading={addSku.isPending}>追加</Button>}>
                 <Field label="SKU 编码"><input value={skuNo} onChange={(event) => setSkuNo(event.target.value)} required /></Field>
@@ -259,7 +295,8 @@ function ProductDetail({ id }: { id: string }) {
         ) : <StateBanner tone="info" title="已发布快照不可改商品正文" detail="下架不会清理库存或历史快照。" />}
       </div>
       {draft && editing && (
-        <Modal title={`编辑 SKU ${editing.skuNo}`} pending={saveSku.isPending} onClose={() => setEditing(undefined)}>
+        <Modal title={`编辑 SKU ${editing.skuNo}`} pending={saveSku.isPending} onClose={closeSku}>
+          {skuEdit.dialog}
           <form className="modal-form-grid" onSubmit={submitSkuEdit}>
             <MutationBanner error={saveSku.error} />
             <Field label="单价" error={skuEditError}><input data-initial-focus value={editPrice} onChange={(event) => setEditPrice(event.target.value)} required /></Field>
@@ -273,7 +310,7 @@ function ProductDetail({ id }: { id: string }) {
             <Field label="规格键"><input value={editSpecKey} onChange={(event) => setEditSpecKey(event.target.value)} /></Field>
             <Field label="规格值"><input value={editSpecValue} onChange={(event) => setEditSpecValue(event.target.value)} /></Field>
             <footer className="modal-actions">
-              <Button onClick={() => setEditing(undefined)} disabled={saveSku.isPending}>取消</Button>
+              <Button onClick={closeSku} disabled={saveSku.isPending}>取消</Button>
               <Button tone="primary" type="submit" loading={saveSku.isPending}>{saveSku.isPending ? '正在保存…' : '保存 SKU'}</Button>
             </footer>
           </form>
