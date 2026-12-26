@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Button, DataTable, Panel } from '../../components/ui'
 import { api, type OperationsRange } from '../../shared/api/client'
@@ -25,16 +26,42 @@ export function OperationsAnalysis({ range, orderPath, showTrend, periodReady, e
     enabled: visible && periodReady,
     retry: false,
   })
-  return <Panel className="period-summary">
-    <div className="panel-head">
+  return <Panel className="period-summary period-analysis" aria-label="订单状态与日趋势">
+    {!enhanced && <div className="panel-head">
       <h2>订单状态与日趋势</h2>
-      {!enhanced && (dataView
+      {dataView
         ? <Button aria-pressed={showTable} onClick={() => setShowTable(!showTable)}>{showTable ? '查看图表' : '查看数据表'}</Button>
-        : <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起分析' : '查看经营分析'}</Button>)}
-    </div>
+        : <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起分析' : '查看经营分析'}</Button>}
+    </div>}
     {visible && !periodReady && <p className="panel-note" role="status">正在读取统计期间…</p>}
     {visible && periodReady && <QueryGate query={query} emptyTitle="暂无经营分析" emptyDetail="请选择交易期间。">
       {(analysis) => {
+        if (enhanced) {
+          const rate = analysis.payableCount ? analysis.convertedCount / analysis.payableCount : null
+          return <div className="analysis-split">
+            <Suspense fallback={<p role="status">正在加载每日分析…</p>}>
+              <DailyExplorer key={JSON.stringify(range)} analysis={analysis} />
+            </Suspense>
+            <section className="conversion-panel">
+              <h2>付费转化</h2>
+              <div className="conversion-summary">
+                <div className="conversion-dial" style={{ background: `conic-gradient(var(--accent) ${(rate ?? 0) * 100}%, #ebeff8 0)` }}>
+                  <strong>{rate === null ? '—' : percent.format(rate)}</strong>
+                </div>
+                <dl>
+                  <div><dt>有应付额订单</dt><dd>{formatInteger(analysis.payableCount)}</dd></div>
+                  <div><dt>已确认收款</dt><dd>{formatInteger(analysis.convertedCount)}</dd></div>
+                </dl>
+              </div>
+              <h3>订单状态</h3>
+              {analysis.orderStates.length === 0 && <p className="panel-note">所选期间暂无订单</p>}
+              {analysis.orderStates.map(({status, count}) => <Link key={status}
+                to={`${orderPath}?${new URLSearchParams({ ...range, status, sort: 'CREATED_DESC' })}`}>
+                <i data-status={status} />{orderLabels[status]}<strong>{formatInteger(count)}</strong><ChevronRight size={15}/>
+              </Link>)}
+            </section>
+          </div>
+        }
         const peak = Math.max(1, ...analysis.daily.map((daily) => Math.max(daily.orderCount, daily.paidOrderCount)))
         const selected = analysis.daily.find(({ day }) => day === selectedDate) ?? analysis.daily.at(-1)
         const statusContext = <>
@@ -52,10 +79,7 @@ export function OperationsAnalysis({ range, orderPath, showTrend, periodReady, e
         </>
         return <>
           {!dataView && statusContext}
-          {enhanced && <Suspense fallback={<p role="status">正在加载每日分析…</p>}>
-            <DailyExplorer key={JSON.stringify(range)} analysis={analysis} />
-          </Suspense>}
-          {!enhanced && dataView && !showTable && <div className="order-trend">
+          {dataView && !showTable && <div className="order-trend">
             <div className="trend-heading">
               <div className="chart-legend"><span>创建订单</span><span>确认付费</span></div>
               <div role="status">{selected ? `${selected.day} · 创建 ${formatInteger(selected.orderCount)} 单 · 确认付费 ${formatInteger(selected.paidOrderCount)} 单` : '暂无日趋势'}</div>
@@ -74,7 +98,7 @@ export function OperationsAnalysis({ range, orderPath, showTrend, periodReady, e
               </div>
             </div>
           </div>}
-          {!enhanced && (!dataView || showTable) && <DataTable label="每日订单与资金" tools={false}>
+          {(!dataView || showTable) && <DataTable label="每日订单与资金" tools={false}>
             <thead><tr><th>日期（北京时间）</th><th className="numeric-cell">创建订单</th>
               <th className="numeric-cell">确认付费订单</th><th className="numeric-cell">净收款（{analysis.currency} 最小单位）</th></tr></thead>
             <tbody>{analysis.daily.map((day) => <tr key={day.day}>

@@ -53,11 +53,11 @@
 .metric-value { font-size: var(--font-size-metric); }
 .operations-preview-workspace .metric { min-height: 68px; padding-block: 8px; }
 .operations-preview-workspace .metric-value { font-size: 23px; }
-.analytics-workspace .metric-grid { gap: 1px; overflow: hidden; border-radius: 9px; background: #6674cc; }
-.analytics-workspace .metric { border: 0; border-radius: 0; background: #252f69; color: white; }
-.analytics-workspace .metric-primary, .analytics-workspace .metric:hover { background: #3748a0; }
-.analytics-workspace .metric :is(.metric-label,.metric-label svg,.metric-value small,.metric-comparison) { color: #dce3ff; }
-.analytics-workspace .metric:focus-visible { outline-offset: -3px; }
+.analytics-workspace:where(:not(.analytics-explore)) .metric-grid { gap: 1px; overflow: hidden; border-radius: 9px; background: #6674cc; }
+.analytics-workspace:where(:not(.analytics-explore)) .metric { border: 0; border-radius: 0; background: #252f69; color: white; }
+.analytics-workspace:where(:not(.analytics-explore)) .metric-primary, .analytics-workspace:where(:not(.analytics-explore)) .metric:hover { background: #3748a0; }
+.analytics-workspace:where(:not(.analytics-explore)) .metric :is(.metric-label,.metric-label svg,.metric-value small,.metric-comparison) { color: #dce3ff; }
+.analytics-workspace:where(:not(.analytics-explore)) .metric:focus-visible { outline-offset: -3px; }
 .funding-details { padding: 8px 0; border-block: 1px solid var(--line); }
 .funding-details summary { color: var(--accent); font-size: var(--font-size-caption); font-weight: 650; cursor: pointer; }
 .funding-details[open] summary { margin-bottom: 8px; }

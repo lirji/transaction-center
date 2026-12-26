@@ -1,15 +1,16 @@
+import { displayYuan } from './dailyFields'
 import { SourceWorkspaces } from './SourceWorkspaces'
 import { OperationsAnalysis } from './OperationsAnalysis'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useLocalListPage, useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
 import { usePageSize } from '../../shared/ui/usePageSize'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ArrowRight, BarChart3 } from 'lucide-react'
+import { ArrowUpRight, ArrowRight, BarChart3, CalendarDays, ChevronDown, ShoppingBag, Wallet, Receipt, CreditCard } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Field, Panel, StateBanner, DataTable } from '../../components/ui'
 import { api, type OperationsRange } from '../../shared/api/client'
-import { beijingRange, formatBeijingInput } from '../../shared/api/businessTime'
+import { beijingRange, businessRangeOptions, formatBeijingInput } from '../../shared/api/businessTime'
 import { type OperationsScope, operationsFinancialFactSchema } from '../../shared/api/schemas'
 import { parseCurrencyCode, parseTimeWindow } from '../../shared/api/validate'
 import { FilterBar, TimeRangeFields } from '../../shared/ui/FilterBar'
@@ -25,18 +26,9 @@ const financeLabels = {
   NET: '期间净收款',
 } satisfies Record<OperationsScope, string>
 const integerFormat = new Intl.NumberFormat('zh-CN')
-const CNY_MINOR_UNITS_PER_YUAN = 100n
 
 function displayAmount(amount: string | number | bigint) {
   return integerFormat.format(BigInt(amount))
-}
-
-function displayYuan(value: string | number) {
-  const amount = BigInt(value)
-  const absolute = amount < 0n ? -amount : amount
-  const yuan = integerFormat.format(absolute / CNY_MINOR_UNITS_PER_YUAN)
-  const minor = String(absolute % CNY_MINOR_UNITS_PER_YUAN).padStart(2, '0')
-  return `${amount < 0n ? '−' : ''}${yuan}.${minor}`
 }
 
 export function TodaySummary({ enabled }: { enabled: boolean }) {
@@ -178,12 +170,13 @@ export function OperationsSummary({ preview, enhanced = false }: { preview?: Des
     if (scope) factSection.current?.scrollIntoView?.({ block: 'start' })
   }, [scope])
 
-  function run() {
+  function run(input = { from, to, currency }) {
     setError('')
     try {
-      const window = parseTimeWindow(from, to)
+      const window = parseTimeWindow(input.from, input.to)
       if (!window) throw new Error('请选择统计起止时间')
-      const next = { ...window, currency: parseCurrencyCode(currency) }
+      const next = { ...window, currency: parseCurrencyCode(input.currency) }
+      if (enhanced) setShowFilters(false)
       setScope(undefined)
       if (range && range.createdFrom === next.createdFrom && range.createdTo === next.createdTo && range.currency === next.currency) {
         void summary.refetch()
@@ -196,10 +189,39 @@ export function OperationsSummary({ preview, enhanced = false }: { preview?: Des
     }
   }
 
+  const start = formatBeijingInput(Date.parse(range.createdFrom))
+  const end = formatBeijingInput(Date.parse(range.createdTo))
+  const calendarDays = start.slice(11) === '00:00:00' && end.slice(11) === '00:00:00'
+  const periodText = calendarDays
+    ? `${start.slice(0, 10)} 至 ${formatBeijingInput(Date.parse(range.createdTo) - 1).slice(0, 10)}`
+    : `${start.replace('T', ' ')} 至 ${end.replace('T', ' ')}（不含结束）`
+
   return (
     <div className="section-gap">
-      <Panel className="period-summary">
-        <div className="panel-head"><h2>期间经营汇总</h2>
+      <Panel className="period-summary period-overview" aria-label="期间经营汇总">
+        <div className="panel-head">{enhanced ? <div className="period-options">
+          <div role="group" aria-label="快捷统计期间">
+            {businessRangeOptions.filter(([key]) => key !== 'yesterday').map(([key, label]) => {
+              const preset = beijingRange(key)
+              const window = parseTimeWindow(preset.from, preset.to)!
+              return <button key={key} type="button"
+                aria-pressed={window.createdFrom === range.createdFrom && window.createdTo === range.createdTo}
+                onClick={() => {
+                  setFrom(preset.from)
+                  setTo(preset.to)
+                  setCurrency(range.currency)
+                  run({ ...preset, currency: range.currency })
+                }}>{label}</button>
+            })}
+          </div>
+          <Button aria-expanded={showFilters} onClick={() => {
+            setFrom(start)
+            setTo(end)
+            setCurrency(range.currency)
+            setError('')
+            setShowFilters(!showFilters)
+          }}><CalendarDays size={16} />{periodText} · {range.currency}<ChevronDown size={14} /></Button>
+        </div> : <h2>期间经营汇总</h2>}
           <div className="queue-actions">
           {!showTrend && <Button aria-expanded={showFilters}
             onClick={() => setShowFilters(!showFilters)}>统计期间</Button>}
@@ -208,7 +230,7 @@ export function OperationsSummary({ preview, enhanced = false }: { preview?: Des
           </Button>
           </div>
         </div>
-        {(showTrend || showFilters) && <FilterBar onSubmit={run}>
+        {((showTrend && !enhanced) || showFilters) && <FilterBar onSubmit={() => run()}>
           <Field label="统计币种"><input value={currency} onChange={(event) => setCurrency(event.target.value)} maxLength={3} required /></Field>
           <TimeRangeFields labelPrefix="统计" from={from} to={to} onFrom={setFrom} onTo={setTo} />
         </FilterBar>}
@@ -219,10 +241,10 @@ export function OperationsSummary({ preview, enhanced = false }: { preview?: Des
             const baseline = contrast ? prior.data : undefined
             return (
               <>
-                <div className="metrics-context">
+                {!enhanced && <div className="metrics-context">
                   <span>{formatBeijingTime(result.from)} 至 {formatBeijingTime(result.to)}（北京时间，含起始、不含结束）</span>
                   <span>读取于 {formatBeijingTime(result.observedAt)}</span>
-                </div>
+                </div>}
                 {contrast && prior.isLoading && <p className="panel-note" role="status">正在读取上一期…</p>}
                 {contrast && prior.isError && <div className="metric-error">
                   <span role="status">上一期读取失败</span><Button tone="ghost" onClick={() => void prior.refetch()}>重试上期</Button>
@@ -230,19 +252,19 @@ export function OperationsSummary({ preview, enhanced = false }: { preview?: Des
                 {baseline && <p className="panel-note">上期 {formatBeijingTime(baseline.from)} 至 {formatBeijingTime(baseline.to)}（北京时间）</p>}
                 <div className="metric-grid">
                   <Link className="metric" to={`${orderPath}?${orderQuery}`} aria-label="查看创建订单">
-                    <MetricValue name="新建订单" value={result.orderCount} unit="单" baseline={baseline?.orderCount} />
+                    {enhanced && <ShoppingBag className="metric-icon" aria-hidden="true" />}<MetricValue name="新建订单" value={result.orderCount} unit="单" baseline={baseline?.orderCount} />
                   </Link>
                   <Link className="metric" to={`${orderPath}?${orderQuery}`} aria-label="查看创建应付额关联订单">
-                    <MetricValue name="创建应付额" value={result.orderPayable} unit="最小单位" baseline={baseline?.orderPayable}
+                    {enhanced && <Receipt className="metric-icon" aria-hidden="true" />}<MetricValue name="创建应付额" value={result.orderPayable} unit="最小单位" baseline={baseline?.orderPayable}
                       displayCny={result.currency === 'CNY'} />
                   </Link>
                   <button type="button" className="metric" aria-expanded={scope === 'NORMAL_RECEIPT'}
                     aria-label="查看确认付费订单的收款" onClick={() => setScope('NORMAL_RECEIPT')}>
-                    <MetricValue name="确认付费订单" value={result.paidOrderCount} unit="单" baseline={baseline?.paidOrderCount} />
+                    {enhanced && <CreditCard className="metric-icon" aria-hidden="true" />}<MetricValue name="确认付费订单" value={result.paidOrderCount} unit="单" baseline={baseline?.paidOrderCount} />
                   </button>
                   <button type="button" className="metric metric-primary" aria-expanded={scope === 'NET'}
                     aria-label="查看期间净收款明细" onClick={() => setScope('NET')}>
-                    <MetricValue name="期间净收款" value={result.netReceipt} unit="最小单位" baseline={baseline?.netReceipt}
+                    {enhanced && <Wallet className="metric-icon" aria-hidden="true" />}<MetricValue name="期间净收款" value={result.netReceipt} unit="最小单位" baseline={baseline?.netReceipt}
                       displayCny={result.currency === 'CNY'} />
                   </button>
                 </div>
@@ -251,7 +273,10 @@ export function OperationsSummary({ preview, enhanced = false }: { preview?: Des
                     <FundingBars result={result} select={setScope} active={scope} />
                   </details>
                   : <FundingBars result={result} select={setScope} active={scope} />}
-                <p className="panel-note">新建订单含取消及零元订单。资金按本地确认时间归期，期间净收款为正常确认收款减去正常实收的已确认退款。</p>
+                {enhanced && <span className="period-read">北京时间 · 读取于 {formatBeijingTime(result.observedAt)}</span>}
+                {enhanced ? <details className="metric-notes"><summary>统计口径</summary>
+                  <p>新建订单含取消及零元订单。资金按本地确认时间归期，期间净收款为正常确认收款减去正常实收的已确认退款。</p>
+                </details> : <p className="panel-note">新建订单含取消及零元订单。资金按本地确认时间归期，期间净收款为正常确认收款减去正常实收的已确认退款。</p>}
               </>
             )
           }}

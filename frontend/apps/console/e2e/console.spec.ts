@@ -742,3 +742,43 @@ test('新版经营分析按日联动，金额精确排序且经典版仍可用',
   await page.getByRole('button', { name: '返回经典版' }).click()
   await expect(page.getByRole('button', { name: '查看数据表' })).toBeVisible()
 })
+
+test('新版分析首屏展示趋势与转化，可按北京时间切换期间并追溯订单', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.route('**/api/v1/trade/admin/operations/**', route => {
+    const url = new URL(route.request().url())
+    const base = {
+      from: url.searchParams.get('createdFrom'), to: url.searchParams.get('createdTo'),
+      currency: url.searchParams.get('currency'), observedAt: order.updatedAt,
+    }
+    const amounts = { normalReceipt: '20000', normalRefund: '1000', netReceipt: '19000' }
+    const counts = { orderCount: 3, paidOrderCount: 1 }
+    if (url.pathname.endsWith('/summary')) return route.fulfill({ json: {
+      ...base, ...amounts, ...counts, abnormalReceipt: '0', abnormalRefund: '0', orderPayable: '60000',
+    } })
+    return route.fulfill({ json: {
+      ...base, payableCount: 3, convertedCount: 1,
+      orderStates: [{ status: 'PAID', count: 1, payableCount: 1, convertedCount: 1 }],
+      daily: [{ day: '2026-09-14', ...counts, ...amounts }],
+    } })
+  })
+  await page.goto('/analytics?view=explore&createdFrom=2026-09-13T16:00:00Z&createdTo=2026-09-14T16:00:00Z&currency=CNY')
+  const period = page.getByRole('button', { name: /2026-09-14 至 2026-09-14/ })
+  await expect(period).toHaveAttribute('aria-expanded', 'false')
+  await expect(page.getByText('33.3%', { exact: true })).toBeInViewport()
+  await expect(page.getByRole('complementary', { name: '单日核对' })).toContainText('190.00')
+  await expect(page.getByRole('button', { name: '查看期间净收款明细' })).toContainText('190.00 元')
+  await expect(page.locator('.conversion-panel a')).toHaveAttribute('href', /status=PAID/)
+  await period.click()
+  await expect(page.getByLabel('统计币种', { exact: true })).toHaveValue('CNY')
+  await page.getByRole('group', { name: '快捷统计期间' }).getByRole('button', { name: '近 30 天' }).click()
+  await expect(page.getByRole('form', { name: '查询条件' })).toBeHidden()
+  const params = new URL(page.url()).searchParams
+  expect(params.get('view')).toBe('explore')
+  expect(Date.parse(params.get('createdTo')!) - Date.parse(params.get('createdFrom')!)).toBe(30 * 86400000)
+  for (const width of [1024, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await expect(page.getByRole('tab', { name: '订单趋势' })).toBeVisible()
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
+})

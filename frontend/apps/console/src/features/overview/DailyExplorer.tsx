@@ -3,7 +3,7 @@ import { BarChart3, ChevronLeft, ChevronRight, Table2 } from 'lucide-react'
 import type { SortingState } from '@tanstack/react-table'
 import { Bar, CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../../components/ui/tabs'
-import { fields, number, type Analysis } from './dailyFields'
+import { displayYuan, fields, number, type Analysis } from './dailyFields'
 import './daily-explorer.css'
 
 const DailyTable = lazy(() => import('./DailyTable'))
@@ -25,6 +25,7 @@ export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
   return (
     <Tabs className="daily-explorer" value={view} onValueChange={setView}>
       <div className="explorer-tools">
+        <h2>订单与收款</h2>
         <TabsList aria-label="每日分析视图">
           <TabsTrigger value="trend">
             <BarChart3 size={16} />
@@ -35,9 +36,7 @@ export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
             每日明细
           </TabsTrigger>
         </TabsList>
-        <span>
-          北京时间 · {daily.length} 天 · {currency} 最小单位
-        </span>
+
       </div>
       <TabsContent value="trend" className="explorer-grid">
         <div className="explorer-chart">
@@ -116,18 +115,21 @@ export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
             >
               <ChevronRight size={16} />
             </button>
+            <small>{currency === 'CNY' ? '金额单位 · 元' : `${currency} · 最小单位`}</small>
           </div>
           <dl>
-            {fields.slice(1).map(([key, title]) => (
+            {fields.map(([key, title]) => key !== 'day' && (
               <div key={key}>
                 <dt>{title}</dt>
-                <dd>{number.format(BigInt(day[key]))}</dd>
+                <dd>{currency === 'CNY' && typeof day[key] === 'string'
+                  ? displayYuan(day[key]) : number.format(BigInt(day[key]))}</dd>
               </div>
             ))}
           </dl>
         </aside>
       </TabsContent>
       <TabsContent value="details">
+        <p className="panel-note">北京时间 · 金额按 {currency} 最小单位展示</p>
         <Suspense fallback={<p role="status">正在加载每日明细…</p>}>
           <DailyTable
             daily={daily}
