@@ -64,6 +64,7 @@ public class TradeController {
     private final MerchantService merchants;
     private final OrderService orders;
     private final PaymentService payments;
+    private final com.lrj.trade.payment.PaymentCheckoutService checkout;
     private final ChannelConfigurationService channels;
     private final RefundService refunds;
     private final RefundPolicyService refundPolicies;
@@ -71,11 +72,11 @@ public class TradeController {
     /** 只依赖公开应用服务，不在控制器中拼装SQL或直接操纵库存。 */
     public TradeController(MemberService member,CatalogService catalog,com.lrj.trade.catalog.CatalogQueryService catalogQueries,InventoryService inventory,ConsentDocumentService consentDocuments,
                            SkuService skus,QuoteService quotes,MerchantService merchants,OrderService orders,
-                           PaymentService payments,ChannelConfigurationService channels,RefundService refunds,RefundPolicyService refundPolicies,RefundApprovalIngress approvalIngress) {
+                           PaymentService payments,com.lrj.trade.payment.PaymentCheckoutService checkout,ChannelConfigurationService channels,RefundService refunds,RefundPolicyService refundPolicies,RefundApprovalIngress approvalIngress) {
         this.member=member; this.catalog=catalog; this.catalogQueries=catalogQueries; this.inventory=inventory; this.consentDocuments=consentDocuments;
         this.skus=skus; this.quotes=quotes;
         this.merchants=merchants; this.orders=orders;
-        this.payments=payments; this.channels=channels;
+        this.checkout=checkout; this.payments=payments; this.channels=channels;
         this.refunds=refunds; this.refundPolicies=refundPolicies;
         this.approvalIngress=approvalIngress;
     }
@@ -303,6 +304,20 @@ public class TradeController {
     @GetMapping("/payments/{paymentNo}")
     public PaymentView payment(@AuthenticationPrincipal Jwt jwt,@PathVariable String paymentNo) {
         return payments.read(actor(jwt),paymentNo);
+    }
+    /** 只读本人原单，任何展示结果均禁止缓存。 */
+    @GetMapping("/payments/{paymentNo}/checkout")
+    public org.springframework.http.ResponseEntity<com.lrj.trade.payment.model.CheckoutView> checkout(
+            @AuthenticationPrincipal Jwt jwt,@PathVariable String paymentNo) {
+        var view=checkout.read(actor(jwt),paymentNo);
+        int status=switch(view.nextAction()) {
+            case "DISPLAY_QR" -> 200;
+            case "WAIT" -> 202;
+            default -> 409;
+        };
+        var response=org.springframework.http.ResponseEntity.status(status).header("Cache-Control","no-store");
+        if(status==202) response.header("Retry-After",Integer.toString(view.retryAfterSeconds()));
+        return response.body(view);
     }
     /** 本人退款申请仅代表本地受理，待审批或渠道处理中均不是退款成功。 */
     @PostMapping("/orders/{orderNo}/refunds")

@@ -13401,6 +13401,199 @@
           }
         }
       }
+    },
+    "/api/v1/trade/payments/{paymentNo}/checkout": {
+      "get": {
+        "operationId": "paymentCheckout",
+        "summary": "本人支付收银台",
+        "responses": {
+          "200": {
+            "description": "展示有效扫码动作",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "失败，按code处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少或无效Bearer令牌"
+          },
+          "403": {
+            "description": "缺少管理权限或可信租户声明"
+          },
+          "404": {
+            "description": "失败，按code处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "终态或不可展示",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "失败，按code处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "失败，按code处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "失败，按code处理",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "等待风险评估或支付结果",
+            "headers": {
+              "Cache-Control": {
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              },
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutView"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "paymentNo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        ],
+        "description": "只读原支付。禁止缓存，等待期间按 Retry-After 查询原单，停止后清空二维码。"
+      }
+    },
+    "/callbacks/v1/{provider}/{bindingRef}/payment": {
+      "post": {
+        "operationId": "paymentNotification",
+        "summary": "预登记渠道原文验签通知，默认拒绝",
+        "security": [],
+        "description": "独立渠道验签，非会员令牌。原文最多65536字节，签名头与算法由固定渠道合同定义。",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          },
+          {
+            "name": "bindingRef",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "*/*": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "已持久接收"
+          },
+          "403": {
+            "description": "拒绝接收"
+          },
+          "413": {
+            "description": "证据过大"
+          },
+          "422": {
+            "description": "事实冲突或无效"
+          },
+          "default": {
+            "description": "未确认，依渠道协议保留原事件重试"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -13591,6 +13784,12 @@
             "items": {
               "$ref": "#/components/schemas/RefundSelection"
             }
+          },
+          "businessNo": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -15171,6 +15370,12 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          },
+          "businessNo": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -18029,6 +18234,76 @@
           "totalCount",
           "totalPages",
           "observedAt"
+        ]
+      },
+      "CheckoutView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "paymentNo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "expectedAmount": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 3
+          },
+          "displayStatus": {
+            "type": "string",
+            "enum": [
+              "SUCCEEDED",
+              "CLOSED",
+              "REVIEWING",
+              "PAYMENT_RESTRICTED",
+              "UNAVAILABLE",
+              "RISK_CHECKING",
+              "PROCESSING",
+              "WAITING_PAYMENT"
+            ]
+          },
+          "nextAction": {
+            "type": "string",
+            "enum": [
+              "DISPLAY_QR",
+              "WAIT",
+              "STOP"
+            ]
+          },
+          "retryAfterSeconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "paymentNo",
+          "expectedAmount",
+          "currency",
+          "displayStatus",
+          "nextAction",
+          "retryAfterSeconds",
+          "expiresAt",
+          "value"
         ]
       }
     }

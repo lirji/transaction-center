@@ -9,6 +9,9 @@ public interface PaymentChannelAdapter {
     /** 唯一渠道代码，启动时拒绝重复实现，防止静默改变资金路由。 */
     String channelCode();
 
+    /** 历史适配器默认不能消费新增扫码映射，产品和环境必须显式匹配。 */
+    default boolean supportsRoute(com.lrj.trade.payment.model.PaymentRoute route) { return false; }
+
     /** 默认禁止补建；启用需认证原号永久去重、同参数重放及关闭后不可复活合同。 */
     default boolean supportsSafeCreateReplay() { return false; }
 
@@ -23,11 +26,24 @@ public interface PaymentChannelAdapter {
     /** 非终态没有资金结论；证据在耐久接收前不能代表本地已经入账。 */
     enum State { UNKNOWN, PENDING, EVIDENCE, REPLAYABLE_ABSENCE }
 
+    /** 扫码动作只有展示含义，不能据此认定支付成功。 */
+    record Qr(String value,java.time.Instant expiresAt) {
+        /** 拒绝空码和超过本地扫码容量的报文。 */
+        public Qr {
+            if(value==null || value.isBlank() || value.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>1024 || expiresAt==null)
+                throw new IllegalArgumentException("扫码内容无效");
+        }
+        /** 禁止日志输出展示内容。 */
+        @Override public String toString() { return "Qr[REDACTED]"; }
+    }
+
     /** 类型约束避免把缺少证据的成功布尔值误当收款或可靠关单。 */
-    record Reply(State state,VerifiedPaymentCallback evidence) {
+    record Reply(State state,VerifiedPaymentCallback evidence,Qr qr) {
+        /** 保留无展示动作的历史合同。 */
+        public Reply(State state,VerifiedPaymentCallback evidence) { this(state,evidence,null); }
         /** 证据只允许出现在明确事实状态，其他状态禁止夹带未经处理的资金结论。 */
         public Reply {
-            if(state==null || (state==State.EVIDENCE)!=(evidence!=null))
+            if(state==null || (qr!=null && state!=State.PENDING) || (state==State.EVIDENCE)!=(evidence!=null))
                 throw new IllegalArgumentException("渠道结果与证据不一致");
         }
         /** 默认日志不输出必要原文、商户或交易信息。 */

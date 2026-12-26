@@ -30,7 +30,9 @@ public class PaymentChannelBindingService implements PaymentChannelBindingPort {
         // 不按ACTIVE或当前商户重选，避免退款迁移到后建收款主体；密钥内容仍由托管服务解析。
         if(config.credentialRef()==null || config.credentialRef().isBlank())
             throw new TradeException("PAYMENT_CHANNEL_BINDING_UNAVAILABLE","原渠道凭据引用不可用");
+        var route=payments.route(tenant,attempt.requestNo()).stream().findFirst().orElse(null);
         return new Binding(tenant,attemptId,config.channelId(),config.channelCode(),config.channelMerchantNo(),
-            config.currency(),config.credentialRef(),config.version());
+            config.currency(),route==null?config.credentialRef():route.credentialVersionRef(),
+            route==null?config.version():route.bindingVersion(),route);
     }
 }

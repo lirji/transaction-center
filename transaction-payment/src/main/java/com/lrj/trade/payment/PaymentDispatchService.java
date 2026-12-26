@@ -73,6 +73,7 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
         var attempt=mapper.lockAttempt(tenant,requestNo).getFirst();
         var channel=channels.findById(tenant,Long.parseLong(attempt.channelId())).getFirst();
         var now=clock.instant().truncatedTo(ChronoUnit.MILLIS);
+        var route=mapper.route(tenant,requestNo).stream().findFirst().orElse(null);
         String action;
         if(attempt.status().equals("CLOSED") && intent.activeAttemptNo()==null && intent.status().equals("READY")
             && (order.status().equals("CLOSING") || !now.isBefore(order.expiresAt()))) {
@@ -92,9 +93,14 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
                 var risk=risks.prepareInTransaction(tenant,requestNo);
                 // 风险指针写入同样递增版本，必须使用最新条件，不能沿用进入门禁前的快照。
                 attempt=mapper.lockAttempt(tenant,requestNo).getFirst();
+                // 冻结及轮换与提交串行化，已有提交事实只能继续原号查询或关闭。
+                var enabled=channels.lockActive(tenant,channel.merchantNo(),channel.channelCode(),channel.currency());
+                var current=mapper.currentProfile(tenant,Long.parseLong(attempt.channelId()));
+                boolean allowed=!enabled.isEmpty() && (route==null?current.isEmpty():
+                    !current.isEmpty() && current.getFirst().bindingVersion()==route.bindingVersion());
                 now=clock.instant().truncatedTo(ChronoUnit.MILLIS);
                 fenced=!now.isBefore(order.expiresAt());
-                if(risk.state().equals("DENY")) permit=Permit.DENY;
+                if(!allowed || risk.state().equals("DENY")) permit=Permit.DENY;
                 else if(risk.state().equals("ALLOW") && risk.validUntil()!=null && now.isBefore(risk.validUntil()))
                     permit=Permit.ALLOW;
             }
@@ -120,6 +126,6 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
             };
         }
         return new PaymentDispatch(action,requestNo,channel.channelCode(),channel.channelMerchantNo(),channel.credentialRef(),
-            intent.expectedAmount(),intent.currency(),channel.returnUrl(),attempt.version());
+            intent.expectedAmount(),intent.currency(),channel.returnUrl(),attempt.version()).withRoute(route);
     }
 }

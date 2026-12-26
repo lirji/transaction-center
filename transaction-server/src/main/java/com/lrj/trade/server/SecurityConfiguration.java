@@ -102,6 +102,7 @@ public class SecurityConfiguration {
                         org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority("SCOPE_trade.admin"),
                         org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority("SCOPE_trade.admin.audit.archive.read")))
                 .requestMatchers("/api/v1/trade/admin/**").hasAuthority("SCOPE_trade.admin")
+                .requestMatchers(org.springframework.http.HttpMethod.POST,"/callbacks/v1/*/*/payment").permitAll()
                 .requestMatchers("/api/v1/trade/**").authenticated()
                 .anyRequest().denyAll())
             .oauth2ResourceServer(o->o.jwt(j->{})).build();

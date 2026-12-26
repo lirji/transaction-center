@@ -8,8 +8,9 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PaymentQueryPlanService implements PaymentQueryPlanPort {
     private final PaymentQueryPlanMapper mapper;
+    private final com.lrj.trade.payment.mapper.PaymentMapper payments;
     /** 域内Mapper负责绑定查询，跨域调用仅看到强类型Port。 */
-    public PaymentQueryPlanService(PaymentQueryPlanMapper mapper) {this.mapper=mapper;}
+    public PaymentQueryPlanService(PaymentQueryPlanMapper mapper,com.lrj.trade.payment.mapper.PaymentMapper payments) {this.mapper=mapper;this.payments=payments;}
     /** 即使原尝试尚未提交，也只查询原号，不创建请求或推进派发屏障。 */
     @Override @Transactional(readOnly=true,timeout=5)
     public PaymentDispatch query(long tenant,long channel,String referenceType,String reference) {
@@ -21,7 +22,7 @@ public class PaymentQueryPlanService implements PaymentQueryPlanPort {
         };
         if(rows.size()!=1) throw new TradeException("RECONCILIATION_BINDING_CONFLICT","支付查单原渠道归属不匹配");
         var plan=rows.getFirst();if(!"QUERY".equals(plan.action()) || plan.credentialRef()==null || plan.credentialRef().isBlank()) throw new TradeException("RECONCILIATION_QUERY_UNAVAILABLE","原渠道查询配置不可用");
-        return plan;
+        return plan.withRoute(payments.route(tenant,plan.requestNo()).stream().findFirst().orElse(null));
     }
     /** 是否派发由不可逆submitted_at决定，不能仅根据当前状态推测。 */
     @Override @Transactional(readOnly=true,timeout=5)

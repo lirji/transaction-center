@@ -7,7 +7,13 @@ public interface PaymentChannelBindingPort {
 
     /** 托管引用只供可信后台适配器使用，配置版本不等同于密钥服务版本。 */
     record Binding(long tenantId,long attemptId,String channelId,String channelCode,
-        String channelMerchantNo,String currency,String credentialRef,long configurationVersion) {
+        String channelMerchantNo,String currency,String credentialRef,long configurationVersion,
+        com.lrj.trade.payment.model.PaymentRoute route) {
+        /** 未登记产品的历史交易保留原渠道合同。 */
+        public Binding(long tenantId,long attemptId,String channelId,String channelCode,String channelMerchantNo,
+                String currency,String credentialRef,long configurationVersion) {
+            this(tenantId,attemptId,channelId,channelCode,channelMerchantNo,currency,credentialRef,configurationVersion,null);
+        }
         /** 防日志意外泄漏托管引用与收款主体。 */
         @Override public String toString() { return "PaymentChannelBinding[REDACTED]"; }
     }

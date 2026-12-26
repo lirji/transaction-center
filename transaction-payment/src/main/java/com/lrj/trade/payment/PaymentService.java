@@ -79,6 +79,11 @@ public class PaymentService {
             if(mapper.insertAttempt(actor.tenantId(),Long.parseLong(intent.intentId()),orderId,Long.parseLong(channel.channelId()),
                 requestNo,now,policies.assign(actor.tenantId()))!=1)
                 throw new TradeException("STATE_CONFLICT","支付尝试创建失败");
+            // 无扫码产品的旧渠道保持原合同，绝不为历史请求推测外部单号。
+            var profiles=mapper.currentProfile(actor.tenantId(),Long.parseLong(channel.channelId()));
+            if(!profiles.isEmpty() && mapper.mapRequest(actor.tenantId(),profiles.getFirst(),requestNo,
+                UUID.randomUUID().toString().replace("-",""),order.expiresAt(),now)!=1)
+                throw new TradeException("STATE_CONFLICT","渠道请求绑定失败");
             if(mapper.setActive(actor.tenantId(),Long.parseLong(intent.intentId()),requestNo,now)!=1)
                 throw new TradeException("STATE_CONFLICT","支付意图已有未决尝试");
             outbox.append(actor.tenantId(),"payment.prepared.internal.v0",requestNo);

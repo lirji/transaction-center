@@ -55,4 +55,18 @@ public interface PaymentMapper {
     int closeAttempt(@Param("tenant") long tenant,@Param("number") String number,@Param("evidence") String evidence,@Param("now") Instant now,@Param("plan") Decision plan);
     /** 当前尝试可靠关闭后才清指针，过期或取消时关闭意图，否则允许新渠道尝试。 */
     int clearActive(@Param("tenant") long tenant,@Param("intent") long intent,@Param("number") String number,@Param("status") String status,@Param("fence") Instant fence,@Param("now") Instant now);
+    /** 当前最大配置版本仅用于新受理和提交前校验。 */
+    List<ChannelProfile> currentProfile(@Param("tenant") long tenant,@Param("channel") long channel);
+    /** 通过不透明通知引用查找历史验签配置。 */
+    List<ChannelProfile> notificationProfile(@Param("tenant") long tenant,@Param("provider") String provider,@Param("binding") String binding);
+    /** 新尝试同事务固定外部单号。 */
+    int mapRequest(@Param("tenant") long tenant,@Param("profile") ChannelProfile profile,@Param("request") String request,@Param("external") String external,@Param("expires") Instant expires,@Param("now") Instant now);
+    /** 只按已验真绑定及原外部单号反查。 */
+    List<String> originalRequest(@Param("tenant") long tenant,@Param("profile") ChannelProfile profile,@Param("external") String external);
+    /** 历史查单与退款共用原始版本。 */
+    List<PaymentRoute> route(@Param("tenant") long tenant,@Param("request") String request);
+    /** 支付尝试锁内读取唯一展示记录。 */
+    List<CheckoutAction> checkoutAction(@Param("tenant") long tenant,@Param("attempt") long attempt);
+    /** 只追加首次展示密文。 */
+    int saveAction(@Param("tenant") long tenant,@Param("attempt") long attempt,@Param("version") long version,@Param("encrypted") EncryptedCallback encrypted,@Param("expires") Instant expires,@Param("now") Instant now);
 }

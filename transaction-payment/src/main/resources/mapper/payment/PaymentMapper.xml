@@ -168,4 +168,81 @@ VALUES(#{tenant},#{receiptNo},#{businessNo},#{intent},#{attempt},#{order},#{code
   <update id="clearActive">
     UPDATE tc_payment_intent SET active_attempt_no=NULL,status=#{status},close_fence_at=COALESCE(close_fence_at,#{fence}),version=version+1,updated_at=#{now} WHERE tenant_id=#{tenant} AND id=#{intent} AND active_attempt_no=#{number} AND succeeded_receipt_id IS NULL
   </update>
+  <resultMap id="ChannelProfile" type="com.lrj.trade.payment.model.ChannelProfile">
+    <constructor>
+      <arg column="tenant_id" javaType="_long"/>
+      <arg column="channel_id" javaType="_long"/>
+      <arg column="binding_version" javaType="_long"/>
+      <arg column="binding_ref" javaType="java.lang.String"/>
+      <arg column="environment" javaType="java.lang.String"/>
+      <arg column="app_ref" javaType="java.lang.String"/>
+      <arg column="credential_version_ref" javaType="java.lang.String"/>
+      <arg column="product_code" javaType="java.lang.String"/>
+      <arg column="channel_code" javaType="java.lang.String"/>
+      <arg column="channel_merchant_no" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+  <resultMap id="PaymentRoute" type="com.lrj.trade.payment.model.PaymentRoute">
+    <constructor>
+      <arg column="tenant_id" javaType="_long"/>
+      <arg column="channel_id" javaType="_long"/>
+      <arg column="binding_version" javaType="_long"/>
+      <arg column="binding_ref" javaType="java.lang.String"/>
+      <arg column="environment" javaType="java.lang.String"/>
+      <arg column="app_ref" javaType="java.lang.String"/>
+      <arg column="credential_version_ref" javaType="java.lang.String"/>
+      <arg column="product_code" javaType="java.lang.String"/>
+      <arg column="external_no" javaType="java.lang.String"/>
+      <arg column="expires_at" javaType="java.time.Instant"/>
+      <arg column="order_id" javaType="_long"/>
+      <arg column="attempt_id" javaType="_long"/>
+      <arg column="return_url_id" javaType="java.lang.String"/>
+    </constructor>
+  </resultMap>
+  <resultMap id="CheckoutAction" type="com.lrj.trade.payment.model.CheckoutAction">
+    <constructor>
+      <arg column="version" javaType="_long"/>
+      <arg column="ciphertext" javaType="_byte[]"/>
+      <arg column="key_version" javaType="java.lang.String"/>
+      <arg column="expires_at" javaType="java.time.Instant"/>
+    </constructor>
+  </resultMap>
+
+  <sql id="profileColumns">
+    p.tenant_id,p.channel_id,p.binding_version,p.binding_ref,p.environment,p.app_ref,
+    p.credential_version_ref,p.product_code,c.channel_code,c.channel_merchant_no
+    FROM tc_channel_profile_version p JOIN tc_merchant_channel c ON c.tenant_id=p.tenant_id AND c.id=p.channel_id
+  </sql>
+  <select id="currentProfile" resultMap="ChannelProfile" useCache="false">
+    SELECT <include refid="profileColumns"/>
+    WHERE p.tenant_id=#{tenant} AND p.channel_id=#{channel} ORDER BY p.binding_version DESC LIMIT 1 FOR SHARE
+  </select>
+  <select id="notificationProfile" resultMap="ChannelProfile" useCache="false">
+    SELECT <include refid="profileColumns"/> WHERE p.tenant_id=#{tenant} AND p.binding_ref=#{binding} AND c.channel_code=#{provider}
+  </select>
+  <insert id="mapRequest">
+    INSERT INTO tc_channel_request_map(tenant_id,channel_id,binding_version,internal_no,external_no,operation,expires_at,created_at)
+    VALUES(#{tenant},#{profile.channelId},#{profile.bindingVersion},#{request},#{external},'PAYMENT',#{expires},#{now})
+  </insert>
+  <select id="originalRequest" resultType="java.lang.String" useCache="false">
+    SELECT internal_no FROM tc_channel_request_map WHERE tenant_id=#{tenant} AND channel_id=#{profile.channelId}
+    AND operation='PAYMENT' AND external_no=#{external} AND binding_version=#{profile.bindingVersion}
+  </select>
+  <select id="route" resultMap="PaymentRoute" useCache="false">
+    SELECT p.tenant_id,p.channel_id,p.binding_version,p.binding_ref,p.environment,p.app_ref,p.credential_version_ref,
+      p.product_code,m.external_no,m.expires_at,a.order_id,a.id AS attempt_id,c.return_url_id
+    FROM tc_channel_request_map m JOIN tc_channel_profile_version p
+      ON p.tenant_id=m.tenant_id AND p.channel_id=m.channel_id AND p.binding_version=m.binding_version
+    JOIN tc_payment_attempt a ON a.tenant_id=m.tenant_id AND a.merchant_request_no=m.internal_no AND a.channel_id=m.channel_id
+    JOIN tc_merchant_channel c ON c.tenant_id=m.tenant_id AND c.id=m.channel_id
+    WHERE m.tenant_id=#{tenant} AND m.operation='PAYMENT' AND m.internal_no=#{request}
+  </select>
+  <select id="checkoutAction" resultMap="CheckoutAction" useCache="false">
+    SELECT version,ciphertext,key_version,expires_at FROM tc_payment_checkout_action
+    WHERE tenant_id=#{tenant} AND attempt_id=#{attempt} FOR SHARE
+  </select>
+  <insert id="saveAction">
+    INSERT INTO tc_payment_checkout_action(tenant_id,attempt_id,version,ciphertext,key_version,expires_at,created_at)
+    VALUES(#{tenant},#{attempt},#{version},#{encrypted.ciphertext},#{encrypted.keyVersion},#{expires},#{now})
+  </insert>
 </mapper>

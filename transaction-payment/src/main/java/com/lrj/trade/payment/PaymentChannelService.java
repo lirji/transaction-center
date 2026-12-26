@@ -16,9 +16,18 @@ public class PaymentChannelService implements PaymentChannelPort {
     private final Map<String,PaymentChannelAdapter> adapters;
     private final PaymentCallbackService inbox;
     private final PaymentObservationPort observations;
+    private final PaymentCheckoutService checkout;
+
+    /** 历史直接调用仅支持无展示动作的渠道。 */
+    public PaymentChannelService(List<PaymentChannelAdapter> configured,PaymentCallbackService inbox,PaymentObservationPort observations) {
+        this(configured,inbox,observations,null);
+    }
 
     /** 只接受依赖注入的固定实现，重复代码立即失败，避免首个或末个实现随机生效。 */
-    public PaymentChannelService(List<PaymentChannelAdapter> configured,PaymentCallbackService inbox,PaymentObservationPort observations) {
+    @org.springframework.beans.factory.annotation.Autowired
+    public PaymentChannelService(List<PaymentChannelAdapter> configured,PaymentCallbackService inbox,
+            PaymentObservationPort observations,PaymentCheckoutService checkout) {
+        this.checkout=checkout;
         this.observations=observations;
         Map<String,PaymentChannelAdapter> entries=new HashMap<>();
         for(var adapter:configured) {
@@ -41,6 +50,8 @@ public class PaymentChannelService implements PaymentChannelPort {
             throw new IllegalStateException("渠道调用不能位于数据库事务内");
         var adapter=adapters.get(plan.channelCode());
         if(adapter==null) return Outcome.UNAVAILABLE;
+        if(plan.route()!=null && (plan.route().tenantId()!=tenant || !adapter.supportsRoute(plan.route())))
+            throw new TradeException("CHANNEL_BINDING_CONFLICT","扫码产品与渠道实现不匹配");
         PaymentChannelAdapter.Reply reply;
         try { reply=adapter.execute(plan,Duration.ofSeconds(10)); }
         catch(ChannelCallUncertainException uncertain) {
@@ -50,6 +61,11 @@ public class PaymentChannelService implements PaymentChannelPort {
         if(reply==null) throw new TradeException("CHANNEL_PROTOCOL_INVALID","渠道返回缺少结果");
         if(reply.state()==PaymentChannelAdapter.State.UNKNOWN || reply.state()==PaymentChannelAdapter.State.PENDING) {
             boolean unknown=reply.state()==PaymentChannelAdapter.State.UNKNOWN;
+            if(reply.qr()!=null) {
+                if(checkout==null || plan.route()==null || tenant!=plan.route().tenantId() || "CLOSE".equals(plan.action()))
+                    throw new TradeException("CHANNEL_PROTOCOL_INVALID","缺少原扫码请求绑定");
+                checkout.save(plan,reply.qr());
+            }
             observations.unresolved(tenant,plan.requestNo(),unknown);
             return unknown?Outcome.UNKNOWN:Outcome.PENDING;
         }

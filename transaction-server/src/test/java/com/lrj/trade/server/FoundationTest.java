@@ -35,6 +35,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 使用与dev_infra同版本的隔离MySQL，测试不得清空或中断公共实例。 */
+@org.springframework.context.annotation.Import(CheckoutSimulator.class)
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
     "trade.security.issuer=https://identity.test", "trade.security.jwk-set-uri=https://identity.test/keys",
@@ -4206,8 +4207,11 @@ class FoundationTest {
                 assertEquals(java.time.Duration.ofSeconds(10),timeout);
                 return behavior.apply(plan);
             }
+            @Override public boolean supportsRoute(com.lrj.trade.payment.model.PaymentRoute route) {
+                return "TEST".equals(route.environment()) && "SCAN".equals(route.productCode());
+            }
         };
-        var channel=new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations);
+        var channel=new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations,checkout);
         return new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,channel,transactions,paymentRisks);
     }
 
@@ -6104,4 +6108,177 @@ class FoundationTest {
     }
     /** 测试租户和库存引用，不共享生产资源。 */
     private record Fixture(Actor actor,long warehouse,long sku) {}
+    @Autowired CheckoutSimulator simulator;
+    @Autowired com.lrj.trade.payment.PaymentCheckoutService checkout;
+
+    private String installProfile(long tenant,int version) {
+        String binding=UUID.randomUUID().toString();
+        assertEquals(1,jdbc.update("""
+            INSERT INTO tc_channel_profile_version(tenant_id,channel_id,binding_version,binding_ref,environment,
+              app_ref,credential_version_ref,product_code,created_at)
+            SELECT tenant_id,id,?,?,'TEST','app',?,'SCAN',UTC_TIMESTAMP(3) FROM tc_merchant_channel
+            WHERE tenant_id=? AND channel_code='TEST_A'
+            """,version,binding,"vault:scan/"+version,tenant));
+        simulator.routes.put(binding,tenant);
+        return binding;
+    }
+
+    private int notifyPayment(String binding,String payload,String signature) throws Exception {
+        var uri=URI.create("http://127.0.0.1:"+port+"/callbacks/v1/TEST_A/"+binding+"/payment");
+        return HttpClient.newHttpClient().send(HttpRequest.newBuilder(uri).header("X-Test-Signature",signature)
+            .POST(HttpRequest.BodyPublishers.ofString(payload)).build(),HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+
+    @Test void checkoutOriginalRouteSurvivesRotationAndFrozenSignedNotifications() throws Exception {
+        long tenant=TENANTS.incrementAndGet();
+        Fixture f=paymentFixture(5,new Actor(tenant,"https://identity.test","qr-buyer"));
+        jwt("qr-buyer","",tenant); jwt("qr-other","",tenant);
+        members.register(new Actor(tenant,"https://identity.test","qr-other"),"其他用户");
+        String binding=installProfile(tenant,1);
+        var order=factOrder(f,"qr");
+        var pay=payments.create(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+        String path="/api/v1/trade/payments/"+pay.paymentNo()+"/checkout";
+        assertEquals(401,request("GET",path,null,null).statusCode());
+        assertEquals(404,request("GET",path,"qr-other",null).statusCode());
+        var waiting=request("GET",path,"qr-buyer",null);
+        assertEquals(202,waiting.statusCode(),waiting.body());
+        assertTrue(waiting.body().contains("RISK_CHECKING"));
+        assertEquals(pay.businessNo(),checkout.read(f.actor(),pay.businessNo()).paymentNo());
+        assertTrue(request("GET","/api/v1/trade/payments/"+pay.paymentNo(),"qr-buyer",null).body().contains(pay.businessNo()));
+        assertEquals("3",waiting.headers().firstValue("Retry-After").orElseThrow());
+        approveRisk(tenant,pay.activeAttemptNo());
+        var plans=new ArrayList<com.lrj.trade.payment.model.PaymentDispatch>();
+        var worker=recoveryWith(plan->{
+            plans.add(plan);
+            return new com.lrj.trade.payment.PaymentChannelAdapter.Reply(com.lrj.trade.payment.PaymentChannelAdapter.State.PENDING,null,
+                new com.lrj.trade.payment.PaymentChannelAdapter.Qr("sandbox:scan-"+plans.size(),clock.instant().plusSeconds(30)));
+        });
+        worker.runBatch(tenant,"scan",1);
+        makeRecoveryDue(tenant);
+        worker.runBatch(tenant,"poll",1);
+        assertEquals(List.of("CREATE","QUERY"),plans.stream().map(p->p.action()).toList());
+        var plan=plans.getFirst();
+        assertEquals(plan.route(),plans.getLast().route());
+        assertEquals("vault:scan/1",plan.credentialRef());
+        var view=request("GET",path,"qr-buyer",null);
+        assertEquals(200,view.statusCode(),view.body());
+        assertTrue(view.headers().firstValue("Cache-Control").orElseThrow().contains("no-store"));
+        assertTrue(view.body().contains("sandbox:scan-1"));
+        assertFalse(view.body().contains("vault:"));
+        assertFalse(jdbc.queryForObject("SELECT HEX(ciphertext) FROM tc_payment_checkout_action WHERE tenant_id=?",String.class,tenant)
+            .contains("73616E64626F78"));
+        installProfile(tenant,2);
+        assertEquals("UNAVAILABLE",checkout.read(f.actor(),pay.paymentNo()).displayStatus());
+        assertEquals("REVIEW",new TransactionTemplate(transactions).execute(s->paymentDispatch.prepareReplayInTransaction(tenant,pay.activeAttemptNo())).action());
+        jdbc.update("UPDATE tc_merchant_channel SET status='FROZEN' WHERE tenant_id=?",tenant);
+        assertEquals(plan.route(),paymentDispatch.prepare(tenant,pay.activeAttemptNo()).route());
+        assertEquals(plan.route(),channelBindings.resolve(tenant,plan.route().attemptId()).route());
+        assertEquals("vault:scan/1",channelBindings.resolve(tenant,plan.route().attemptId()).credentialRef());
+        String body=plan.channelMerchantNo()+","+plan.route().externalNo()+","+plan.amount();
+        String signature=simulator.sign(binding,body);
+        assertEquals(403,notifyPayment(binding,body,"bad"));
+        assertEquals(403,notifyPayment(binding,body+"1",signature));
+        assertEquals(413,notifyPayment(binding,"a".repeat(65537),"bad"));
+        for(String bad:List.of("unknown,"+plan.route().externalNo()+",1",plan.channelMerchantNo()+",other,1"))
+            assertEquals(403,notifyPayment(binding,bad,simulator.sign(binding,bad)));
+        assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tc_payment_callback WHERE tenant_id=?",Integer.class,tenant));
+        assertEquals(204,notifyPayment(binding,body,signature));
+        assertEquals(204,notifyPayment(binding,body,signature));
+        assertEquals(422,notifyPayment(binding,body+"1",simulator.sign(binding,body+"1")));
+        assertEquals(1,callbackWorker.runBatch(tenant,"notify",10).size());
+        var terminal=request("GET",path,"qr-buyer",null);
+        assertEquals(409,terminal.statusCode());
+        assertTrue(terminal.body().contains("SUCCEEDED"));
+        assertFalse(terminal.body().contains("sandbox:"));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",Integer.class,tenant));
+        assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",Integer.class,tenant));
+    }
+
+    @Test void checkoutFreezeBeforeFirstDispatchAndAfterSubmitNeverRecreates() {
+        Fixture f=paymentFixture(5); long tenant=f.actor().tenantId();
+        installProfile(tenant,1);
+        var pay=createPayment(f.actor(),"pay",factOrder(f,"freeze").orderNo(),"TEST_A","return");
+        jdbc.update("UPDATE tc_merchant_channel SET status='FROZEN' WHERE tenant_id=?",tenant);
+        assertEquals("REVIEW",paymentDispatch.prepare(tenant,pay.activeAttemptNo()).action());
+        assertEquals("PREPARED",payments.read(f.actor(),pay.paymentNo()).attemptStatus());
+        jdbc.update("UPDATE tc_merchant_channel SET status='ACTIVE' WHERE tenant_id=?",tenant);
+        var plan=paymentDispatch.prepare(tenant,pay.activeAttemptNo());
+        assertEquals("CREATE",plan.action());
+        jdbc.update("UPDATE tc_merchant_channel SET status='FROZEN' WHERE tenant_id=?",tenant);
+        assertEquals("REVIEW",new TransactionTemplate(transactions).execute(s->paymentDispatch.prepareReplayInTransaction(tenant,pay.activeAttemptNo())).action());
+        assertEquals("QUERY",paymentDispatch.prepare(tenant,pay.activeAttemptNo()).action());
+    }
+
+    @Test void checkoutExpiryDoesNotCloseOrRegenerateAndTamperFailsClosed() {
+        Fixture f=paymentFixture(5); long tenant=f.actor().tenantId();
+        installProfile(tenant,1);
+        var order=factOrder(f,"expire");
+        var pay=createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+        var plan=paymentDispatch.prepare(tenant,pay.activeAttemptNo());
+        var end=clock.instant().plusSeconds(10);
+        checkout.save(plan,new com.lrj.trade.payment.PaymentChannelAdapter.Qr("scan",end));
+        assertEquals("scan",checkout.read(f.actor(),pay.paymentNo()).value());
+        jdbc.update("UPDATE tc_payment_checkout_action SET ciphertext=RANDOM_BYTES(40) WHERE tenant_id=?",tenant);
+        assertThrows(TradeException.class,()->checkout.read(f.actor(),pay.paymentNo()));
+        when(clock.instant()).thenReturn(end);
+        assertEquals("UNAVAILABLE",checkout.read(f.actor(),pay.paymentNo()).displayStatus());
+        assertEquals(pay.activeAttemptNo(),payments.create(f.actor(),"retry",order.orderNo(),"TEST_A","return").activeAttemptNo());
+        assertEquals("QUERY",paymentDispatch.prepare(tenant,pay.activeAttemptNo()).action());
+    }
+
+    @Test void checkoutLateQrCannotRevivePaidOrderOrEscapeTenant() {
+        Fixture f=paymentFixture(5); long tenant=f.actor().tenantId();
+        installProfile(tenant,1);
+        var pay=createPayment(f.actor(),"pay",factOrder(f,"late").orderNo(),"TEST_A","return");
+        var plan=paymentDispatch.prepare(tenant,pay.activeAttemptNo());
+        var other=paymentFixture(3);
+        assertEquals("NOT_FOUND",assertThrows(TradeException.class,()->checkout.read(other.actor(),pay.paymentNo())).code());
+        receive(f,pay,"before-qr",plan.amount(),plan.currency());
+        checkout.save(plan,new com.lrj.trade.payment.PaymentChannelAdapter.Qr("late",clock.instant().plusSeconds(20)));
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_checkout_action WHERE tenant_id=?",tenant));
+        assertEquals("SUCCEEDED",checkout.read(f.actor(),pay.paymentNo()).displayStatus());
+    }
+
+    @Test void checkoutDeniedAndUnmappedHistoricalAttemptCannotAcquireNewProfile() {
+        Fixture f=paymentFixture(5); long tenant=f.actor().tenantId();
+        var old=createPayment(f.actor(),"pay",factOrder(f,"old").orderNo(),"TEST_A","return");
+        installProfile(tenant,1);
+        assertEquals("REVIEW",paymentDispatch.prepare(tenant,old.activeAttemptNo()).action());
+        assertEquals("UNAVAILABLE",checkout.read(f.actor(),old.paymentNo()).displayStatus());
+        var denied=payments.create(f.actor(),"denied",factOrder(f,"deny").orderNo(),"TEST_A","return");
+        var e=riskEvaluation(tenant,denied.activeAttemptNo());
+        new TransactionTemplate(transactions).executeWithoutResult(s->paymentRisks.acceptInTransaction(e,
+            riskDecision(e,com.lrj.trade.payment.PaymentRiskPort.Action.DENY)));
+        assertEquals("PAYMENT_RESTRICTED",checkout.read(f.actor(),denied.paymentNo()).displayStatus());
+        assertEquals("REVIEW",paymentDispatch.prepare(tenant,denied.activeAttemptNo()).action());
+    }
+
+    @Test void checkoutFreezeCommitsBeforeBlockedWorkerPermission() throws Exception {
+        Fixture f=paymentFixture(5); long tenant=f.actor().tenantId();
+        installProfile(tenant,1);
+        var pay=createPayment(f.actor(),"pay",factOrder(f,"race").orderNo(),"TEST_A","return");
+        var tx=new TransactionTemplate(transactions);
+        var locked=new CountDownLatch(1); var release=new CountDownLatch(1);
+        try(var pool=Executors.newFixedThreadPool(2)) {
+            var freeze=pool.submit(()->tx.executeWithoutResult(status->{
+                jdbc.update("UPDATE tc_merchant_channel SET status='FROZEN' WHERE tenant_id=? AND channel_code='TEST_A'",tenant);
+                locked.countDown();
+                try { assertTrue(release.await(10,TimeUnit.SECONDS)); }
+                catch(InterruptedException ex) { throw new AssertionError(ex); }
+            }));
+            assertTrue(locked.await(10,TimeUnit.SECONDS));
+            var started=new CountDownLatch(1);
+            var worker=pool.submit(()->{
+                started.countDown();
+                return paymentDispatch.prepare(tenant,pay.activeAttemptNo());
+            });
+            try {
+                assertTrue(started.await(5,TimeUnit.SECONDS));
+                assertThrows(TimeoutException.class,()->worker.get(200,TimeUnit.MILLISECONDS));
+            } finally { release.countDown(); }
+            freeze.get(5,TimeUnit.SECONDS);
+            assertEquals("REVIEW",worker.get(5,TimeUnit.SECONDS).action());
+            assertEquals("PREPARED",payments.read(f.actor(),pay.paymentNo()).attemptStatus());
+        }
+    }
 }
