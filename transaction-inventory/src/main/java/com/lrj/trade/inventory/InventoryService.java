@@ -83,6 +83,10 @@ public class InventoryService implements InventoryTradingPort {
             return ledger(actor,warehouse,sku,"ADJUST",delta,0,0,delta,reason);
         });
     }
+    /** 同一事务的订单预检和实际预占共用许可，独立预占仍在幂等命令内部准入。 */
+    @Override public void admitReservation(Actor actor, long warehouse, long sku) {
+        admission.acquire(actor.tenantId(), warehouse, sku);
+    }
     /** 独立预占和旧订单仍按单键重放，返回原预占编号。 */
     public String reserve(Actor actor,String reservationKey,long warehouse,long sku,long quantity) {
         validateReservation(warehouse, sku, quantity);
