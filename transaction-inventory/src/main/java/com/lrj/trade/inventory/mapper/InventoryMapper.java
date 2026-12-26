@@ -2,6 +2,7 @@ package com.lrj.trade.inventory.mapper;
 
 import com.lrj.trade.core.query.AdminQuery;
 import java.util.List;
+import com.lrj.trade.inventory.InventoryTradingPort.Allocation;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import com.lrj.trade.inventory.model.*;
@@ -26,6 +27,13 @@ public interface InventoryMapper {
 
     /** 追加预占事实，与余额及流水在同一事务提交。 */
     int insertReservation(@Param("tenant") long tenant, @Param("reservationKey") String reservationKey, @Param("warehouseId") long warehouseId, @Param("skuId") long skuId, @Param("quantity") long quantity);
+
+    /** 新订单预占按稳定键批量插入，遇到冲突不得覆盖旧预占。 */
+    int insertReservations(@Param("tenant") long tenant, @Param("warehouse") long warehouse,
+                           @Param("lines") List<Allocation> lines);
+
+    /** 读回本事务刚写入的预占事实，按规格核对回执。 */
+    List<Reservation> insertedReservations(@Param("tenant") long tenant, @Param("lines") List<Allocation> lines);
 
     /** 按租户稳定键读取预占编号。 */
     String findReservationId(@Param("tenant") long tenant, @Param("reservationKey") String reservationKey);

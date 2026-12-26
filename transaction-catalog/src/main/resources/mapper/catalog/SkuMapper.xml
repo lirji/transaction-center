@@ -73,27 +73,31 @@
     ]]>
   </select>
 
-  <!-- 读取规格所属商品，所属关系创建后不变。 -->
+  <!-- 只用普通读定位不可变归属，不从事务旧快照取得发布版本。 -->
   <select id="findProductIds" resultType="java.lang.Long" useCache="false">
-    <![CDATA[
-      SELECT product_id FROM tc_sku WHERE tenant_id=#{tenant} AND id=#{skuId}
-    ]]>
+    SELECT product_id FROM tc_sku WHERE tenant_id=#{tenant} AND id IN
+    <foreach collection="skus" item="sku" open="(" separator="," close=")">#{sku}</foreach>
   </select>
 
-  <!-- 共享锁当前已发布商品，报价读取必须参与业务事务。 -->
-  <select id="lockPublishedRevision" resultType="java.lang.Long" useCache="false">
-    <![CDATA[
-      SELECT published_revision FROM tc_product WHERE tenant_id=#{tenant} AND id=#{productId} AND status='PUBLISHED' FOR SHARE
-    ]]>
+  <!-- 先锁商品，再读规格。限定租户内唯一键，按商品编号推进。 -->
+  <select id="lockPublishedProducts" resultType="java.lang.Long" useCache="false">
+    SELECT id FROM tc_product FORCE INDEX (uk_tc_product_tenant_id)
+    WHERE tenant_id=#{tenant} AND id IN
+    <foreach collection="products" item="product" open="(" separator="," close=")">#{product}</foreach>
+    AND status='PUBLISHED' ORDER BY id FOR SHARE
   </select>
 
-  <!-- 当前读不可变发布快照，避免等待发布后仍读到旧快照。 -->
-  <select id="lockPublishedSku" resultMap="Sku" useCache="false">
-    <![CDATA[
-      SELECT s.id AS skuId,s.sku_no AS skuNo,s.product_id AS productId,r.title AS title,r.unit_price AS unitPrice,r.currency AS currency,r.stock_type AS stockType,r.specification AS specification,r.revision AS revision
-      FROM tc_sku s JOIN tc_sku_revision r ON r.tenant_id=s.tenant_id AND r.sku_id=s.id
-      WHERE s.tenant_id=#{tenant} AND s.id=#{skuId} AND r.revision=#{revision} FOR SHARE
-    ]]>
+  <!-- 规格驱动的有界当前读，按各商品当前发布版本精确关联快照。 -->
+  <select id="lockPublishedSkus" resultMap="Sku" useCache="false">
+    SELECT s.id AS skuId,s.sku_no AS skuNo,s.product_id AS productId,r.title AS title,
+      r.unit_price AS unitPrice,r.currency AS currency,r.stock_type AS stockType,
+      r.specification AS specification,r.revision AS revision
+    FROM tc_sku s FORCE INDEX (uk_tc_sku_tenant_id)
+    STRAIGHT_JOIN tc_product p ON p.tenant_id=s.tenant_id AND p.id=s.product_id
+    STRAIGHT_JOIN tc_sku_revision r ON r.tenant_id=s.tenant_id AND r.sku_id=s.id AND r.revision=p.published_revision
+    WHERE s.tenant_id=#{tenant} AND s.id IN
+    <foreach collection="skus" item="sku" open="(" separator="," close=")">#{sku}</foreach>
+    AND p.status='PUBLISHED' ORDER BY s.id FOR SHARE
   </select>
 
   <!-- 通过商品版本条件更新串行化规格编辑与发布。 -->

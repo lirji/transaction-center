@@ -30,14 +30,14 @@ public interface SkuMapper {
     /** 会员只读取已发布版本快照，不暴露未发布草稿。 */
     List<Sku> listPublishedSkus(@Param("tenant") long tenant, @Param("productId") long productId, @Param("after") long after, @Param("limit") int limit);
 
-    /** 读取规格所属商品，所属关系创建后不变。 */
-    List<Long> findProductIds(@Param("tenant") long tenant, @Param("skuId") long skuId);
+    /** 规格所属关系不可变，返回每个规格的商品编号，保留同商品的重复值以校验完整性。 */
+    List<Long> findProductIds(@Param("tenant") long tenant, @Param("skus") List<Long> skus);
 
-    /** 共享锁当前已发布商品，报价读取必须参与业务事务。 */
-    List<Long> lockPublishedRevision(@Param("tenant") long tenant, @Param("productId") long productId);
+    /** 按商品主键升序共享锁定当前发布状态，防止读取快照期间上下架。 */
+    List<Long> lockPublishedProducts(@Param("tenant") long tenant, @Param("products") List<Long> products);
 
-    /** 当前读不可变发布快照，避免等待发布后仍读到旧快照。 */
-    List<Sku> lockPublishedSku(@Param("tenant") long tenant, @Param("skuId") long skuId, @Param("revision") long revision);
+    /** 批量当前读各自的发布版本，不能用同一版本号套用全部商品。 */
+    List<Sku> lockPublishedSkus(@Param("tenant") long tenant, @Param("skus") List<Long> skus);
 
     /** 通过商品版本条件更新串行化规格编辑与发布。 */
     int advanceDraftVersion(@Param("tenant") long tenant, @Param("productId") long productId, @Param("expectedVersion") long expectedVersion);
