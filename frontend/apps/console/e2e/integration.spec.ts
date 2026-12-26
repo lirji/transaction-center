@@ -453,6 +453,12 @@ test('diagnostic scopes show evidence and jobs; ordinary admin cannot read them'
   await expect(page).toHaveURL(/\/jobs\?size=10$/)
   const jobs = (await api(page, '/admin/jobs')).body.items
   expect(jobs.length).toBeGreaterThan(0)
+  const job = page.getByRole('link', { name: jobs[0].jobId, exact: true })
+  await page.getByRole('row').filter({ has: job }).getByRole('button', { name: '任务速览' }).click()
+  const preview = page.getByRole('dialog')
+  await expect(preview).toContainText(jobs[0].jobId)
+  await expect(preview.getByRole('link', { name: '查看任务详情' })).toHaveAttribute('href', '/jobs/' + encodeURIComponent(jobs[0].jobId))
+  await page.keyboard.press('Escape')
   await page.getByRole('link', { name: jobs[0].jobId, exact: true }).click()
   await expect(page.getByRole('heading', { name: jobs[0].jobId, exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { name: '运行摘要' })).toBeVisible()

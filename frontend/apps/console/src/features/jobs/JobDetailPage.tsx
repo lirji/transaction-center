@@ -2,9 +2,9 @@ import { operationLabel } from '../../shared/ui/operationLabels'
 import { RecordHeader } from '../../components/WorkspaceNavigation'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Badge, Panel, StateBanner } from '../../components/ui'
+import { Badge, Button, Panel, StateBanner } from '../../components/ui'
 import { api } from '../../shared/api/client'
-import { describeProblem } from '../../shared/api/client'
+import { QueryError } from '../../shared/ui/QueryGate'
 import { dash, statusTone, formatBeijingTime } from '../../shared/ui/display'
 
 function referencePath(resourceType: string, resourceNo: string) {
@@ -27,8 +27,7 @@ export function JobDetailPage() {
     return <div className="workspace record-workspace"><RecordHeader listPath="/jobs" listLabel="返回任务列表" title="任务详情" description="追踪任务运行结果、租约和业务引用。" /><StateBanner tone="loading" title="正在读取任务" detail="正在获取当前记录。" /></div>
   }
   if (detail.isError || !detail.data) {
-    const problem = describeProblem(detail.error)
-    return <div className="workspace record-workspace"><RecordHeader listPath="/jobs" listLabel="返回任务列表" title="任务详情" description="追踪任务运行结果、租约和业务引用。" /><StateBanner tone="error" title={problem.title} detail={problem.detail} /></div>
+    return <div className="workspace record-workspace"><RecordHeader listPath="/jobs" listLabel="返回任务列表" title="任务详情" description="追踪任务运行结果、租约和业务引用。" /><QueryError query={detail} /></div>
   }
   const row = detail.data
   const href = row.businessReference ? referencePath(row.businessReference.resourceType, row.businessReference.resourceNo) : undefined
@@ -36,9 +35,12 @@ export function JobDetailPage() {
   return (
     <div className="workspace record-workspace">
       <RecordHeader reference={{ name: '任务编号', value: row.jobId }} listPath="/jobs" listLabel="返回任务列表"
+        actions={<Button loading={detail.isFetching} onClick={() => void detail.refetch()}>刷新任务</Button>}
         title={row.jobId}
         description="追踪任务运行结果、租约和业务引用。"
       />
+      {row.status === 'REVIEW' ? <StateBanner tone="warn" title="等待复核" detail="请核对最近错误和业务引用，刷新任务只会重新读取状态。" />
+        : row.leaseExpired && <StateBanner tone="warn" title="读取时租约已过期" detail="任务可能已被其他执行器接管，请刷新核对最新状态。" />}
       <Panel className="record-summary">
         <h2>运行摘要</h2>
         <dl className="summary-fields">
