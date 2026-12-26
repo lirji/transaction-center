@@ -25,8 +25,4 @@
       last_failure_at=UTC_TIMESTAMP(3),failure_count=failure_count+1,last_publish_error=#{code},version=version+1
     WHERE tenant_id=#{tenant} AND event_id=#{eventId} AND status='PENDING'
   </update>
-  <select id="page" resultMap="Row" useCache="false">
-    SELECT id,tenant_id,event_id,event_type,aggregate_id,payload,status,version,publish_attempt_base,replay_count FROM tc_outbox
-    WHERE tenant_id=#{tenant} AND id&gt;#{after} ORDER BY id LIMIT #{limit}
-  </select>
 </mapper>

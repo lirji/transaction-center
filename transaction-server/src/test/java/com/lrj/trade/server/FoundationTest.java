@@ -1163,6 +1163,37 @@ class FoundationTest {
         assertEquals(2,count("SELECT completed_rounds FROM tc_outbox_maintenance WHERE tenant_id=?",tenant));
     }
 
+    @Test void outboxBackfillOnlyInsertsMissingKeysAndPreservesLeases() throws Exception {
+        long tenant=TENANTS.incrementAndGet();
+        var events=new ArrayList<MemberRegisteredEvent>();
+        for(int i=0;i<100;i++) events.add(legacyPublication(tenant));
+        var tx=new TransactionTemplate(transactions);
+        tx.executeWithoutResult(status->jobLeases.backfillPublications(tenant,events.subList(0,3).stream()
+            .map(MemberRegisteredEvent::eventId).toList()));
+        var leases=jobLeases.claim(tenant,JobType.OUTBOX_PUBLISH,"publisher",3,30000);
+        tx.executeWithoutResult(status->{
+            jobLeases.complete(leases.get(0));
+            jobLeases.review(leases.get(1),"TEST_REVIEW");
+        });
+        String existing="SELECT * FROM tc_job_lease WHERE tenant_id=? AND job_type='OUTBOX_PUBLISH' ORDER BY id LIMIT 3";
+        var before=jdbc.queryForList(existing,tenant);
+        var service=application.getBean(OutboxMaintenancePort.class);
+        var sample=probe.measure(()->service.scanPage(tenant,100,60000));
+        assertEquals(new OutboxMaintenancePort.Step(true,100,100,true),sample.value());
+        assertEquals(8,sample.statements());
+        var backfill=application.getBean(OutboxPublishBackfillService.class);
+        var repeated=probe.measure(()->backfill.enqueuePage(tenant,0,100));
+        assertEquals(2,repeated.statements());
+        assertEquals(100,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?",tenant));
+        assertEquals(before,jdbc.queryForList(existing,tenant));
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=? AND attempts>0 AND status='READY'",tenant));
+        long other=TENANTS.incrementAndGet();
+        for(int i=0;i<10;i++) legacyPublication(other);
+        parallel(8,()->backfill.enqueuePage(other,0,100));
+        assertEquals(10,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?",other));
+        System.out.printf("OUTBOX_BACKFILL page=100 mixed=%d repeatedManual=%d%n",sample.statements(),repeated.statements());
+    }
+
     @Test void outboxMaintenanceConcurrentWorkersSharePersistentCursor() throws Exception {
         long tenant=TENANTS.incrementAndGet();for(int i=0;i<12;i++) legacyPublication(tenant);
         var service=application.getBean(OutboxMaintenancePort.class);
@@ -1178,8 +1209,8 @@ class FoundationTest {
         var real=application.getBean(OutboxMaintenancePort.class);real.scanPage(tenant,1,60000);
         long cursor=count("SELECT cursor_id FROM tc_outbox_maintenance WHERE tenant_id=?",tenant);
         JobSchedulerPort failed=mock(JobSchedulerPort.class);
-        doAnswer(c->{jobLeases.enqueue(c.getArgument(0),c.getArgument(1),c.getArgument(2));throw new org.springframework.dao.DataIntegrityViolationException("模拟入队后页失败");})
-            .when(failed).enqueue(anyLong(),any(),anyString());
+        doAnswer(c->{jobLeases.backfillPublications(c.getArgument(0),c.getArgument(1));throw new org.springframework.dao.DataIntegrityViolationException("模拟入队后页失败");})
+            .when(failed).backfillPublications(anyLong(),anyList());
         var service=new OutboxMaintenanceService(application.getBean(com.lrj.trade.core.mapper.OutboxMaintenanceMapper.class),failed,transactions);
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->service.scanPage(tenant,2,60000));
         assertEquals(cursor,count("SELECT cursor_id FROM tc_outbox_maintenance WHERE tenant_id=?",tenant));

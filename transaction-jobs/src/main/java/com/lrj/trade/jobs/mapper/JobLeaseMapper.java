@@ -50,6 +50,12 @@ public interface JobLeaseMapper {
                @Param("token") long token, @Param("state") String state, @Param("delayMicros") long delayMicros,
                @Param("error") String error, @Param("type") String type, @Param("business") String business);
 
+    /** 补漏时普通读取所有既有业务键，避免积压期间反复锁住发布中的任务。 */
+    List<String> existingPublications(@Param("tenant") long tenant, @Param("events") List<String> events);
+    /** 并发补漏撞到唯一键时不修改原任务。 */
+    int backfillPublications(@Param("tenant") long tenant, @Param("events") List<String> events,
+                             @Param("traceParent") String traceParent);
+
     /** 新事件批次不得重置已有任务，遇到键冲突整笔回滚。 */
     int insertNewPublications(@Param("tenant") long tenant, @Param("events") List<String> events,
                               @Param("traceParent") String traceParent);

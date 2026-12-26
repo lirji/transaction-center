@@ -34,18 +34,20 @@ public class OutboxMaintenanceService implements OutboxMaintenancePort {
             long cursor=state.cursor(),upper=state.upperId(),scanned=state.scanned(),candidates=state.candidates();
             if(!state.active()) {
                 Long current=mapper.upper(tenant);upper=current==null?0:current;cursor=0;scanned=0;candidates=0;
-                mapper.start(tenant,upper);
+                requireOne(mapper.start(tenant,upper));
             }
-            var page=mapper.page(tenant,cursor,upper,limit);int eligible=0;
-            for(var row:page) {
-                if(row.status().equals("PENDING") && OutboxEventCatalog.supportedTypes().contains(row.eventType())) {
-                    jobs.enqueue(tenant,JobType.OUTBOX_PUBLISH,row.eventId());eligible++;
-                }
-                cursor=row.id();
-            }
+            var page=mapper.page(tenant,cursor,upper,limit);
+            var ids=page.stream().filter(OutboxMaintenanceCandidate::eligible).map(OutboxMaintenanceCandidate::eventId).toList();
+            if (!ids.isEmpty()) jobs.backfillPublications(tenant,ids);
+            int eligible=ids.size();
+            if (!page.isEmpty()) cursor=page.getLast().id();
             boolean complete=page.size()<limit || cursor>=upper;
-            mapper.advance(tenant,cursor,Math.addExact(scanned,page.size()),Math.addExact(candidates,eligible),complete,intervalMillis*1000);
+            requireOne(mapper.advance(tenant,cursor,Math.addExact(scanned,page.size()),Math.addExact(candidates,eligible),complete,intervalMillis*1000));
             return new Step(true,page.size(),eligible,complete);
         });
+    }
+
+    private static void requireOne(int changed) {
+        if (changed != 1) throw new TradeException("OUTBOX_STATE_CONFLICT","补漏进度写入不完整");
     }
 }

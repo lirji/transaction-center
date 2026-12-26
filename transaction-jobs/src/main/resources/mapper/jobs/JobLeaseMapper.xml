@@ -137,6 +137,19 @@
     ORDER BY id LIMIT #{limit} OFFSET #{offset}
   </select>
 
+  <select id="existingPublications" resultType="java.lang.String" useCache="false">
+    SELECT business_key FROM tc_job_lease
+    WHERE tenant_id=#{tenant} AND job_type='OUTBOX_PUBLISH' AND business_key IN
+    <foreach collection="events" item="event" open="(" close=")" separator=",">#{event}</foreach>
+  </select>
+  <insert id="backfillPublications">
+    INSERT INTO tc_job_lease(tenant_id,job_type,business_key,status,next_run_at,created_at,updated_at,trace_parent)
+    VALUES
+    <foreach collection="events" item="event" separator=",">
+      (#{tenant},'OUTBOX_PUBLISH',#{event},'READY',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),#{traceParent})
+    </foreach>
+    ON DUPLICATE KEY UPDATE id=tc_job_lease.id
+  </insert>
   <insert id="insertNewPublications">
     INSERT INTO tc_job_lease(tenant_id,job_type,business_key,status,next_run_at,created_at,updated_at,trace_parent)
     VALUES

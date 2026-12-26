@@ -14,6 +14,9 @@ public interface JobSchedulerPort {
     /** 业务事务内唤醒；运行中也持久记录新唤醒，旧工作者退避不得吞掉它。 */
     void wake(long tenant,JobType type,String businessKey);
 
+    /** 历史发布补漏只填缺失任务，任何已存在的状态、租约和重试证据都保留。 */
+    void backfillPublications(long tenant, java.util.List<String> eventIds);
+
     /** 仅供同一事务刚插入的全新事件使用，不允许覆盖历史任务。 */
     void enqueueNewPublications(long tenant, java.util.List<String> eventIds);
 }
