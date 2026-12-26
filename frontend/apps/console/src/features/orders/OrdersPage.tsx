@@ -1,8 +1,10 @@
+import { ReviewNavigation } from '../../components/ReviewNavigation'
+import { SavedFilters } from '../../components/SavedFilters'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { NumberedPager } from '../../components/NumberedPager'
 import { Select } from '../../components/Select'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowDownUp, ArrowUpRight, ChevronLeft, ChevronRight, Download, PanelRightOpen } from 'lucide-react'
+import { ArrowDown, ArrowDownUp, ArrowUpRight, Download, PanelRightOpen } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Badge, Button, DataTable, Field, PageHeader, PagePager, Panel, Modal, CopyValue } from '../../components/ui'
@@ -257,15 +259,7 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
   const quickView = selectedOrder && (
     <Modal variant="drawer" title="订单速览" onClose={() => setPreviewOrderNo(undefined)}>
       <div className="drawer-body order-preview">
-        <nav className="preview-pagination" aria-label="本页订单切换">
-          <Button tone="ghost" disabled={previewIndex === 0} onClick={() => setPreviewOrderNo(rows[previewIndex - 1].orderNo)}>
-            <ChevronLeft size={16} aria-hidden="true" />上一笔
-          </Button>
-          <span role="status">本页 {previewIndex + 1} / {rows.length}</span>
-          <Button tone="ghost" disabled={previewIndex === rows.length - 1} onClick={() => setPreviewOrderNo(rows[previewIndex + 1].orderNo)}>
-            下一笔<ChevronRight size={16} aria-hidden="true" />
-          </Button>
-        </nav>
+        <ReviewNavigation index={previewIndex} count={rows.length} select={index => setPreviewOrderNo(rows[index].orderNo)} />
         <div className="preview-key" key={selectedOrder.orderNo}>
           <span>订单号</span>
           <strong><CopyValue value={selectedOrder.businessNo ?? selectedOrder.orderNo} name="订单号" /></strong>
@@ -292,14 +286,26 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
       <PageHeader
         title={preview ? '订单管理' : '订单'}
         description="按订单号、会员或状态查询，可按创建时间查看最近订单。"
-        actions={<Button loading={exportOrders.isPending} disabled={Boolean(memberUrlError) || incompleteWindow}
-          onClick={() => exportOrders.mutate()}><Download size={16} aria-hidden="true" />导出筛选结果</Button>}
+        actions={<>
+          <SavedFilters fields="订单状态、资金状态、币种和排序"
+            labels={{ status: orderLabels, financialStatus: financialLabels, currency: {}, sort: sortOptions }}
+            onApply={values => {
+              setStatus(values.status ?? '')
+              setFinancialStatus(values.financialStatus ?? '')
+              setCurrency(values.currency ?? '')
+              setSort(values.sort ?? 'ID_ASC')
+              setFormError('')
+              apply({ ...filters, status: values.status, financialStatus: values.financialStatus,
+                currency: values.currency, sort: values.sort })
+            }} />
+          <Button loading={exportOrders.isPending} disabled={Boolean(memberUrlError) || incompleteWindow}
+          onClick={() => exportOrders.mutate()}><Download size={16} aria-hidden="true" />导出筛选结果</Button></>}
       />
       {layout === 'analytics' && <OrderReadout rows={result?.items} total={numberedResult?.totalCount}
         status={filters.status} onStatus={applyStatus} />}
       <div className="orders-surface">
         {queryPanel}
-        <MutationBanner error={exportOrders.error} />
+        <MutationBanner readOnly error={exportOrders.error} />
         {resultPanel}
         {quickView}
       </div>

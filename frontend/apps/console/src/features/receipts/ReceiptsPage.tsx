@@ -1,3 +1,5 @@
+import { ReviewNavigation } from '../../components/ReviewNavigation'
+import { SavedFilters } from '../../components/SavedFilters'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
@@ -21,7 +23,8 @@ const NORMAL_RECEIPT = receiptDispositionSchema.enum.NORMAL
 export function ReceiptRows({ rows }: { rows: AdminReceiptView[] }) {
   const listState = useListLinkState('/receipts')
   const [preview, setPreview] = useState<string>()
-  const selected = rows.find((row) => row.receiptNo === preview)
+  const index = rows.findIndex(row => row.receiptNo === preview)
+  const selected = rows[index]
   return (
     <>
     <DataTable label="实收列表" className="receipt-table pin-key">
@@ -33,7 +36,7 @@ export function ReceiptRows({ rows }: { rows: AdminReceiptView[] }) {
       </thead>
       <tbody>
         {rows.map((row) => (
-          <tr key={row.receiptNo}>
+          <tr key={row.receiptNo} className={row === selected ? 'selected-order' : undefined}>
             <td><CopyValue value={row.businessNo ?? row.receiptNo} name="实收单号"><Link to={`/receipts/${encodeURIComponent(row.receiptNo)}`} state={listState} className="mono">{row.businessNo ?? row.receiptNo}</Link></CopyValue></td>
             <td><Badge tone={row.disposition === NORMAL_RECEIPT ? 'good' : 'warn'}>{dispositionLabels[row.disposition]}</Badge></td>
             <td className="numeric-cell">{formatMinorAmount(row.amount)}</td>
@@ -51,6 +54,7 @@ export function ReceiptRows({ rows }: { rows: AdminReceiptView[] }) {
     {selected && <Modal variant="drawer" title={selected.businessNo ?? selected.receiptNo}
       description="实收摘要" onClose={() => setPreview(undefined)}>
       <div className="drawer-body">
+        <ReviewNavigation index={index} count={rows.length} select={i => setPreview(rows[i].receiptNo)} />
         <dl className="summary-fields">
           <div><dt>实收金额</dt><dd className="summary-amount">{formatMinor(selected.amount, selected.currency)}</dd></div>
           <div><dt>实收分类</dt><dd><Badge tone={selected.disposition === NORMAL_RECEIPT ? 'good' : 'warn'}>{dispositionLabels[selected.disposition]}</Badge></dd></div>
@@ -158,6 +162,14 @@ export function ReceiptsPage() {
     <div className="workspace queue-workspace">
       <PageHeader
         title="实收"
+        actions={<SavedFilters fields="实收分类和异常标记"
+          labels={{ disposition: dispositionLabels, abnormalOnly: { true: '仅异常' } }}
+          onApply={values => {
+            setDisposition(values.disposition ?? '')
+            setAbnormalOnly(values.abnormalOnly === 'true')
+            setFormError('')
+            apply({ ...filters, disposition: values.disposition, abnormalOnly: values.abnormalOnly })
+          }} />}
         description="查看渠道实际收款和异常分类。未占用金额用于核对资金，退款资格由退款流程判定。"
       />
       <Panel className="table-panel queue-results">

@@ -1,3 +1,4 @@
+import { WeeklyOrders } from './WeeklyOrders'
 import { displayYuan } from './dailyFields'
 import { SourceWorkspaces } from './SourceWorkspaces'
 import { OperationsAnalysis } from './OperationsAnalysis'
@@ -32,6 +33,7 @@ function displayAmount(amount: string | number | bigint) {
 }
 
 export function TodaySummary({ enabled }: { enabled: boolean }) {
+  const [trend, setTrend] = useState(false)
   const today = beijingRange('today')
   const range = { ...parseTimeWindow(today.from, today.to)!, currency: 'CNY' }
   const query = useQuery({
@@ -48,6 +50,9 @@ export function TodaySummary({ enabled }: { enabled: boolean }) {
       <div className="queue-actions">
         <Button tone="ghost" aria-label="刷新今日经营" disabled={!enabled} loading={query.isFetching} onClick={() => void query.refetch()}>
           {!query.isFetching && <RefreshCw size={15} aria-hidden="true" />}
+        </Button>
+        <Button tone="ghost" aria-expanded={trend} onClick={() => setTrend(!trend)}>
+          <BarChart3 size={16} aria-hidden="true" />{trend ? '收起趋势' : '近 7 天趋势'}
         </Button>
         <Link className="button ghost" to={analysis}>经营分析<ArrowRight size={15} aria-hidden="true" /></Link>
       </div>
@@ -67,6 +72,7 @@ export function TodaySummary({ enabled }: { enabled: boolean }) {
         <small className="read-time">读取于 {formatBeijingTime(result.observedAt)}（北京时间）</small>
       </>}
     </QueryGate> : <p className="panel-note" role="status">正在读取今日经营数据…</p>}
+    {trend && <WeeklyOrders />}
   </Panel>
 }
 

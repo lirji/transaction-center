@@ -1,6 +1,6 @@
-import { Children, cloneElement, isValidElement, type ReactElement, type ReactNode } from 'react'
+import { Children, cloneElement, isValidElement, type CSSProperties, type ReactElement, type ReactNode } from 'react'
 
-type Native = ReactElement<{ id?: string; children?: ReactNode; colSpan?: number; rowSpan?: number; hidden?: boolean }>
+type Native = ReactElement<{ id?: string; style?: CSSProperties; children?: ReactNode; colSpan?: number; rowSpan?: number; hidden?: boolean }>
 
 function elements(nodes: ReactNode) {
   return Children.toArray(nodes).filter((child): child is Native => isValidElement(child) && typeof child.type === 'string')
@@ -40,16 +40,20 @@ export function orderedColumns(columns: ReturnType<typeof tableColumns>, order?:
   return columns.map(c => c.index > 0 && c.label && c.label !== '操作' ? movable[next++] : c)
 }
 
-export function applyColumns(children: ReactNode, hidden: Set<number>, columns: ReturnType<typeof tableColumns>) {
-  if (!hidden.size && columns.every((column, index) => column.index === index)) return children
+export function applyColumns(children: ReactNode, hidden: Set<number>, columns: ReturnType<typeof tableColumns>, widths?: Record<string, number>) {
+  if (!widths && !hidden.size && columns.every((column, index) => column.index === index)) return children
   return Children.map(children, (section) => {
     if (!isValidElement<{ children?: ReactNode }>(section) || !['thead', 'tbody', 'tfoot'].includes(String(section.type))) return section
     return cloneElement(section, undefined, Children.map(section.props.children, (row) => {
       if (!isValidElement<{ children?: ReactNode }>(row) || row.type !== 'tr') return row
       const cells = elements(row.props.children)
       if (cells.length !== columns.length) return row
-      return cloneElement(row, undefined, columns.map(({ index }) =>
-        hidden.has(index) ? cloneElement(cells[index], { hidden: true }) : cells[index]))
+      return cloneElement(row, undefined, columns.map(({ key, index }) => {
+        const cell = cells[index]
+        if (hidden.has(index)) return cloneElement(cell, { hidden: true })
+        const minWidth = widths?.[key]
+        return minWidth && cell.type === 'th' ? cloneElement(cell, { style: { ...cell.props.style, minWidth } }) : cell
+      }))
     }))
   })
 }

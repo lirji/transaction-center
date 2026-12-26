@@ -25,10 +25,10 @@ function QueueRow<T>({ icon: Icon, label, href, query, sampleDetails }: {
   query: UseQueryResult<T[]>
   sampleDetails: (item: T) => { reference: string; note?: string }
 }) {
-  const row = query.data?.[0]
+  const row = query.isSuccess ? query.data[0] : undefined
   const sample = row ? sampleDetails(row) : undefined
   return (
-    <tr data-empty={query.isSuccess && !sample}>
+    <tr data-active={!!sample} data-empty={query.isSuccess && !sample}>
       <th scope="row"><span className="queue-topic"><Icon aria-hidden="true" size={17} />{label}</span></th>
       <td>{sample ? <span className="mono">{sample.reference}</span> : '—'}</td>
       <td>{query.isPending ? '读取中' : query.isError ? <>
@@ -71,6 +71,12 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
     ...queueOptions, enabled: reconciliation.isFetched && !reconciliation.isFetching,
   })
 
+  const queues = [refunds, receipts, reconciliation, publications]
+  const active = queues.filter(query => query.isSuccess && query.data.length > 0).length
+  const failed = queues.filter(query => query.isError).length
+  const loading = queues.some(query => query.isPending || query.isFetching)
+  const summaryText = loading ? '正在核对队列' : failed === queues.length ? '全部队列暂不可读'
+    : `${active} 个队列有事项${failed ? ' · ' + failed + ' 个暂不可读' : ''}`
   const missingMerchant = merchant.error instanceof ApiProblem && merchant.error.status === 404
   const activeMerchant = merchant.data?.status === merchantSchema.shape.status.enum.ACTIVE
   const merchantName = merchant.isPending ? '读取中' : merchant.data?.name ?? (missingMerchant ? '尚未配置' : '暂不可读')
@@ -118,11 +124,14 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
       <Link className="intake-link" to="/admission"><ShieldCheck size={16} aria-hidden="true" />查看准入策略</Link>
     </section>}
 
-    {(layout === 'analytics' || !preview) && summary}
+    {layout === 'analytics' && summary}
     <div className="workbench-top">
       <Panel className={onlyActive ? 'table-panel active-queues' : 'table-panel'}>
         <div className="queue-heading">
           <h2 className="table-title">当前待处理</h2>
+          <span className="queue-count" data-warning={failed > 0} role="status">
+            {summaryText}
+          </span>
           <div className="workbench-shortcuts">
             <Link to={refundPath}>待审批退款 <ArrowUpRight size={14} aria-hidden="true" /></Link>
             <Link to={receiptPath}>异常实收 <ArrowUpRight size={14} aria-hidden="true" /></Link>
@@ -132,7 +141,7 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
             隐藏空队列
           </label>
         </div>
-        {onlyActive && [refunds, receipts, reconciliation, publications].every(query => query.isSuccess && !query.data?.length) &&
+        {onlyActive && queues.every(query => query.isSuccess && !query.data?.length) &&
           <p className="queue-clear" role="status">四个队列均无待处理事项</p>}
         <DataTable tools={false} label="当前待处理事项" className="queue-table overview-queue-table">
           <thead><tr><th scope="col">事项</th><th scope="col">样本编号</th><th scope="col">说明</th><th scope="col">处理入口</th></tr></thead>
@@ -164,6 +173,6 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
         </dl>
       </Panel>}
     </div>
-    {preview && layout !== 'analytics' && summary}
+    {layout !== 'analytics' && summary}
   </div>
 }

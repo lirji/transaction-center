@@ -100,11 +100,20 @@ export function Modal({ title, description, children, onClose, pending, variant 
 
 const ColumnPicker = lazy(() => import('./ColumnPicker'))
 
-type TablePreferences = { order?: string[]; records?: boolean; hidden: string[]; compact: boolean }
+type TablePreferences = {
+  pinKey?: boolean
+  pinActions?: boolean
+  widths?: Record<string, number>
+  order?: string[]
+  records?: boolean
+  hidden: string[]
+  compact: boolean
+}
 
 function readTablePreference(key: string): TablePreferences {
   try {
     const value = JSON.parse(localStorage.getItem(key) ?? 'null') as TablePreferences | null
+    if (value?.widths && Object.values(value.widths).some(width => !Number.isInteger(width) || width < 0 || width > 420)) delete value.widths
     if (value && typeof value.compact === 'boolean' && Array.isArray(value.hidden) && value.hidden.every((item) => typeof item === 'string')) return value
   } catch {
     // 存储不可用时继续使用当前页面的默认展示方式。
@@ -140,6 +149,11 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   const matches = available.filter(column => column.label.toLowerCase().includes(columnSearch.trim().toLowerCase()))
   const records = readable && preferences.records === true && !expanded
   const fixedAction = columns.at(-1)?.label === '操作'
+  const classes = className.split(/\s+/)
+  const pinKey = preferences.pinKey ?? classes.includes('pin-key')
+  const pinActions = preferences.pinActions ?? (fixedAction || classes.includes('pin-actions'))
+  const baseClass = classes.filter(name => name !== 'pin-key' && name !== 'pin-actions').join(' ')
+  const widths = readable ? preferences.widths : undefined
 
   useLayoutEffect(() => {
     let left = 0
@@ -171,9 +185,9 @@ export function DataTable({ label, className = '', children, tools = true, onRef
         try { sessionStorage.setItem(scrollKey, String(left)) } catch { /* 存储关闭时使用正常滚动 */ }
       }}>
       {records ? renderRecords({ columns, hidden, children }) :
-      <table className={`data-table ${className} ${preferences.compact && tools ? 'data-table-compact' : ''} ${fixedAction ? 'pin-actions' : ''}`}
+      <table className={`data-table ${baseClass} ${pinKey ? 'pin-key' : ''} ${preferences.compact && tools ? 'data-table-compact' : ''} ${pinActions ? 'pin-actions' : ''}`}
         {...props} style={hidden.size ? { ...props.style, minWidth: Math.max(460, (columns.length - hidden.size) * 105) } : props.style}>
-        {applyColumns(children, hidden, columns)}
+        {applyColumns(children, hidden, columns, widths)}
       </table>}
     </div>
     {!records && <ColumnNavigation target={scroller} label={label} />}
@@ -203,6 +217,11 @@ export function DataTable({ label, className = '', children, tools = true, onRef
             }}>
               <label><input data-popup-focus={!records || undefined} type="checkbox" disabled={records} checked={preferences.compact}
                 onChange={(event) => save({ ...preferences, compact: event.target.checked })} />紧凑行高</label>
+              {readable && !records && <div className="pin-options">
+                <label><input type="checkbox" checked={pinKey} onChange={event => save({ ...preferences, pinKey: event.target.checked })} />固定首列</label>
+                {fixedAction && <label><input type="checkbox" checked={pinActions} onChange={event => save({ ...preferences, pinActions: event.target.checked })} />固定操作列</label>}
+                <small>窄屏自动取消固定，避免遮挡。</small>
+              </div>}
               {available.length > 0 && <fieldset>
                 <legend>显示列</legend>
                 {available.length >= 6 && <input data-popup-focus={records || undefined} className="column-search" type="text" aria-label="查找列名" placeholder="查找列名"
@@ -214,6 +233,19 @@ export function DataTable({ label, className = '', children, tools = true, onRef
                     onToggle={key => save({ ...preferences, hidden: preferences.hidden.includes(key)
                       ? preferences.hidden.filter(value => value !== key) : [...preferences.hidden, key] })} />
                 </Suspense>
+                {readable && !records && <details className="width-editor">
+                  <summary>调整最小列宽</summary>
+                  {columns.filter(col => !hidden.has(col.index) && col.label !== '操作').map(column => {
+                    const width = widths?.[column.key] ?? 0
+                    return <label key={column.key}>
+                      <span>{column.label}</span><output>{width ? width + ' px' : '自动'}</output>
+                      <input type="range" min={0} max={420} step={20} value={width}
+                        aria-label={column.label + '最小列宽'} aria-valuetext={width ? width + ' 像素' : '自动'}
+                        onChange={event => save({ ...preferences, widths: { ...widths, [column.key]: event.target.valueAsNumber } })} />
+                    </label>
+                  })}
+                  <Button tone="ghost" onClick={() => save({ ...preferences, widths: {} })}>恢复自动列宽</Button>
+                </details>}
                 <Button tone="ghost" onClick={() => { setColumnSearch(''); save({ ...preferences, hidden: [] }) }}>恢复全部列</Button>
                 {preferences.order?.length ? <Button tone="ghost" onClick={() => save({ ...preferences, order: [] })}>恢复列顺序</Button> : null}
               </fieldset>}

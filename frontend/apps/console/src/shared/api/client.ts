@@ -209,19 +209,19 @@ export function describeProblem(error: unknown): { title: string; detail: string
     return { title: '请求失败', detail: error instanceof Error ? error.message : '未知错误' }
   }
   if (error.status === 429) {
-    const trace = error.traceId ? ` traceId=${error.traceId}` : ''
+    const trace = error.traceId ? ` 追踪编号 ${error.traceId}` : ''
     return { title: '管理查询繁忙', detail: `${error.message} 请在 ${error.retryAfterSeconds ?? 1} 秒后重试。${trace}` }
   }
   if (error.status === 503 && error.code === 'EVIDENCE_DISABLED') {
-    const trace = error.traceId ? ` traceId=${error.traceId}` : ''
+    const trace = error.traceId ? ` 追踪编号 ${error.traceId}` : ''
     return { title: '证据入口已关闭', detail: `${error.message}${trace}` }
   }
   if (error.status === 503 && error.code === 'EVIDENCE_UNAVAILABLE') {
-    const trace = error.traceId ? ` traceId=${error.traceId}` : ''
+    const trace = error.traceId ? ` 追踪编号 ${error.traceId}` : ''
     return { title: '证据暂不可用', detail: `${error.message} 请保留接口返回，不要用零值填补。${trace}` }
   }
   if (error.status === 503 && error.code === 'ADMIN_QUERY_UNAVAILABLE') {
-    const trace = error.traceId ? ` traceId=${error.traceId}` : ''
+    const trace = error.traceId ? ` 追踪编号 ${error.traceId}` : ''
     return { title: '管理查询暂不可用', detail: `${error.message}${trace}` }
   }
   const titles: Record<number, string> = {
@@ -233,7 +233,7 @@ export function describeProblem(error: unknown): { title: string; detail: string
     409: '版本或幂等冲突',
     412: '版本已过期',
     422: '业务条件不满足',
-    428: '缺少 If-Match',
+    428: '缺少当前版本',
     502: '合同校验失败',
     503: '入口暂不可用',
     504: '请求超时',
@@ -241,13 +241,13 @@ export function describeProblem(error: unknown): { title: string; detail: string
   const title = titles[error.status] ?? `请求失败（${error.status}）`
   const frozen = error.code === 'MEMBER_FROZEN' ? '会员已冻结。' : ''
   const hint = error.status === 409 || error.status === 412
-    ? '请重新读取最新版本后再决定是否提交，不要换幂等键盲重试。'
+    ? '请刷新并核对当前记录与原请求结果，确认后再操作。'
     : error.status === 403
-      ? '令牌需要 aud=transaction-center，且 scope 含 trade.admin；租户声明须为正整数文本 tenant_id。'
+      ? '请核对当前租户和账号权限。'
       : error.status === 503
-        ? '请保留原幂等键稍后重试。'
+        ? '请先核对原请求结果，避免重复提交。'
         : ''
-  const trace = error.traceId ? ` traceId=${error.traceId}` : ''
+  const trace = error.traceId ? ` 追踪编号 ${error.traceId}` : ''
   return { title, detail: `${frozen}${error.message}${hint ? ` ${hint}` : ''}${trace}` }
 }
 

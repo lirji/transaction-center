@@ -213,7 +213,7 @@ function EligibilityPanel({ initialMemberId }: { initialMemberId: string }) {
     <Panel>
       <h2>资格评估</h2>
       <p>查询会员是否符合新客条件。评估不会占用资格。</p>
-      <MutationBanner error={query.error} />
+      <MutationBanner readOnly error={query.error} />
       {formError ? <StateBanner tone="warn" title="未发送请求" detail={formError} /> : null}
       <StackForm
         onSubmit={submit}

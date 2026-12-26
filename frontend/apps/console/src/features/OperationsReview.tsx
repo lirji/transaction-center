@@ -42,7 +42,7 @@ function ReviewDialog({ kind, target, version, status, close }: Props & { close:
   const busy = submit.isPending || query.isFetching
   return <Modal title={channel ? '渠道启停复核' : '差异复核'} description={`原编号 ${target} · 版本 ${version}`} pending={submit.isPending} onClose={close}>
     <p>{channel ? '冻结后停止新支付，历史查单与原路退款保留。复开前请核对在途订单及渠道验证工单。' : '仅记录复核意见，不会关案、发起退款或改账。'}</p>
-    <MutationBanner error={query.error ?? submit.error} />
+    <MutationBanner readOnly={!!query.error} error={query.error ?? submit.error} />
     {query.isFetching ? <p>核对最新申请中…</p> : query.isSuccess && row ? <>
       {row.status && row.action && <p>{actions[row.action]} · {states[row.status]} · 工单 {row.ticket} · 申请号 {row.reviewNo}</p>}
       {row.canRequest && <form onSubmit={(event) => { event.preventDefault(); submit.mutate(undefined) }}>
