@@ -5861,7 +5861,7 @@ class FoundationTest {
     }
 
     @Test void concurrentSettlementTiming() throws Exception {
-        var f = orderFixture(101);
+        var f = orderFixture(402);
         var actor = f.actor();
         long tenant = actor.tenantId();
         var selections = new ArrayList<QuoteSelection>();
@@ -5869,31 +5869,58 @@ class FoundationTest {
         for (int i = 1; i < 5; i++) {
             String number = "hot-close-" + i;
             long sku = publishedSku(actor, number, 100, "CNY");
-            inventory.adjust(actor, number, f.warehouse(), sku, 101, "竞争造数");
+            inventory.adjust(actor, number, f.warehouse(), sku, 402, "竞争造数");
             selections.add(new QuoteSelection(Long.toString(sku), 1L));
         }
         var numbers = new ArrayList<String>();
-        for (int i = 0; i <= 100; i++) {
+        for (int i = 0; i < 402; i++) {
             var quote = quotes.create(actor, "hot-q-" + i, selections);
             numbers.add(orders.create(actor, "hot-o-" + i, Long.parseLong(quote.quoteId()),
                 f.warehouse(), shipping()).orderNo());
         }
-        orders.cancel(actor, "warm", numbers.getFirst(), "预热");
-        var index = new AtomicLong();
-        long before = rowLockWaitMs();
-        var samples = parallel(100, () -> {
-            int i = Math.toIntExact(index.incrementAndGet());
-            return probe.timeSettlement(() ->
-                assertEquals("CANCELLED", orders.cancel(actor, "hot-c-" + i, numbers.get(i), "撤销").status()));
-        });
-        long waited = rowLockWaitMs() - before;
-        var elapsed = samples.stream().mapToLong(StatementProbe.Timing::elapsedUs).sorted().toArray();
-        var window = samples.stream().mapToLong(StatementProbe.Timing::windowUs).sorted().toArray();
-        System.out.printf("SETTLE_CONTENTION n=100 threads=12 sku=5 p95Us=%d p99Us=%d window95Us=%d window99Us=%d waitMs=%d%n",
-            elapsed[94], elapsed[98], window[94], window[98], waited);
-        assertEquals(505, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
-        assertEquals(505, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RELEASED'", tenant));
-        assertEquals(505, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
+        // 两端共用同一数据源和业务实现，控制组只把库存子命令恢复为逐行 run。
+        var current = application.getBean(Commands.class);
+        var previous = new Commands(application.getBean(com.lrj.trade.core.mapper.CommandsMapper.class), transactions) {
+            @Override public void runReplayableBatch(Actor owner, String operation, List<Step> steps) {
+                for (var step : steps) current.run(owner, operation, step.key(), step.hash(), step.action());
+            }
+        };
+        var single = settlementService(previous);
+        var batch = settlementService(current);
+        single.cancel(actor, "warm-0", numbers.get(0), "预热");
+        batch.cancel(actor, "warm-1", numbers.get(1), "预热");
+        var index = new AtomicLong(1);
+        for (var service : List.of(single, batch, batch, single)) {
+            long before = rowLockWaitMs();
+            var samples = parallel(100, () -> {
+                int i = Math.toIntExact(index.incrementAndGet());
+                return probe.timeSettlement(() ->
+                    assertEquals("CANCELLED", service.cancel(actor, "hot-c-" + i, numbers.get(i), "撤销").status()));
+            });
+            long waited = rowLockWaitMs() - before;
+            var elapsed = samples.stream().mapToLong(StatementProbe.Timing::elapsedUs).sorted().toArray();
+            var window = samples.stream().mapToLong(StatementProbe.Timing::windowUs).sorted().toArray();
+            System.out.printf("SETTLE_CONTENTION mode=%s n=100 threads=12 sku=5 p95Us=%d p99Us=%d window95Us=%d window99Us=%d waitMs=%d%n",
+                service == single ? "single" : "batch", elapsed[94], elapsed[98], window[94], window[98], waited);
+        }
+        assertEquals(2010, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(2010, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RELEASED'", tenant));
+        assertEquals(2010, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
+    }
+
+    private com.lrj.trade.order.OrderService settlementService(Commands strategy) {
+        var outbox = application.getBean(Outbox.class);
+        var stock = new InventoryService(application.getBean(com.lrj.trade.inventory.mapper.InventoryMapper.class),
+            strategy, application.getBean(com.lrj.trade.catalog.CatalogPort.class), outbox,
+            application.getBean(com.lrj.trade.inventory.InventoryEventWriter.class),
+            application.getBean(com.lrj.trade.inventory.HotSkuAdmission.class));
+        return new com.lrj.trade.order.OrderService(application.getBean(com.lrj.trade.order.mapper.OrderMapper.class),
+            application.getBean(Commands.class), quotes, application.getBean(com.lrj.trade.member.MemberTradingPort.class),
+            application.getBean(com.lrj.trade.order.mapper.OrderAttributionMapper.class),
+            application.getBean(com.lrj.trade.order.OrderAttributionReplayReader.class),
+            application.getBeanProvider(com.lrj.trade.order.OrderAttributionVerifierPort.class), stock, merchants,
+            application.getBean(com.lrj.trade.order.AddressProtector.class), auditWriter, outbox, clock,
+            application.getBean(AdmissionService.class), tradeFacts, jobLeases, 900);
     }
 
     private long rowLockWaitMs() {
