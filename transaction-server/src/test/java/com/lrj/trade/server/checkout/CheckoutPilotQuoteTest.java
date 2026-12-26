@@ -68,6 +68,9 @@ class CheckoutPilotQuoteTest {
     private static final String SUBJECT = "lc02-checkout-machine";
     private static final String TENANT = "906021";
     private static final String OUTGOING_TOKEN = UUID.randomUUID() + "-" + UUID.randomUUID();
+    private static final String AMOUNTS=UUID.randomUUID().toString();
+    private static final String BASKET=UUID.randomUUID().toString();
+    private static final String TRIPLE=UUID.randomUUID().toString();
     private static final String ELIGIBLE_QUOTE = UUID.randomUUID().toString();
     private static final String OWNER = CheckoutPriceProof.sha256(
         "[\"commerce-checkout-owner-v1\",\"lc02-pilot\",\"commerce-buyer\",\"" + ELIGIBLE_QUOTE + "\"]");
@@ -101,7 +104,7 @@ class CheckoutPilotQuoteTest {
             Base64.getEncoder().encodeToString(FUNDING_KEY.getPublic().getEncoded()));
         registry.add("trade.checkout-pilot.member-links", () -> "{\"1\":\"commerce-buyer\",\"2\":\"another-commerce-buyer\"}");
         registry.add("trade.checkout-pilot.sku-links", () ->
-            "{\"lc02-mug-a\":{\"commerceRevision\":1,\"tradeSkuId\":1,\"tradeRevision\":4}}");
+            "{\"lc02-mug-a\":{\"commerceRevision\":1,\"tradeSkuId\":1,\"tradeRevision\":4},\"lc02-mug-b\":{\"commerceRevision\":1,\"tradeSkuId\":2,\"tradeRevision\":1}}");
         registry.add("trade.address.key-base64", () -> Base64.getEncoder().encodeToString(ADDRESS_KEY));
         registry.add("trade.address.key-version", () -> "checkout-test");
     }
@@ -117,6 +120,9 @@ class CheckoutPilotQuoteTest {
     @Autowired ObjectMapper json;
     @Autowired MemberService members;
     @Autowired MerchantService merchants;
+    @Autowired com.lrj.trade.core.Commands commands;
+    @Autowired OrderService history;
+    @Autowired CheckoutPilotQuoteService quotes;
     @Autowired CatalogService catalog;
     @Autowired InventoryService inventory;
     private final HttpClient http = HttpClient.newHttpClient();
@@ -249,6 +255,13 @@ class CheckoutPilotQuoteTest {
         assertEquals(409, sendOrder(reference, warehouse, "buyer", "no-route").statusCode());
         assertEquals(0, total("tc_order", tenant));
         registerRoute(reference, ELIGIBLE_QUOTE);
+        // 仅在隔离库模拟商城保留支付权及分摊尚未签收。业务实例不允许修改路由。
+        jdbc.update("UPDATE tc_checkout_pilot_authority SET authority='COMMERCE' WHERE tenant_id=?",tenant);
+        assertEquals(409,sendOrder(reference,warehouse,"buyer","legacy").statusCode());
+        jdbc.update("UPDATE tc_checkout_pilot_authority SET authority='TRADE',allocation_version=NULL WHERE tenant_id=?",tenant);
+        assertEquals(409,sendOrder(reference,warehouse,"buyer","no-allocation").statusCode());
+        jdbc.update("UPDATE tc_checkout_pilot_authority SET allocation_version='QUANTITY_V1' WHERE tenant_id=?",tenant);
+        assertEquals(0,total("tc_order",tenant));
         var noStock = sendOrder(reference, empty, "buyer", "needs-stock");
         assertEquals("INSUFFICIENT_STOCK", json.readTree(noStock.body()).path("code").asString(), noStock.body());
         assertEquals(0, total("tc_quote", tenant));
@@ -262,6 +275,14 @@ class CheckoutPilotQuoteTest {
         assertEquals(200, repeated.statusCode(), repeated.body());
         var nativeOrder = json.readTree(opened.body());
         assertEquals(nativeOrder, json.readTree(repeated.body()));
+        var disabled = new CheckoutPilotOrderController(new org.springframework.beans.factory.support.DefaultListableBeanFactory()
+            .getBeanProvider(CheckoutPilotOrderService.class), quotes, commands, history);
+        var input = new CheckoutPilotOrderController.Input(reference,Long.toString(warehouse),
+            new com.lrj.trade.order.model.ShippingAddress("验收人","13900000001","隔离验收地址"));
+        var jwtBuyer = decoder.decode("buyer");
+        assertEquals(nativeOrder.path("orderNo").asString(),disabled.create(jwtBuyer,"order-one",input).orderNo());
+        assertEquals("NOT_FOUND",org.junit.jupiter.api.Assertions.assertThrows(com.lrj.trade.core.TradeException.class,
+            ()->disabled.create(jwtBuyer,"never-created",input)).code());
         assertEquals(10800L, nativeOrder.path("payableAmount").asLong());
         assertEquals(10800L, nativeOrder.path("items").get(0).path("payableAmount").asLong());
         assertEquals("PENDING_PAYMENT", nativeOrder.path("status").asString());
@@ -337,12 +358,190 @@ class CheckoutPilotQuoteTest {
         assertEquals("CANCELLED", json.readTree(http.send(cancel, HttpResponse.BodyHandlers.ofString()).body()).path("status").asString());
         assertEquals(0, inventory.balances(tenant, 0, 5).getFirst().reserved());
         assertEquals(5, inventory.balances(tenant, 0, 5).getFirst().available());
+        assertEquals("CANCELLED",json.readTree(get("read-evidence",evidence).body()).path("orderStatus").asString());
+        assertPaidAndRefunded(buyer,warehouse);
+    }
+
+    @Autowired com.lrj.trade.payment.ChannelConfigurationService channels;
+    @Autowired com.lrj.trade.payment.PaymentService payments;
+    @Autowired com.lrj.trade.payment.PaymentObservationService observations;
+    @Autowired com.lrj.trade.payment.PaymentRiskService risks;
+    @Autowired com.lrj.trade.payment.PaymentDispatchService dispatch;
+    @Autowired com.lrj.trade.refund.RefundService refunds;
+    @Autowired com.lrj.trade.refund.RefundPolicyService policies;
+    @Autowired org.springframework.transaction.PlatformTransactionManager transactions;
+
+    private static String owner(String quote) {
+        return CheckoutPriceProof.sha256("[\"commerce-checkout-owner-v1\",\"lc02-pilot\",\"commerce-buyer\",\"" + quote + "\"]");
+    }
+
+    private void assertPaidAndRefunded(Actor buyer,long warehouse) throws Exception {
+        long tenant=buyer.tenantId();
+        long product=Long.parseLong(catalog.create(buyer,"extra","extra","配套杯盖","lid",4100,"CNY"));
+        catalog.publish(buyer,"publish-extra",product,0);
+        long sku=Long.parseLong(catalog.detail(tenant,product,false).skuId());
+        assertEquals(2,sku);
+        inventory.adjust(buyer,"extra-stock",warehouse,sku,2,"验收");
+        channels.create(buyer,"channel","TEST_A","sandbox-"+tenant+"-TEST_A","CNY","vault:test/TEST_A","return","https://shop.test/return");
+        policies.configure(buyer,"policy","CNY",50000,0);
+        when(decoder.decode("allocation")).thenReturn(jwt("allocation",SUBJECT,TENANT,"trade.checkout-pilot.refund-allocations"));
+        when(decoder.decode("other-allocation")).thenReturn(jwt("other-allocation","someone",TENANT,"trade.checkout-pilot.refund-allocations"));
+        when(decoder.decode("foreign-allocation")).thenReturn(jwt("foreign-allocation",SUBJECT,"906022","trade.checkout-pilot.refund-allocations"));
+        var tx=new org.springframework.transaction.support.TransactionTemplate(transactions);
+        int paid=0;
+        for(String quote:java.util.List.of(BASKET,TRIPLE,AMOUNTS)) {
+            boolean mixed=!quote.equals(TRIPLE);
+            String tag=quote.equals(AMOUNTS)?"amount":mixed?"basket":"triple";
+            var prepared=json.readTree(send("allowed",quote,owner(quote)).body());
+            String ref=prepared.path("tradeQuoteRef").asString();
+            var claim=new TreeMap<>(claims(ref,prepared.path("sourceDigest").asString()));
+            claim.put("ownerRef",owner(quote));
+            claim.put("grossMinor",mixed?"10000":"17700");
+            claim.put("discountMinor",mixed?"1200":"100");
+            claim.put("payableMinor",mixed?"8800":"17600");
+            claim.put("lines",mixed?"lc02-mug-a~lc02-mug-a~1~5900~4700,lc02-mug-b~lc02-mug-b~1~4100~4100":"lc02-mug-a~lc02-mug-a~3~5900~17600");
+            claim.put("cartDigest","sha256:"+CheckoutPriceProof.sha256("CNY\nlc02-mug-a|lc02-mug-a|lc02-store-a|||"
+                +(mixed?"1|5900|0|false\nlc02-mug-b|lc02-mug-b|lc02-store-a|||1|4100|0|false\n":"3|5900|0|false\n")));
+            assertEquals(200,freeze("freeze",ref,sign(claim)).statusCode());
+            registerRoute(ref,quote);
+            var opened=sendOrder(ref,warehouse,"buyer","order-"+tag);
+            assertEquals(200,opened.statusCode(),opened.body());
+            var order=json.readTree(opened.body());
+            String no=order.path("orderNo").asString();
+            String evidence=CheckoutPilotOrderController.EVIDENCE_PATH.replace("{reference}",ref);
+            var facts=json.readTree(get("read-evidence",evidence).body());
+            String key="pay-"+tag;
+            var missing=org.junit.jupiter.api.Assertions.assertThrows(com.lrj.trade.core.TradeException.class,
+                ()->payments.create(buyer,key,no,"TEST_A","return"));
+            assertEquals(OrderService.CHECKOUT_FUNDING_PENDING,missing.code());
+            assertEquals(paid,total("tc_payment_intent",tenant));
+            String application=assertFundingReceipt(ref,facts);
+            var payment=payments.create(buyer,key,no,"TEST_A","return");
+            assertEquals(mixed?8800:17600,payment.expectedAmount());
+            String request=payment.activeAttemptNo();
+            tx.executeWithoutResult(s->{
+                var e=risks.prepareInTransaction(tenant,request);
+                risks.acceptInTransaction(e,new com.lrj.trade.payment.PaymentRiskPort.Decision(e.evaluationNo(),tenant,request,
+                    e.inputHash(),com.lrj.trade.payment.PaymentRiskPort.Action.ALLOW,"accepted-"+tag,"pilot","NONE",e.requestedAt().plusSeconds(60)));
+            });
+            assertEquals("CREATE",dispatch.prepare(tenant,request).action());
+            Instant at=Instant.now().truncatedTo(ChronoUnit.MILLIS);
+            for(int i=0;i<2;i++) observations.received(tenant,request,"payment-"+tag,payment.expectedAmount(),"CNY",at,"trusted:test");
+            assertEquals("PAID",json.readTree(get("read-evidence",evidence).body()).path("financialStatus").asString());
+            assertEquals(++paid,jdbc.queryForObject("SELECT paid_order_count FROM tc_member_trade_fact WHERE tenant_id=? AND member_id=1",Integer.class,tenant));
+            var original=order.path("items").get(0).path("itemId").asString();
+            assertEquals(paid,total("tc_payment_receipt",tenant));
+            assertEquals(paid,jdbc.queryForObject("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-paid.v1'",Integer.class,tenant));
+            var balances=inventory.balances(tenant,0,5);
+            assertTrue(balances.stream().allMatch(b->b.reserved()==0));
+            assertEquals(paid==1?2:paid==2?5:7,balances.stream().mapToLong(b->b.sold()).sum());
+            if(quote.equals(AMOUNTS)) {
+                assertAmountRefund(buyer,no,order,tx);
+                assertEquals("PARTIALLY_REFUNDED",json.readTree(get("read-evidence",evidence).body()).path("financialStatus").asString());
+                continue;
+            }
+            if(mixed) {
+                // 非优惠行仅退实际本金，不冲正参与行。
+                String other=order.path("items").get(1).path("itemId").asString();
+                var result=settle(buyer,no,"lid",other,4100,tx,null);
+                assertEquals("0",result.path("lines").get(0).path("reversalMinor").asString());
+                assertEquals("1200",settle(buyer,no,"mug",original,4700,tx,null).path("lines").get(0).path("reversalMinor").asString());
+            } else {
+                var failed=refunds.request(buyer,"failed",no,5867,java.util.List.of(
+                    new com.lrj.trade.refund.model.RefundSelection("GOODS",original,1,5867)),"退一件");
+                tx.executeWithoutResult(s->refunds.prepare(tenant,failed.refundNo()));
+                tx.executeWithoutResult(s->refunds.confirmFailed(tenant,failed.refundNo(),"trusted:failed"));
+                assertEquals(409,get("allocation",allocationPath(failed.refundNo())).statusCode());
+                var results=new java.util.ArrayList<tools.jackson.databind.JsonNode>();
+                var barrier=new java.util.concurrent.CyclicBarrier(2);
+                try(var pool=java.util.concurrent.Executors.newFixedThreadPool(2)) {
+                    var one=pool.submit(()->settle(buyer,no,"unit-0",original,5867,tx,barrier));
+                    var two=pool.submit(()->settle(buyer,no,"unit-1",original,5867,tx,barrier));
+                    results.add(one.get(30,TimeUnit.SECONDS));
+                    results.add(two.get(30,TimeUnit.SECONDS));
+                }
+                results.add(settle(buyer,no,"unit-2",original,5866,tx,null));
+                for(int i=0;i<3;i++) {
+                    var result=results.get(i);
+                    assertEquals(application,result.path("applicationId").asString());
+                    assertEquals(i==2?"34":"33",result.path("lines").get(0).path("reversalMinor").asString());
+                }
+                for(var old:results.reversed()) assertEquals(old,json.readTree(get("allocation",allocationPath(old.path("refundNo").asString())).body()));
+            }
+            assertEquals("REFUNDED",json.readTree(get("read-evidence",evidence).body()).path("financialStatus").asString());
+        }
+    }
+
+    private void assertAmountRefund(Actor buyer,String no,tools.jackson.databind.JsonNode order,
+            org.springframework.transaction.support.TransactionTemplate tx) throws Exception {
+        long tenant=buyer.tenantId();
+        String mug=order.path("items").get(0).path("itemId").asString();
+        String lid=order.path("items").get(1).path("itemId").asString();
+        var first=refunds.request(buyer,"amount-one",no,2000,java.util.List.of(
+            new com.lrj.trade.refund.model.RefundSelection("GOODS",mug,0,2000)),"金额调整");
+        tx.executeWithoutResult(s->refunds.prepare(tenant,first.refundNo()));
+        tx.executeWithoutResult(s->refunds.confirmSucceeded(tenant,first.refundNo(),"adjust-mug",2000,"CNY",Instant.now(),"verified:one"));
+        // 未签收金额比例规则，实退已记账但不得猜测冲正为零。
+        assertEquals(409,get("allocation",allocationPath(first.refundNo())).statusCode());
+        var second=refunds.request(buyer,"amount-two",no,3000,java.util.List.of(
+            new com.lrj.trade.refund.model.RefundSelection("GOODS",lid,0,3000)),"金额调整");
+        tx.executeWithoutResult(s->refunds.prepare(tenant,second.refundNo()));
+        var error=org.junit.jupiter.api.Assertions.assertThrows(com.lrj.trade.core.TradeException.class,()->
+            refunds.request(buyer,"amount-three",no,4000,java.util.List.of(
+                new com.lrj.trade.refund.model.RefundSelection("GOODS",mug,0,4000)),"超出余额"));
+        assertEquals("REFUND_AMOUNT_EXCEEDED",error.code());
+        long id=Long.parseLong(order.path("orderId").asString());
+        assertEquals(3000,jdbc.queryForObject("SELECT refund_reserved_amount FROM tc_payment_receipt WHERE tenant_id=? AND order_id=?",Long.class,tenant,id));
+        tx.executeWithoutResult(s->refunds.confirmSucceeded(tenant,second.refundNo(),"adjust-lid",3000,"CNY",Instant.now(),"verified:two"));
+        assertEquals(5000,jdbc.queryForObject("SELECT refunded_amount FROM tc_payment_receipt WHERE tenant_id=? AND order_id=?",Long.class,tenant,id));
+        assertEquals(0,jdbc.queryForObject("SELECT refund_reserved_amount FROM tc_payment_receipt WHERE tenant_id=? AND order_id=?",Long.class,tenant,id));
+    }
+
+    private tools.jackson.databind.JsonNode settle(Actor buyer,String order,String key,String item,long amount,
+            org.springframework.transaction.support.TransactionTemplate tx,java.util.concurrent.CyclicBarrier barrier) throws Exception {
+        var refund=refunds.request(buyer,key,order,amount,java.util.List.of(
+            new com.lrj.trade.refund.model.RefundSelection("GOODS",item,1,amount)),"退货");
+        long tenant=buyer.tenantId();
+        String number=refund.refundNo(),path=allocationPath(number);
+        assertEquals(409,get("allocation",path).statusCode());
+        tx.executeWithoutResult(s->refunds.prepare(tenant,number));
+        Instant now=Instant.now().truncatedTo(ChronoUnit.MILLIS);
+        if("unit-2".equals(key)) {
+            tx.executeWithoutResult(s->{
+                refunds.confirmSucceeded(tenant,number,"returned-"+key,amount,"CNY",now,"trusted:refund");
+                s.setRollbackOnly();
+            });
+            assertEquals(409,get("allocation",path).statusCode());
+        }
+        if(barrier!=null) barrier.await(12,TimeUnit.SECONDS);
+        for(int i=0;i<2;i++) tx.executeWithoutResult(s->refunds.confirmSucceeded(tenant,number,"returned-"+key,amount,"CNY",now,"trusted:refund"));
+        assertEquals(403,get("buyer",path).statusCode());
+        assertEquals(403,get("other-allocation",path).statusCode());
+        assertEquals(403,get("foreign-allocation",path).statusCode());
+        var response=get("allocation",path);
+        assertEquals(200,response.statusCode(),response.body());
+        assertEquals("no-store",response.headers().firstValue("Cache-Control").orElse(""));
+        var result=json.readTree(response.body());
+        assertEquals("lc02-mug-r1",result.path("funderId").asString());
+        assertEquals(Long.toString(amount),result.path("lines").get(0).path("refundedMinor").asString());
+        var events=jdbc.queryForList("SELECT payload FROM tc_outbox WHERE tenant_id=? AND event_type IN "
+            +"('trade.order-evidence-changed.v1','trade.refund-succeeded.v1') AND JSON_UNQUOTE(JSON_EXTRACT(payload,'$.data.refundNo'))=?",
+            String.class,tenant,number);
+        assertEquals(2,events.stream().map(json::readTree).filter(e->result.path("evidenceVersion").asString()
+            .equals(e.path("data").path("evidenceVersion").asString())).count());
+        return result;
+    }
+
+    private String allocationPath(String no) { return "/internal/v1/refunds/"+no+"/allocations"; }
+
+    private HttpResponse<String> get(String actor,String path) throws Exception {
+        return http.send(api(actor,path).GET().build(),HttpResponse.BodyHandlers.ofString());
     }
 
     private void registerRoute(String reference, String quote) {
         jdbc.update("INSERT INTO tc_checkout_pilot_authority(commerce_tenant,commerce_quote_id,tenant_id,quote_ref,"
-            + "merchant_id,store_id,scope_version,authority,evidence_ref,recorded_at) "
-            + "VALUES('lc02-pilot',?,?,?,'lc02-merchant','lc02-store-a','lc02-store-r1','TRADE',?,UTC_TIMESTAMP(3))",
+            + "merchant_id,store_id,scope_version,authority,allocation_version,evidence_ref,recorded_at) "
+            + "VALUES('lc02-pilot',?,?,?,'lc02-merchant','lc02-store-a','lc02-store-r1','TRADE','QUANTITY_V1',?,UTC_TIMESTAMP(3))",
             quote,Long.parseLong(TENANT),reference,"test-"+quote);
     }
 
@@ -360,6 +559,14 @@ class CheckoutPilotQuoteTest {
         String path = CheckoutFundingReceiptController.PATH.replace("{reference}", reference);
         String applicationId = claims.get("applicationId");
         String token = sign(claims, "funding-test", FUNDING_KEY);
+        var previous=jdbc.queryForList("SELECT funding_application_id FROM tc_checkout_pilot_quote_ref "
+            +"WHERE tenant_id=? AND funding_application_id IS NOT NULL",String.class,Long.parseLong(TENANT));
+        if(!previous.isEmpty()) {
+            var conflict=new TreeMap<>(claims);
+            conflict.put("applicationId",previous.getFirst());
+            var reused=post("funding",path,"reuse",Map.of("fundingReceipt",sign(conflict,"funding-test",FUNDING_KEY)));
+            assertEquals(409,http.send(reused,HttpResponse.BodyHandlers.ofString()).statusCode());
+        }
         assertEquals(403, http.send(post("funding-other", path, "wrong-actor", Map.of("fundingReceipt", token)),
             HttpResponse.BodyHandlers.ofString()).statusCode());
         assertEquals(409, http.send(post("funding", path, "wrong-signer", Map.of("fundingReceipt", sign(claims))),
@@ -490,6 +697,18 @@ class CheckoutPilotQuoteTest {
                         exchange.sendResponseHeaders(403, -1);
                     } else if (path.endsWith("/" + UNAVAILABLE_QUOTE)) {
                         exchange.sendResponseHeaders(503, -1);
+                    } else if (path.endsWith("/"+BASKET) || path.endsWith("/"+TRIPLE) || path.endsWith("/"+AMOUNTS)) {
+                        String quote=path.substring(path.lastIndexOf('/')+1);
+                        boolean mixed=!quote.equals(TRIPLE);
+                        var items=new java.util.ArrayList<CheckoutPilotQuoteService.SourceLine>();
+                        items.add(new CheckoutPilotQuoteService.SourceLine("lc02-mug-a",1,0,mixed?1:3,"5900"));
+                        if(mixed) items.add(new CheckoutPilotQuoteService.SourceLine("lc02-mug-b",1,0,1,"4100"));
+                        byte[] response=new ObjectMapper().writeValueAsBytes(new CheckoutPilotQuoteService.SourceEvidence(
+                            "lc02-store-r1",TENANT,"lc02-pilot","lc02-merchant","lc02-store-a",0,"lc02-mug-a",quote,owner(quote),
+                            "CNY",SOURCE_EXPIRY,items));
+                        exchange.getResponseHeaders().set("Content-Type","application/json");
+                        exchange.sendResponseHeaders(200,response.length);
+                        exchange.getResponseBody().write(response);
                     } else if (!path.endsWith("/" + ELIGIBLE_QUOTE)) {
                         exchange.sendResponseHeaders(404, -1);
                     } else {
