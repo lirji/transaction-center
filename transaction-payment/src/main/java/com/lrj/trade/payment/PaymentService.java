@@ -84,7 +84,7 @@ public class PaymentService {
                 throw new TradeException("STATE_CONFLICT","支付尝试创建失败");
             // 无扫码产品的旧渠道保持原合同，绝不为历史请求推测外部单号。
             var profiles=mapper.currentProfile(actor.tenantId(),Long.parseLong(channel.channelId()));
-            if(!products.allows(channel.channelCode(),order.currency(),profiles))
+            if(!products.allows(channel.channelCode(),order.currency(),order.payableAmount(),profiles))
                 throw new TradeException("CHANNEL_UNAVAILABLE","扫码产品未授权或绑定不匹配");
             if(!profiles.isEmpty() && mapper.mapRequest(actor.tenantId(),profiles.getFirst(),requestNo,
                 UUID.randomUUID().toString().replace("-",""),order.expiresAt(),now)!=1)

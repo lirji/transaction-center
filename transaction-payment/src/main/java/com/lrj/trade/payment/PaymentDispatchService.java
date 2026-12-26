@@ -98,7 +98,7 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
                 // 冻结及轮换与提交串行化，已有提交事实只能继续原号查询或关闭。
                 var enabled=channels.lockActive(tenant,channel.merchantNo(),channel.channelCode(),channel.currency());
                 var current=mapper.currentProfile(tenant,Long.parseLong(attempt.channelId()));
-                boolean allowed=!enabled.isEmpty() && products.allows(channel.channelCode(),intent.currency(),current)
+                boolean allowed=!enabled.isEmpty() && products.allows(channel.channelCode(),intent.currency(),intent.expectedAmount(),current)
                     && (route==null?current.isEmpty():
                     !current.isEmpty() && current.getFirst().bindingVersion()==route.bindingVersion());
                 now=clock.instant().truncatedTo(ChronoUnit.MILLIS);

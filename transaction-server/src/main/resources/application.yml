@@ -32,6 +32,11 @@ server:
   address: ${TRADE_BIND:127.0.0.1}
   shutdown: graceful
 trade:
+  wechat:
+    simulator:
+      enabled: ${TRADE_WECHAT_SIMULATOR_ENABLED:false}
+      file: ${TRADE_WECHAT_SIMULATOR_FILE:}
+      port: ${TRADE_WECHAT_SIMULATOR_PORT:0}
   alipay:
     sandbox:
       enabled: ${TRADE_ALIPAY_SANDBOX_ENABLED:false}

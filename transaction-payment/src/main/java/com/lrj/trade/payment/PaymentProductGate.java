@@ -8,14 +8,17 @@ import org.springframework.stereotype.Component;
 @Component
 public final class PaymentProductGate {
     public static final String ALIPAY_QR="ALIPAY_QR";
+    public static final String WECHAT_NATIVE="WECHAT_NATIVE";
     private final List<Registration> products;
 
     /** 未配置受控产品时默认拒绝，不改变其他历史渠道合同。 */
     public PaymentProductGate(List<Registration> products) { this.products=List.copyOf(products); }
 
     /** 固定一个明确的支付归属，禁止无配置时先把尝试标成已提交。 */
-    public boolean allows(String code,String currency,List<ChannelProfile> profiles) {
-        if(!ALIPAY_QR.equals(code)) return true;
+    public boolean allows(String code,String currency,long amount,List<ChannelProfile> profiles) {
+        if(!ALIPAY_QR.equals(code) && !WECHAT_NATIVE.equals(code)) return true;
+        // 微信 Native 总额为正整数分，超出协议范围必须在提交许可之前拒绝。
+        if(WECHAT_NATIVE.equals(code) && (amount<1 || amount>Integer.MAX_VALUE)) return false;
         return "CNY".equals(currency) && profiles.size()==1 && code.equals(profiles.getFirst().channelCode())
             && products.stream().filter(p->p.accepts(profiles.getFirst())).count()==1;
     }
