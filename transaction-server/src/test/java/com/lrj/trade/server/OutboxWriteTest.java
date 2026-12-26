@@ -18,6 +18,21 @@ class OutboxWriteTest {
         verifyNoInteractions(jobs);
     }
 
+    @Test void incompleteOrCrossTenantPairsCannotEnqueue() {
+        var jobs = mock(JobSchedulerPort.class);
+        var mapper = mock(OutboxMapper.class);
+        var outbox = new Outbox(mapper, jobs);
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        var data = new InventoryChangedEvent.Data("1", "2", "op", 8, 2, 0, 10, 2);
+        var first = InventoryChangedEvent.create(1, at, data);
+        var second = InventoryChangedEvent.create(2, at, data);
+        assertThrows(TradeException.class, () -> outbox.inventoryReservations(1, java.util.List.of(first, second)));
+        verifyNoInteractions(mapper);
+        when(mapper.insertInventoryPairs(eq(1L), anyList())).thenReturn(1);
+        assertThrows(TradeException.class, () -> outbox.inventoryReservations(1, java.util.List.of(first)));
+        verifyNoInteractions(jobs);
+    }
+
     @Test void suspendedTransactionsKeepSeparateCounters() throws Exception {
         var source = mock(javax.sql.DataSource.class);
         when(source.getConnection()).thenAnswer(call -> mock(java.sql.Connection.class));

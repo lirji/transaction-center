@@ -47,4 +47,8 @@ public interface JobLeaseMapper {
     int finish(@Param("tenant") long tenant, @Param("id") long id, @Param("owner") String owner,
                @Param("token") long token, @Param("state") String state, @Param("delayMicros") long delayMicros,
                @Param("error") String error, @Param("type") String type, @Param("business") String business);
+
+    /** 新事件批次不得重置已有任务，遇到键冲突整笔回滚。 */
+    int insertNewPublications(@Param("tenant") long tenant, @Param("events") List<String> events,
+                              @Param("traceParent") String traceParent);
 }

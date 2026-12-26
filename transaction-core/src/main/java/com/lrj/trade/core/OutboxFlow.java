@@ -17,7 +17,7 @@ public final class OutboxFlow {
     /** ACK 后本地成功提交的数量，不代表下游已消费。 */
     public long sent() { return sent.sum(); }
 
-    void recordCreated() { pending().createdCount++; }
+    void recordCreated(int count) { pending().createdCount += count; }
     void recordSent() { pending().sentCount++; }
 
     // 多规格订单在同一事务产生多条事件，共用一份计数，挂起与恢复由 Spring 管理。

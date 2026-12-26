@@ -1,5 +1,6 @@
 package com.lrj.trade.core;
 
+import java.util.List;
 import java.util.UUID;
 import com.lrj.trade.core.mapper.OutboxMapper;
 import org.springframework.stereotype.Component;
@@ -58,12 +59,30 @@ public class Outbox {
     public void inventoryChanged(InventoryChangedEvent event) {
         insertV1(event, InventoryChangedEventCodec.encode(event));
     }
+
+    /** 同一新订单的预占事件在原事务成对追加，按完整事件号批量入队。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void inventoryReservations(long tenant, List<InventoryChangedEvent> events) {
+        if (events.isEmpty() || events.size() > 50)
+            throw new TradeException("INVALID_ARGUMENT", "预占事件批次数量无效");
+        var pairs = events.stream().map(event -> {
+            if (!Long.toString(tenant).equals(event.tenantId()))
+                throw new TradeException("OUTBOX_STATE_CONFLICT", "预占事件租户不一致");
+            return new OutboxMapper.InventoryPair(UUID.randomUUID().toString(), event.data().operationNo(),
+                event.eventId(), event.eventType(), event.aggregateId(), InventoryChangedEventCodec.encode(event));
+        }).toList();
+        if (mapper.insertInventoryPairs(tenant, pairs) != 2 * pairs.size())
+            throw new TradeException("OUTBOX_STATE_CONFLICT", "预占事件写入不完整");
+        jobs.enqueueNewPublications(tenant, pairs.stream().map(OutboxMapper.InventoryPair::eventId).toList());
+        flow.recordCreated(pairs.size());
+    }
+
     // 入队失败必须回滚领域事实和事件，关闭发布器只停止领取，不停止持久入队。
     private void insertV1(V1EventEnvelope event, String payload) {
         long tenant = Long.parseLong(event.tenantId());
         requireInserted(mapper.insertV1Event(tenant, event.eventId(), event.eventType(), event.aggregateId(), payload));
         jobs.enqueue(tenant, JobType.OUTBOX_PUBLISH, event.eventId());
-        flow.recordCreated();
+        flow.recordCreated(1);
     }
     /** 最小内部事件只携带引用，后续完整V1合同启用前不得投递给外部消费者。 */
     @Transactional(propagation = Propagation.MANDATORY)

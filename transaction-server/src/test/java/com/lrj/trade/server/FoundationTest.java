@@ -5818,10 +5818,10 @@ class FoundationTest {
                 Long.parseLong(quoted.value().quoteId()), f.warehouse(), shipping()));
             System.out.printf("SKU_BUDGET n=%d quote=%d order=%d%n", size, quoted.statements(), placed.statements());
             assertTrue(quoted.statements() > 0 && placed.statements() > 0);
-            // fe68646 隔离 MySQL 基线。单行不退化，十行和五十行下单至少减少四成。
+            // 沿用同口径 27f199f 基线。单行不变，多行流水、快照、事件和入队各一条。
             assertTrue(quoted.statements() <= 14, "报价查询不应随 SKU 数线性增长");
-            int baseline = Map.of(1, 36, 5, 96, 10, 171, 50, 771).get(size);
-            int budget = size >= 10 ? baseline * 6 / 10 : baseline;
+            int baseline = Map.of(1, 36, 5, 63, 10, 98, 50, 378).get(size);
+            int budget = size == 1 ? baseline : baseline - 5 * size + 4;
             assertTrue(placed.statements() <= budget, "订单 SQL 超出预算 " + budget);
             assertEquals(size, placed.value().items().size());
             assertEquals(100L * size, placed.value().payableAmount());
@@ -5841,6 +5841,37 @@ class FoundationTest {
         assertEquals(2,count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RESERVED'",f.actor().tenantId()));
     }
 
+    @Test void batchPublicationFailureRollsBackEveryFactAndAllowsRetry() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long other = publishedSku(actor, "batch-retry", 100, "CNY");
+        inventory.adjust(actor, "batch-stock", f.warehouse(), other, 5, "补货");
+        long quote = Long.parseLong(quotes.create(actor, "batch-quote", List.of(
+            new QuoteSelection(Long.toString(f.sku()), 2L), new QuoteSelection(Long.toString(other), 3L))).quoteId());
+        var flow = application.getBean(OutboxFlow.class);
+        long before = flow.created();
+        long tasks = count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?", tenant);
+        long events = count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=?", tenant);
+        var target = org.springframework.test.util.AopTestUtils.<com.lrj.trade.jobs.JobLeaseService>getUltimateTargetObject(jobLeases);
+        doAnswer(call -> {
+            call.callRealMethod();
+            throw new IllegalStateException("模拟批量任务已写入但订单未提交");
+        }).doCallRealMethod().when(target).enqueueNewPublications(eq(tenant), anyList());
+        assertThrows(IllegalStateException.class, () -> orders.create(actor, "batch-order", quote, f.warehouse(), shipping()));
+        assertEquals(before, flow.created());
+        assertEquals(tasks, count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?", tenant));
+        assertEquals(events, count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=?", tenant));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_order WHERE tenant_id=?", tenant));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=?", tenant));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RESERVE'", tenant));
+        assertEquals(15, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        var order = orders.create(actor, "batch-order", quote, f.warehouse(), shipping());
+        assertEquals(2, order.items().size());
+        assertEquals(before + 2, flow.created());
+        assertEquals(10, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+    }
+
     @Test void batchReservesOnceAndSupportsSingleLineReplayAndCancellation() throws Exception {
         var f = orderFixture(10);
         var actor = f.actor();
@@ -5858,6 +5889,16 @@ class FoundationTest {
             String id = jdbc.queryForObject("SELECT id FROM tc_inventory_reservation WHERE tenant_id=? AND reservation_key=?",
                 String.class, tenant, key);
             long sku = Long.parseLong(item.skuId());
+            var ref = jdbc.queryForObject("SELECT operation_ref FROM tc_inventory_ledger WHERE tenant_id=? AND sku_id=? AND reason=? AND available_delta=? AND reserved_delta=? AND actor_key=?",
+                String.class, tenant, sku, key, -item.quantity(), item.quantity(), actor.key());
+            assertEquals(1, count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='inventory.changed.internal.v0' AND aggregate_id=? AND JSON_UNQUOTE(payload->'$.resourceId')=?", tenant, ref, ref));
+            var json = jdbc.queryForObject("SELECT o.payload FROM tc_outbox o JOIN tc_job_lease j ON j.tenant_id=o.tenant_id AND j.business_key=o.event_id WHERE o.tenant_id=? AND o.event_type='trade.inventory-changed.v1' AND o.aggregate_id=? AND j.job_type='OUTBOX_PUBLISH' AND j.status='READY' ORDER BY o.id DESC LIMIT 1",
+                String.class, tenant, f.warehouse() + ":" + sku);
+            var snapshot = InventoryChangedEventCodec.decode(json);
+            assertEquals(ref, snapshot.data().operationNo());
+            assertEquals(item.quantity(), snapshot.data().reserved());
+            assertEquals((sku == f.sku() ? 10 : 4) - item.quantity(), snapshot.data().available());
+            assertEquals(2, snapshot.aggregateVersion());
             assertEquals(id, inventory.reserve(actor, key, f.warehouse(), sku, item.quantity()));
             assertCode("IDEMPOTENCY_CONFLICT", () -> inventory.reserve(actor, key, f.warehouse(), sku, 1));
         }

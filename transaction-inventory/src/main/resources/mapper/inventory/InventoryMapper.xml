@@ -221,4 +221,21 @@
     SELECT id,warehouse_id AS warehouseId,sku_id AS skuId,stock_total AS stockTotal,available,reserved,sold,version
     FROM tc_inventory_balance WHERE tenant_id=#{tenant} AND warehouse_id=#{warehouseId} AND sku_id=#{skuId} FOR UPDATE
   </select>
+  <!-- 已按相同顺序完成条件扣减，限定唯一键范围，防止使用历史快照。 -->
+  <select id="lockReservedBalances" resultMap="Balance" useCache="false">
+    SELECT id,warehouse_id AS warehouseId,sku_id AS skuId,stock_total AS stockTotal,available,reserved,sold,version
+    FROM tc_inventory_balance FORCE INDEX (uk_balance)
+    WHERE tenant_id=#{tenant} AND warehouse_id=#{warehouse} AND sku_id IN
+    <foreach collection="lines" item="line" open="(" separator="," close=")">#{line.sku}</foreach>
+    ORDER BY sku_id FOR UPDATE
+  </select>
+
+  <insert id="insertReservationLedgers">
+    INSERT INTO tc_inventory_ledger(tenant_id,operation_ref,warehouse_id,sku_id,operation_type,
+      available_delta,reserved_delta,sold_delta,total_delta,reason,actor_key) VALUES
+    <foreach collection="lines" item="line" separator=",">
+      (#{tenant},#{line.operation},#{warehouse},#{line.sku},'RESERVE',
+       -#{line.quantity},#{line.quantity},0,0,#{line.key},#{actor})
+    </foreach>
+  </insert>
 </mapper>

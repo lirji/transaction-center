@@ -16,4 +16,13 @@
     INSERT INTO tc_outbox(tenant_id,event_id,event_type,aggregate_id,payload)
     VALUES (#{tenant},#{eventId},#{eventType},#{aggregateId},#{payload})
   </insert>
+
+  <!-- 保留每项内部引用在前、完整事件在后的顺序，V0 不生成发布任务。 -->
+  <insert id="insertInventoryPairs">
+    INSERT INTO tc_outbox(tenant_id,event_id,event_type,aggregate_id,payload) VALUES
+    <foreach collection="pairs" item="pair" separator=",">
+      (#{tenant},#{pair.referenceId},'inventory.changed.internal.v0',#{pair.operation},JSON_OBJECT('resourceId',#{pair.operation})),
+      (#{tenant},#{pair.eventId},#{pair.eventType},#{pair.aggregate},#{pair.payload})
+    </foreach>
+  </insert>
 </mapper>

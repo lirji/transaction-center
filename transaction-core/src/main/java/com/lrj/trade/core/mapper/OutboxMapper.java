@@ -11,4 +11,11 @@ public interface OutboxMapper {
     int insertV1Event(@Param("tenant") long tenant,@Param("eventId") String eventId,@Param("eventType") String eventType,@Param("aggregateId") String aggregateId,@Param("payload") String payload);
     /** 只追加内部事件事实，必须参与调用方事务，不能视为已投递。 */
     int insertEvent(@Param("tenant") long tenant, @Param("eventId") String eventId, @Param("eventType") String eventType, @Param("aggregateId") String aggregateId, @Param("resourceId") String resourceId);
+
+    /** 单次预占产生的内部引用和可发布事件，二者在同一条语句按原顺序写入。 */
+    record InventoryPair(String referenceId, String operation, String eventId, String eventType,
+                         String aggregate, String payload) {}
+
+    /** 返回两种事件实际写入的总行数。 */
+    int insertInventoryPairs(@Param("tenant") long tenant, @Param("pairs") List<InventoryPair> pairs);
 }

@@ -124,16 +124,20 @@ public class InventoryService implements InventoryTradingPort {
             var rows = mapper.insertedReservations(tenant, lines);
             if (rows.size() != lines.size()) throw new TradeException("STATE_CONFLICT", "预占记录读取不完整");
             var results = new HashMap<String, String>();
-            // 原样保留每行库存流水、余额快照及事件。禁止根据首行自增编号推算回执。
+            var ledgers = new java.util.ArrayList<ReservationLedger>(lines.size());
+            // 必须使用实际回读的编号。每个预占生成独立操作号，流水与事件共用。
             for (int i = 0; i < lines.size(); i++) {
                 var line = lines.get(i);
                 var row = rows.get(i);
                 if (row.warehouse() != warehouse || row.sku() != line.sku() || row.quantity() != line.quantity()
                     || !"RESERVED".equals(row.status()))
                     throw new TradeException("STATE_CONFLICT", "预占记录与订单明细不符");
-                ledger(actor, warehouse, line.sku(), "RESERVE", -line.quantity(), line.quantity(), 0, 0, line.key());
+                ledgers.add(new ReservationLedger(line.sku(), line.quantity(), line.key(), UUID.randomUUID().toString()));
                 results.put(line.key(), row.id());
             }
+            if (mapper.insertReservationLedgers(tenant, warehouse, actor.key(), ledgers) != lines.size())
+                throw new TradeException("STATE_CONFLICT", "预占流水写入不完整");
+            events.appendReservations(tenant, warehouse, ledgers);
             return results;
         });
     }
@@ -201,7 +205,8 @@ public class InventoryService implements InventoryTradingPort {
     }
     private String ledger(Actor actor,long warehouse,long sku,String type,long available,long reserved,long sold,long total,String reason) {
         String ref=UUID.randomUUID().toString();
-        mapper.insertLedger(actor.tenantId(),ref,warehouse,sku,type,available,reserved,sold,total,reason,actor.key());
+        if (mapper.insertLedger(actor.tenantId(),ref,warehouse,sku,type,available,reserved,sold,total,reason,actor.key()) != 1)
+            throw new TradeException("STATE_CONFLICT", "库存流水写入不完整");
         outbox.append(actor.tenantId(),"inventory.changed.internal.v0",ref);
         events.append(actor.tenantId(),warehouse,sku,ref);
         return ref;

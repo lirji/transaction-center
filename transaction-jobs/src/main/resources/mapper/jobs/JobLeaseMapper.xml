@@ -129,4 +129,12 @@
     SELECT id,business_key,status,attempts,next_run_at,last_error <include refid="publicationTasksScope"/>
     ORDER BY id LIMIT #{limit} OFFSET #{offset}
   </select>
+
+  <insert id="insertNewPublications">
+    INSERT INTO tc_job_lease(tenant_id,job_type,business_key,status,next_run_at,created_at,updated_at,trace_parent)
+    VALUES
+    <foreach collection="events" item="event" separator=",">
+      (#{tenant},'OUTBOX_PUBLISH',#{event},'READY',UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),UTC_TIMESTAMP(3),#{traceParent})
+    </foreach>
+  </insert>
 </mapper>
