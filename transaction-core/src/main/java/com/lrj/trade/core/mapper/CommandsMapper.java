@@ -16,7 +16,7 @@ public interface CommandsMapper {
     int insertNewBatch(@Param("tenant") long tenant, @Param("actorKey") String actorKey,
                        @Param("operation") String operation, @Param("entries") List<Commands.Pending> entries);
 
-    /** 同一作用域内按调用顺序建立占位，保留既有摘要与回执。 */
+    /** 同一作用域内按唯一索引顺序建立占位，保留既有摘要与回执。 */
     void insertBatchIfAbsent(@Param("tenant") long tenant, @Param("actorKey") String actorKey,
                              @Param("operation") String operation, @Param("entries") List<Commands.Pending> entries);
 
