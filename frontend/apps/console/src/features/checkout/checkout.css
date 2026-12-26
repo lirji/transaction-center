@@ -4,14 +4,14 @@
 .cashier header { padding: 18px 0; border-bottom: 1px solid var(--line-soft); color: var(--accent); font-weight: 650; font-size: 16px; margin-bottom: 20px; }
 .cashier span, .cashier p { color: var(--ink-600); }
 .checkout-sum strong { display: block; font-size: clamp(23px, 7vw, 36px); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; margin: 2px 0 18px; }
-.checkout-qr { width: fit-content; margin: auto; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
-.checkout-qr svg { display: block; }
-.cashier h1 { font-size: 19px; margin: 14px 0 8px; }
+.checkout-qr { width: fit-content; max-width: 100%; margin: auto; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.checkout-qr svg { display: block; max-width: 100%; height: auto; }
+.cashier h1 { font-size: 19px; flex-wrap: wrap; overflow-wrap: anywhere; margin: 14px 0 8px; }
 .cashier p { margin: 4px 0; }
 .cashier b { color: var(--accent); font-variant-numeric: tabular-nums; }
 .cashier footer { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 22px; padding-top: 16px; border-top: 1px dashed var(--line); font-size: 13px; }
 .cashier footer span { flex: none; }
-.cashier code { overflow-wrap: anywhere; text-align: right; }
+.cashier code { min-width: 0; user-select: all; overflow-wrap: anywhere; text-align: right; }
 .checkout-paid { color: #08845d; }
 .cashier button { margin: 18px auto 0; background: var(--accent); color: white; border: 0; border-radius: 8px; padding: 11px 22px; cursor: pointer; }
 .cashier button:hover { background: var(--accent-hover); }

@@ -100,6 +100,48 @@ test.describe('transaction console', () => {
     await expect(page.getByText('林若')).toBeVisible()
   })
 
+  test('工作台快速查单保留编号，桌面侧栏偏好不影响手机菜单', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: '收起侧栏' }).click()
+    await page.reload()
+    await expect(page.getByRole('button', { name: '展开侧栏' })).toBeVisible()
+    await expect(page.getByRole('navigation', { name: '主导航' })).toBeHidden()
+    const input = page.getByRole('search', { name: '快速查单' }).getByLabel('订单号')
+    await input.fill(' ORD-1 ')
+    await input.press('Enter')
+    await expect(page).toHaveURL(/orders\?orderNo=ORD-1$/)
+    await expect(page.getByLabel('订单号', { exact: true })).toHaveValue('ORD-1')
+    await expect(page.getByRole('link', { name: 'ORD-1' })).toBeVisible()
+    await page.setViewportSize({ width: 390, height: 760 })
+    const columns = page.getByRole('group', { name: '订单列表横向浏览' })
+    await columns.getByRole('button', { name: /右侧列/ }).click()
+    await expect(columns.getByRole('button', { name: /左侧列/ })).toBeEnabled()
+    await columns.getByRole('button', { name: /左侧列/ }).click()
+    await expect(columns.getByRole('button', { name: /左侧列/ })).toBeDisabled()
+    await page.getByRole('button', { name: '打开菜单' }).click()
+    await page.getByRole('link', { name: '会员', exact: true }).click()
+    await expect(page.getByText('林若')).toBeVisible()
+    await expect(page.getByRole('button', { name: '打开菜单' })).toBeFocused()
+  })
+
+  test('模块搜索支持方向键选择同组结果和返回输入框', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: '搜索模块' }).click()
+    const dialog = page.getByRole('dialog', { name: '搜索模块' })
+    const input = dialog.getByRole('textbox')
+    await input.fill('交易运营')
+    await input.press('ArrowUp')
+    await expect(dialog.getByRole('button', { name: /经营分析/ })).toBeFocused()
+    await page.keyboard.press('ArrowDown')
+    await expect(input).toBeFocused()
+    await input.press('ArrowDown')
+    await page.keyboard.press('ArrowDown')
+    await expect(dialog.getByRole('button', { name: /订单/ })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(page).toHaveTitle('订单 · 交易中枢')
+    await expect(dialog).toBeHidden()
+  })
+
   test('payment presets preserve applied identifiers and clear pagination', async ({ page }) => {
     await page.goto('/payments?orderNo=ORD-1&after=PAY-10&size=10')
     const queue = page.getByRole('group', { name: '支付队列' })
@@ -346,6 +388,12 @@ for (const width of [2560, 1920, 1440, 1024, 390]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(width)
       if (path === '/') {
         await expect(page.getByRole('button', { name: '打开菜单' })).toBeVisible({ visible: width <= 800 })
+        if (width === 390) {
+          const action = page.getByRole('link', { name: '查看待审批退款' })
+          await expect(action).toBeInViewport({ ratio: 1 })
+          const queue = page.getByRole('region', { name: '当前待处理事项' })
+          expect(await queue.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
+        }
         await page.screenshot({ path: testInfo.outputPath(`workbench-${width}.png`) })
       }
     }
