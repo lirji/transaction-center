@@ -22,13 +22,13 @@ class PaymentChannelContractTest {
     }
     @Test void duplicateStrategiesAndInconsistentRepliesAreRejected() {
         var adapter=adapter(new PaymentChannelAdapter.Reply(PaymentChannelAdapter.State.UNKNOWN,null));
-        assertThrows(IllegalArgumentException.class,()->new PaymentChannelService(List.of(adapter,adapter),mock(PaymentCallbackService.class)));
+        assertThrows(IllegalArgumentException.class,()->new PaymentChannelService(List.of(adapter,adapter),mock(PaymentCallbackService.class),mock(PaymentObservationPort.class)));
         assertThrows(IllegalArgumentException.class,()->new PaymentChannelAdapter.Reply(PaymentChannelAdapter.State.EVIDENCE,null));
         assertThrows(IllegalArgumentException.class,()->new PaymentChannelAdapter.Reply(null,null));
     }
     @Test void ordinaryAbsenceCannotEnableReplayWithoutCertifiedCapability() {
         var adapter=adapter(new PaymentChannelAdapter.Reply(PaymentChannelAdapter.State.REPLAYABLE_ABSENCE,null));
-        var inbox=mock(PaymentCallbackService.class); var service=new PaymentChannelService(List.of(adapter),inbox);
+        var inbox=mock(PaymentCallbackService.class); var service=new PaymentChannelService(List.of(adapter),inbox,mock(PaymentObservationPort.class));
         assertEquals("CHANNEL_PROTOCOL_INVALID",assertThrows(TradeException.class,()->service.invoke(1,plan("QUERY"))).code());
         when(adapter.supportsSafeCreateReplay()).thenReturn(true);
         assertEquals(PaymentChannelPort.Outcome.REPLAYABLE_ABSENCE,service.invoke(1,plan("QUERY")));
@@ -40,13 +40,13 @@ class PaymentChannelContractTest {
         var adapter=adapter(new PaymentChannelAdapter.Reply(PaymentChannelAdapter.State.EVIDENCE,evidence));
         var inbox=mock(PaymentCallbackService.class);
         assertEquals("CHANNEL_BINDING_CONFLICT",assertThrows(TradeException.class,
-            ()->new PaymentChannelService(List.of(adapter),inbox).invoke(1,plan("QUERY"))).code());
+            ()->new PaymentChannelService(List.of(adapter),inbox,mock(PaymentObservationPort.class)).invoke(1,plan("QUERY"))).code());
         verifyNoInteractions(inbox);
     }
     @Test void abnormalMoneyIsPreservedAndInboxFailureCannotBeAcknowledged() {
         var evidence=new VerifiedPaymentCallback("TEST","merchant","event","request","RECEIVED","txn",99L,"USD",Instant.EPOCH,"cert",new byte[]{1});
         var adapter=adapter(new PaymentChannelAdapter.Reply(PaymentChannelAdapter.State.EVIDENCE,evidence));
-        var inbox=mock(PaymentCallbackService.class); var service=new PaymentChannelService(List.of(adapter),inbox);
+        var inbox=mock(PaymentCallbackService.class); var service=new PaymentChannelService(List.of(adapter),inbox,mock(PaymentObservationPort.class));
         doThrow(new TradeException("CALLBACK_ENCRYPTION_UNAVAILABLE","测试暂不可用")).when(inbox).accept(1,evidence);
         assertEquals("CALLBACK_ENCRYPTION_UNAVAILABLE",assertThrows(TradeException.class,()->service.invoke(1,plan("QUERY"))).code());
         doReturn("callback").when(inbox).accept(1,evidence);
@@ -57,7 +57,7 @@ class PaymentChannelContractTest {
         var adapter=adapter(null);
         when(adapter.execute(any(),any())).thenThrow(new ChannelCallUncertainException());
         var inbox=mock(PaymentCallbackService.class);
-        assertEquals(PaymentChannelPort.Outcome.UNKNOWN,new PaymentChannelService(List.of(adapter),inbox).invoke(1,plan("CREATE")));
+        assertEquals(PaymentChannelPort.Outcome.UNKNOWN,new PaymentChannelService(List.of(adapter),inbox,mock(PaymentObservationPort.class)).invoke(1,plan("CREATE")));
         verifyNoInteractions(inbox);
         assertEquals("渠道调用结果未知",new ChannelCallUncertainException().getMessage());
     }

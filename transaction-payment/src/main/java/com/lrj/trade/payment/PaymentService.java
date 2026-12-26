@@ -1,5 +1,7 @@
 package com.lrj.trade.payment;
 
+import com.lrj.trade.payment.statemachine.PaymentAttemptPolicyRouter;
+
 import com.lrj.trade.core.*;
 import com.lrj.trade.member.MemberTradingPort;
 import com.lrj.trade.order.OrderPaymentPort;
@@ -14,6 +16,7 @@ import org.springframework.stereotype.Service;
 /** 支付HTTP只持久受理，不在订单事务内等待风控或渠道网络。 */
 @Service
 public class PaymentService {
+    private final PaymentAttemptPolicyRouter policies;
     private final PaymentMapper mapper;
     private final ChannelMapper channels;
     private final OrderPaymentPort orders;
@@ -26,7 +29,8 @@ public class PaymentService {
     private final JobSchedulerPort jobs;
     /** 所有跨领域访问经过Port，支付Mapper不读取其他领域表。 */
     public PaymentService(PaymentMapper mapper,ChannelMapper channels,OrderPaymentPort orders,MerchantTradingPort merchants,
-        MemberTradingPort members,Commands commands,Outbox outbox,Clock clock,JobSchedulerPort jobs,AdmissionService admission) {
+        MemberTradingPort members,Commands commands,Outbox outbox,Clock clock,JobSchedulerPort jobs,AdmissionService admission,PaymentAttemptPolicyRouter policies) {
+        this.policies=policies;
         this.mapper=mapper; this.channels=channels; this.orders=orders; this.merchants=merchants; this.members=members;
         this.commands=commands; this.outbox=outbox; this.clock=clock; this.jobs=jobs; this.admission=admission;
     }
@@ -72,7 +76,9 @@ public class PaymentService {
             }
             policy.requirePayment();
             String requestNo="REQ-"+UUID.randomUUID();
-            mapper.insertAttempt(actor.tenantId(),Long.parseLong(intent.intentId()),orderId,Long.parseLong(channel.channelId()),requestNo,now);
+            if(mapper.insertAttempt(actor.tenantId(),Long.parseLong(intent.intentId()),orderId,Long.parseLong(channel.channelId()),
+                requestNo,now,policies.assign(actor.tenantId()))!=1)
+                throw new TradeException("STATE_CONFLICT","支付尝试创建失败");
             if(mapper.setActive(actor.tenantId(),Long.parseLong(intent.intentId()),requestNo,now)!=1)
                 throw new TradeException("STATE_CONFLICT","支付意图已有未决尝试");
             outbox.append(actor.tenantId(),"payment.prepared.internal.v0",requestNo);

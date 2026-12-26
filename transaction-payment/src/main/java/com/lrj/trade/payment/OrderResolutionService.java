@@ -1,5 +1,8 @@
 package com.lrj.trade.payment;
 
+import com.lrj.trade.payment.statemachine.PaymentAttemptPolicyRouter;
+import com.lrj.trade.payment.statemachine.PaymentAttemptPolicy.*;
+
 import com.lrj.trade.core.*;
 import com.lrj.trade.order.OrderPaymentPort;
 import com.lrj.trade.payment.mapper.PaymentMapper;
@@ -12,6 +15,7 @@ import org.springframework.transaction.annotation.*;
 /** 先锁订单再检查支付可靠终态；库存释放与最终订单任务fencing共享本地事务。 */
 @Service
 public class OrderResolutionService implements OrderResolutionPort {
+    private final PaymentAttemptPolicyRouter policies;
     private final OrderPaymentPort orders;
     private final PaymentMapper payments;
     private final PaymentRecoveryPort recovery;
@@ -19,7 +23,8 @@ public class OrderResolutionService implements OrderResolutionPort {
     private final Outbox outbox;
 
     /** 支付只读取自身Mapper，订单及库存变化经公开领域端口执行。 */
-    public OrderResolutionService(OrderPaymentPort orders,PaymentMapper payments,PaymentRecoveryPort recovery,Clock clock,Outbox outbox) {
+    public OrderResolutionService(OrderPaymentPort orders,PaymentMapper payments,PaymentRecoveryPort recovery,Clock clock,Outbox outbox,PaymentAttemptPolicyRouter policies) {
+        this.policies=policies;
         this.orders=orders; this.payments=payments; this.recovery=recovery; this.clock=clock; this.outbox=outbox;
     }
 
@@ -46,12 +51,15 @@ public class OrderResolutionService implements OrderResolutionPort {
         var intent=intents.getFirst();
         if(intent.activeAttemptNo()!=null) {
             var attempt=payments.lockAttempt(tenant,intent.activeAttemptNo()).getFirst();
-            if("PREPARED".equals(attempt.status()) && attempt.submittedAt()==null) {
+            var decision=policies.decide(Snapshot.of(tenant,attempt,Source.RESOLUTION,true,true,Permit.WAIT,false),Event.LOCAL_CLOSE);
+            if(decision.type()==Type.REVIEW) return result(State.REVIEW,0);
+            if(decision.action()==Action.CLOSE) {
                 // 所有网络许可都会先同事务写submitted_at；持订单/意图/尝试锁时为空证明从未发出许可。
                 // 这是本地派发证明，不伪装渠道回调；持久关闭后旧工作者无法再取得CREATE许可。
                 String evidence="LOCAL_UNSUBMITTED_V1:"+intent.activeAttemptNo();
-                if(payments.closeAttempt(tenant,intent.activeAttemptNo(),evidence,now)!=1
-                    || payments.clearActive(tenant,Long.parseLong(intent.intentId()),intent.activeAttemptNo(),"CLOSED",now,now)!=1)
+                policies.written(tenant,attempt.attemptId(),decision,
+                    payments.closeAttempt(tenant,intent.activeAttemptNo(),evidence,now,decision));
+                if(payments.clearActive(tenant,Long.parseLong(intent.intentId()),intent.activeAttemptNo(),"CLOSED",now,now)!=1)
                     throw new TradeException("STATE_CONFLICT","未派发尝试关闭冲突");
                 orders.beginPaymentClose(tenant,orderId);
                 orders.completePaymentClose(tenant,orderId);

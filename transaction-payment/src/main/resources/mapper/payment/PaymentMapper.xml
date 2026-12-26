@@ -12,7 +12,7 @@
   </select>
   <!-- 仅解析原尝试的不可变归属，不用该快照裁决支付或退款可变状态。 -->
   <select id="findAttemptById" resultMap="PaymentAttempt" useCache="false">
-    SELECT id,intent_id,order_id,channel_id,merchant_request_no,status,submitted_at,closed_at,close_evidence_ref,version
+    SELECT id,intent_id,order_id,channel_id,merchant_request_no,status,submitted_at,closed_at,close_evidence_ref,version,rule_version
     FROM tc_payment_attempt WHERE tenant_id=#{tenant} AND id=#{attempt}
   </select>
   <resultMap id="RecoveryCandidate" type="com.lrj.trade.payment.model.RecoveryCandidate">
@@ -70,6 +70,7 @@
       <arg column="closed_at" javaType="java.time.Instant"/>
       <arg column="close_evidence_ref" javaType="java.lang.String"/>
       <arg column="version" javaType="_long"/>
+      <arg column="rule_version" javaType="java.lang.String"/>
     </constructor>
   </resultMap>
   <resultMap id="PaymentReceipt" type="com.lrj.trade.payment.model.PaymentReceipt" autoMapping="false">
@@ -105,7 +106,7 @@
   </select>
   <!-- 生成的渠道请求号永久保留，关闭后也不复用。 -->
   <insert id="insertAttempt">
-    INSERT INTO tc_payment_attempt(tenant_id,intent_id,order_id,channel_id,merchant_request_no,created_at,updated_at) VALUES(#{tenant},#{intent},#{order},#{channel},#{number},#{now},#{now})
+    INSERT INTO tc_payment_attempt(tenant_id,intent_id,order_id,channel_id,merchant_request_no,rule_version,created_at,updated_at) VALUES(#{tenant},#{intent},#{order},#{channel},#{number},#{rule},#{now},#{now})
   </insert>
   <!-- 只有无未决尝试且未设关闭屏障时可建立新活跃指针。 -->
   <update id="setActive">
@@ -113,15 +114,17 @@
   </update>
   <!-- 先读取不可变所属订单以获取正确锁序，不用此快照裁决可变状态。 -->
   <select id="findAttempt" resultMap="PaymentAttempt" useCache="false">
-    SELECT id,intent_id,order_id,channel_id,merchant_request_no,status,submitted_at,closed_at,close_evidence_ref,version FROM tc_payment_attempt WHERE tenant_id=#{tenant} AND merchant_request_no=#{number}
+    SELECT id,intent_id,order_id,channel_id,merchant_request_no,status,submitted_at,closed_at,close_evidence_ref,version,rule_version FROM tc_payment_attempt WHERE tenant_id=#{tenant} AND merchant_request_no=#{number}
   </select>
   <!-- 订单和意图锁之后当前读尝试，避免旧快照覆盖终态。 -->
   <select id="lockAttempt" resultMap="PaymentAttempt" useCache="false">
-    SELECT id,intent_id,order_id,channel_id,merchant_request_no,status,submitted_at,closed_at,close_evidence_ref,version FROM tc_payment_attempt WHERE tenant_id=#{tenant} AND merchant_request_no=#{number} FOR UPDATE
+    SELECT id,intent_id,order_id,channel_id,merchant_request_no,status,submitted_at,closed_at,close_evidence_ref,version,rule_version FROM tc_payment_attempt WHERE tenant_id=#{tenant} AND merchant_request_no=#{number} FOR UPDATE
   </select>
   <!-- 外部调用前持久化未知状态，提交后宕机只能同号查询，不换号重付。 -->
   <update id="markSubmitted">
-    UPDATE tc_payment_attempt SET submitted_at=#{now},status='UNKNOWN',version=version+1,updated_at=#{now} WHERE tenant_id=#{tenant} AND merchant_request_no=#{number} AND status='PREPARED' AND submitted_at IS NULL
+    UPDATE tc_payment_attempt SET previous_status=status,transition_source=#{plan.source},transition_reason=#{plan.reason},
+      submitted_at=#{now},status='UNKNOWN',version=version+1,updated_at=#{now} WHERE tenant_id=#{tenant} AND merchant_request_no=#{number} AND status='PREPARED' AND submitted_at IS NULL
+      AND status=#{plan.from} AND version=#{plan.expectedVersion} AND rule_version=#{plan.rule}
   </update>
   <!-- 关闭屏障不可清除；不据此直接释放库存。 -->
   <update id="fenceIntent">
@@ -151,11 +154,15 @@ VALUES(#{tenant},#{receiptNo},#{businessNo},#{intent},#{attempt},#{order},#{code
   </update>
   <!-- 真实资金不被晚到失败覆盖；已可靠关闭的矛盾成功保留原屏障。 -->
   <update id="markAttemptSucceeded">
-    UPDATE tc_payment_attempt SET status='SUCCEEDED',version=version+1,updated_at=#{now} WHERE tenant_id=#{tenant} AND merchant_request_no=#{number} AND status IN ('PREPARED','UNKNOWN')
+    UPDATE tc_payment_attempt SET previous_status=status,transition_source=#{plan.source},transition_reason=#{plan.reason},
+      status='SUCCEEDED',version=version+1,updated_at=#{now} WHERE tenant_id=#{tenant} AND merchant_request_no=#{number} AND status IN ('PREPARED','UNKNOWN')
+      AND status=#{plan.from} AND version=#{plan.expectedVersion} AND rule_version=#{plan.rule}
   </update>
   <!-- 仅可信不可支付证据可推进关闭；已有成功资金不能被关单回退。 -->
   <update id="closeAttempt">
-    UPDATE tc_payment_attempt SET status='CLOSED',closed_at=#{now},close_evidence_ref=#{evidence},version=version+1,updated_at=#{now} WHERE tenant_id=#{tenant} AND merchant_request_no=#{number} AND status IN ('PREPARED','UNKNOWN')
+    UPDATE tc_payment_attempt SET previous_status=status,transition_source=#{plan.source},transition_reason=#{plan.reason},
+      status='CLOSED',closed_at=#{now},close_evidence_ref=#{evidence},version=version+1,updated_at=#{now} WHERE tenant_id=#{tenant} AND merchant_request_no=#{number} AND status IN ('PREPARED','UNKNOWN')
+      AND status=#{plan.from} AND version=#{plan.expectedVersion} AND rule_version=#{plan.rule}
   </update>
   <!-- 当前尝试可靠关闭后才清指针，过期或取消时关闭意图，否则允许新渠道尝试。 -->
   <update id="clearActive">

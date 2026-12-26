@@ -1,5 +1,8 @@
 package com.lrj.trade.payment;
 
+import com.lrj.trade.payment.statemachine.PaymentAttemptPolicyRouter;
+import com.lrj.trade.payment.statemachine.PaymentAttemptPolicy.*;
+
 import com.lrj.trade.core.*;
 import com.lrj.trade.order.OrderPaymentPort;
 import com.lrj.trade.payment.mapper.*;
@@ -15,16 +18,27 @@ import org.springframework.transaction.annotation.Transactional;
 /** 已验真收款与运营账本及订单副作用原子提交；无网络请求，也不从客户端接收可信声明。 */
 @Service
 public class PaymentObservationService implements PaymentObservationPort {
+    private final PaymentAttemptPolicyRouter policies;
     private final PaymentMapper mapper;
     private final ChannelMapper channels;
     private final OrderPaymentPort orders;
     private final Outbox outbox;
     private final Clock clock;
     private final JobSchedulerPort jobs;
-    /** 各领域共享本地事务；回调耐久接收层后续接入此处理器。 */
-    public PaymentObservationService(PaymentMapper mapper,ChannelMapper channels,OrderPaymentPort orders,Outbox outbox,Clock clock,JobSchedulerPort jobs) {
+    /** 各领域共享本地事务；回调与查单均由耐久接收层交付。 */
+    public PaymentObservationService(PaymentMapper mapper,ChannelMapper channels,OrderPaymentPort orders,Outbox outbox,Clock clock,JobSchedulerPort jobs,PaymentAttemptPolicyRouter policies) {
+        this.policies=policies;
         this.mapper=mapper; this.channels=channels; this.orders=orders; this.outbox=outbox; this.clock=clock; this.jobs=jobs;
     }
+    /** 网络结束后重新读取，晚到的非终态响应绝不覆盖已提交的收款或关闭。 */
+    @Override @Transactional(readOnly=true,timeout=5)
+    public void unresolved(long tenant,String requestNo,boolean timeout) {
+        var attempt=reference(tenant,requestNo);
+        var plan=policies.decide(Snapshot.of(tenant,attempt,Source.CHANNEL,false,false,Permit.WAIT,false),
+            timeout?Event.TIMEOUT:Event.PENDING);
+        if(plan.action()!=Action.NONE) throw new TradeException("STATE_CONFLICT","未定结果不能授权资金动作");
+    }
+
     /** 所有真实收款都入账；正常资金至多一次确认订单，异常资金保留待补偿而不复活订单。 */
     @Override
     @Transactional(timeout=10)
@@ -59,11 +73,21 @@ public class PaymentObservationService implements PaymentObservationPort {
             if(receipt!=null) break;
         }
         if(receipt==null) throw new TradeException("PAYMENT_FACT_CONFLICT","收款唯一约束与渠道引用冲突");
+        var snapshot=Snapshot.of(tenant,attempt,Source.OBSERVATION,requestNo.equals(intent.activeAttemptNo()),
+            intent.closeFenceAt()!=null,Permit.WAIT,true);
         if(!receipt.receiptNo().equals(receiptNo)) {
-            if(!receipt.attemptId().equals(attempt.attemptId()) || receipt.amount()!=amount || !receipt.currency().equals(currency) || !receipt.providerPaidAt().equals(providerPaid))
+            boolean same=receipt.attemptId().equals(attempt.attemptId()) && receipt.amount()==amount
+                && receipt.currency().equals(currency) && receipt.providerPaidAt().equals(providerPaid);
+            var duplicate=policies.decide(snapshot,same?Event.DUPLICATE_RECEIVED:Event.CONFLICT);
+            if(!same || duplicate.type()!=Type.DUPLICATE)
                 throw new TradeException("PAYMENT_FACT_CONFLICT","渠道交易号对应的收款事实冲突");
             return receipt;
         }
+        // 唯一键裁决新流水后才执行状态计划。异常时连同试插的收款一起回滚，Inbox 独立保留。
+        var decision=policies.decide(snapshot,Event.RECEIVED);
+        if(decision.action()==Action.RECORD_AND_SUCCEED)
+            policies.written(tenant,attempt.attemptId(),decision,mapper.markAttemptSucceeded(tenant,requestNo,now,decision));
+        else if(decision.action()!=Action.RECORD_ONLY) throw new TradeException("STATE_CONFLICT","收款规则待核对");
         long receiptId=Long.parseLong(receipt.receiptId());
         MoneyLedgerNumber.write(now,number->mapper.insertLedger(tenant,receiptId,number,amount,currency,evidence,now));
         if(disposition.equals("NORMAL")) {
@@ -77,12 +101,12 @@ public class PaymentObservationService implements PaymentObservationPort {
                 receipt.receiptNo(),amount,currency,confirmation.paidAt(),confirmation.firstOrderPolicy(),
                 confirmation.isFirstConfirmedPaidOrder(),confirmation.evidenceVersion())));
         } else {
-            mapper.markReview(tenant,Long.parseLong(intent.intentId()),now);
+            if(Set.of("READY","PENDING").contains(intent.status()) && mapper.markReview(tenant,Long.parseLong(intent.intentId()),now)!=1)
+                throw new TradeException("STATE_CONFLICT","异常收款意图已改变");
             // 收款与唯一补偿任务同事务；后台只建立待审批申请，不能把入账当成已退款。
             jobs.enqueue(tenant,JobType.REFUND_COMPENSATE,receipt.receiptNo());
             outbox.append(tenant,"payment.receipt-exception.internal.v0",receipt.receiptId());
         }
-        mapper.markAttemptSucceeded(tenant,requestNo,now);
         outbox.append(tenant,"payment.received.internal.v0",receipt.receiptId());
         return receipt;
     }
@@ -95,10 +119,12 @@ public class PaymentObservationService implements PaymentObservationPort {
         var order=orders.lockPaymentOrder(tenant,Long.parseLong(reference.orderId()));
         var intent=mapper.lockByOrder(tenant,Long.parseLong(order.orderId())).getFirst();
         var attempt=mapper.lockAttempt(tenant,requestNo).getFirst();
-        if(attempt.status().equals("SUCCEEDED")) throw new TradeException("STATE_CONFLICT","已收款尝试不能回退关闭");
+        var decision=policies.decide(Snapshot.of(tenant,attempt,Source.OBSERVATION,requestNo.equals(intent.activeAttemptNo()),
+            intent.closeFenceAt()!=null,Permit.WAIT,true),Event.VERIFIED_CLOSE);
         var now=clock.instant().truncatedTo(ChronoUnit.MILLIS);
-        if(!attempt.status().equals("CLOSED") && mapper.closeAttempt(tenant,requestNo,evidence,now)!=1)
-            throw new TradeException("STATE_CONFLICT","尝试终态已改变");
+        if(decision.action()==Action.CLOSE)
+            policies.written(tenant,attempt.attemptId(),decision,mapper.closeAttempt(tenant,requestNo,evidence,now,decision));
+        else if(decision.type()!=Type.DUPLICATE) throw new TradeException("STATE_CONFLICT","尝试不可关闭或规则待核对");
         if(requestNo.equals(intent.activeAttemptNo())) {
             boolean closing=order.status().equals("CLOSING") || intent.closeFenceAt()!=null || !now.isBefore(order.expiresAt());
             if(mapper.clearActive(tenant,Long.parseLong(intent.intentId()),requestNo,closing?"CLOSED":"READY",closing?now:null,now)!=1)

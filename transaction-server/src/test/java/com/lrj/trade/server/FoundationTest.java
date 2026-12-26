@@ -38,6 +38,12 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
     "trade.security.issuer=https://identity.test", "trade.security.jwk-set-uri=https://identity.test/keys",
+    "trade.payment.attempt.tenants[910010].mode=ENFORCE",
+    "trade.payment.attempt.tenants[910011].mode=ENFORCE",
+    "trade.payment.attempt.tenants[910012].mode=ENFORCE",
+    "trade.payment.attempt.tenants[910013].mode=ENFORCE",
+    "trade.payment.attempt.tenants[910001].mode=ENFORCE",
+    "trade.payment.attempt.tenants[910002].mode=SHADOW",
     "trade.security.audience=transaction-center"})
 class FoundationTest {
     @org.springframework.beans.factory.annotation.Autowired
@@ -392,6 +398,7 @@ class FoundationTest {
     @Autowired com.lrj.trade.payment.ChannelConfigurationService paymentChannels;
     @Autowired com.lrj.trade.payment.PaymentService payments;
     @Autowired com.lrj.trade.payment.PaymentDispatchService paymentDispatch;
+    @Autowired com.lrj.trade.payment.statemachine.PaymentAttemptPolicyRouter attemptPolicies;
     @Autowired com.lrj.trade.payment.PaymentObservationPort paymentObservations;
     @Autowired com.lrj.trade.payment.PaymentRiskPort paymentRisks;
     @Autowired com.lrj.trade.payment.PaymentRefundPort refundFunds;
@@ -1433,7 +1440,7 @@ class FoundationTest {
                 var payment=createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return"); paymentDispatch.prepare(tenant,payment.activeAttemptNo());
                 orders.cancel(f.actor(),"cancel",order.orderNo(),"reason"); var before=orders.read(f.actor(),order.orderNo());
                 var observer=new com.lrj.trade.payment.PaymentObservationService(application.getBean(com.lrj.trade.payment.mapper.PaymentMapper.class),
-                    application.getBean(com.lrj.trade.payment.mapper.ChannelMapper.class),broken,application.getBean(Outbox.class),clock,jobLeases);
+                    application.getBean(com.lrj.trade.payment.mapper.ChannelMapper.class),broken,application.getBean(Outbox.class),clock,jobLeases,attemptPolicies);
                 assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->new TransactionTemplate(transactions).executeWithoutResult(tx->observer.closed(tenant,payment.activeAttemptNo(),"test:nonpayable")));
                 assertEquals(before,orders.read(f.actor(),order.orderNo())); assertEquals("UNKNOWN",payments.read(f.actor(),payment.paymentNo()).attemptStatus());
             }
@@ -1480,7 +1487,7 @@ class FoundationTest {
         Outbox failed=mock(Outbox.class); doThrow(new org.springframework.dao.DataIntegrityViolationException("模拟V1写入失败")).when(failed).orderPaid(any());
         var service=new com.lrj.trade.payment.PaymentObservationService(
             application.getBean(com.lrj.trade.payment.mapper.PaymentMapper.class),application.getBean(com.lrj.trade.payment.mapper.ChannelMapper.class),
-            application.getBean(com.lrj.trade.order.OrderPaymentPort.class),failed,clock,jobLeases);
+            application.getBean(com.lrj.trade.order.OrderPaymentPort.class),failed,clock,jobLeases,attemptPolicies);
         assertThrows(org.springframework.dao.DataIntegrityViolationException.class,()->new TransactionTemplate(transactions).executeWithoutResult(tx->
             service.received(tenant,payment.activeAttemptNo(),"failed-v1",100,"CNY",clock.instant(),"test:v1-failure")));
         assertFalse(members.me(f.actor()).everPaid()); assertEquals("PENDING_PAYMENT",orders.read(f.actor(),order.orderNo()).status());
@@ -3849,7 +3856,7 @@ class FoundationTest {
             }
         };
         var worker=new com.lrj.trade.jobs.OrderResolutionWorker(jobLeases,orderResolution,
-            new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox),transactions);
+            new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations),transactions);
         assertEquals(List.of(com.lrj.trade.jobs.OrderResolutionWorker.Outcome.RETRY),worker.runBatch(f.actor().tenantId(),"worker",1));
         assertEquals("CLOSING",orders.read(f.actor(),order.orderNo()).status());
         assertEquals(1,inventory.balances(f.actor().tenantId(),0,100).getFirst().reserved());
@@ -3972,7 +3979,7 @@ class FoundationTest {
             }
         };
         var worker=new com.lrj.trade.jobs.OrderResolutionWorker(jobLeases,orderResolution,
-            new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox),transactions);
+            new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations),transactions);
         assertEquals(List.of(com.lrj.trade.jobs.OrderResolutionWorker.Outcome.RETRY),worker.runBatch(f.actor().tenantId(),"worker",1));
         assertEquals("CLOSING",orders.read(f.actor(),order.orderNo()).status());
         assertEquals(1,inventory.balances(f.actor().tenantId(),0,100).getFirst().reserved());
@@ -4200,7 +4207,7 @@ class FoundationTest {
                 return behavior.apply(plan);
             }
         };
-        var channel=new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox);
+        var channel=new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations);
         return new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,channel,transactions,paymentRisks);
     }
 
@@ -4655,6 +4662,132 @@ class FoundationTest {
         // 只操作Testcontainers隔离库，确定性模拟主库时间到期，不对公共实例注入故障。
         jdbc.update("UPDATE tc_job_lease SET lease_until=TIMESTAMPADD(SECOND,-1,UTC_TIMESTAMP(3)),next_run_at=lease_until WHERE tenant_id=? AND id=?",
             lease.tenantId(),lease.jobId());
+    }
+
+    @Test void pinnedRulesRaceCallbackAgainstQueryAndRejectStalePlans() throws Exception {
+        for(long tenant:List.of(910001L,910002L)) {
+            var f=paymentFixture(3,new Actor(tenant,"https://identity.test","tester"));
+            var order=factOrder(f,"policy");
+            var payment=createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+            var mapper=application.getBean(com.lrj.trade.payment.mapper.PaymentMapper.class);
+            var original=mapper.findAttempt(tenant,payment.activeAttemptNo()).getFirst();
+            assertEquals(tenant==910001?"COLA_V1":"LEGACY",original.ruleVersion());
+            var stale=attemptPolicies.decide(com.lrj.trade.payment.statemachine.PaymentAttemptPolicy.Snapshot.of(tenant,original,
+                com.lrj.trade.payment.statemachine.PaymentAttemptPolicy.Source.OBSERVATION,true,false,
+                com.lrj.trade.payment.statemachine.PaymentAttemptPolicy.Permit.WAIT,true),
+                com.lrj.trade.payment.statemachine.PaymentAttemptPolicy.Event.RECEIVED);
+            var calls=new ConcurrentLinkedQueue<String>();
+            var worker=recoveryWith(plan->{
+                calls.add(plan.action());
+                assertEquals(original.requestNo(),plan.requestNo());
+                if(plan.action().equals("CREATE")) throw new com.lrj.trade.payment.ChannelCallUncertainException();
+                return new com.lrj.trade.payment.PaymentChannelAdapter.Reply(com.lrj.trade.payment.PaymentChannelAdapter.State.EVIDENCE,
+                    verifiedCallback(f,payment,"query","txn",100));
+            });
+            var barrier=new CyclicBarrier(2);
+            parallel(2,()->{
+                barrier.await(10,TimeUnit.SECONDS);
+                return worker.runBatch(tenant,"recovery-"+Thread.currentThread().threadId(),1);
+            });
+            assertEquals(List.of("CREATE"),List.copyOf(calls));
+            assertEquals("UNKNOWN",mapper.findAttempt(tenant,original.requestNo()).getFirst().status());
+            new TransactionTemplate(transactions).executeWithoutResult(tx->
+                assertEquals(0,mapper.markAttemptSucceeded(tenant,original.requestNo(),clock.instant(),stale)));
+            makeRecoveryDue(tenant);
+            var n=new AtomicLong();
+            parallel(2,()->{
+                barrier.await(10,TimeUnit.SECONDS);
+                if(n.incrementAndGet()==1) worker.runBatch(tenant,"query",1);
+                else callbackInbox.accept(tenant,verifiedCallback(f,payment,"notify","txn",100));
+                return true;
+            });
+            assertEquals(List.of("CREATE","QUERY"),List.copyOf(calls));
+            parallel(2,()->{
+                barrier.await(10,TimeUnit.SECONDS);
+                return callbackWorker.runBatch(tenant,"cb-"+n.incrementAndGet(),1);
+            });
+            assertEquals(2,count("SELECT COUNT(*) FROM tc_payment_callback WHERE tenant_id=? AND status='PROCESSED'",tenant));
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-paid.v1'",tenant));
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_payment_attempt WHERE tenant_id=? AND previous_status='UNKNOWN' AND transition_reason='TRUSTED_FUNDS' AND status='SUCCEEDED'",tenant));
+            assertEquals(1,balance(f).sold());
+            assertConservation(f);
+        }
+    }
+
+    @Test void enforcedCloseAndPaymentCommitInBothOrders() throws Exception {
+        for(boolean moneyFirst:List.of(false,true)) {
+            for(boolean verified:List.of(false,true)) {
+                long tenant=910010+(moneyFirst?2:0)+(verified?1:0);
+                var f=paymentFixture(3,new Actor(tenant,"https://identity.test","tester"));
+                var order=factOrder(f,"settlement");
+                var payment=createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+                paymentDispatch.prepare(tenant,payment.activeAttemptNo());
+                if(verified) orders.cancel(f.actor(),"cancel",order.orderNo(),"等待可靠证据");
+                // 持有订单锁后才放行竞争者，确保交换的是提交顺序，不依赖线程碰运气。
+                var entered=new CountDownLatch(1);
+                Runnable money=()->receive(f,payment,"txn",100,"CNY");
+                Runnable close=()->{
+                    if(verified) paymentObservations.closed(tenant,payment.activeAttemptNo(),"test:terminal");
+                    else orders.cancel(f.actor(),"cancel",order.orderNo(),"竞争收款");
+                };
+                try(var pool=Executors.newSingleThreadExecutor()) {
+                    var tx=new TransactionTemplate(transactions);
+                    var contender=tx.execute(status->{
+                        application.getBean(com.lrj.trade.order.OrderPaymentPort.class).lockPaymentOrder(tenant,Long.parseLong(payment.orderId()));
+                        var future=pool.submit(()->{
+                            entered.countDown();
+                            if(moneyFirst) assertCode("STATE_CONFLICT",close::run);
+                            else money.run();
+                        });
+                        try { assertTrue(entered.await(5,TimeUnit.SECONDS)); }
+                        catch(InterruptedException e) { throw new AssertionError(e); }
+                        if(moneyFirst) money.run(); else close.run();
+                        return future;
+                    });
+                    contender.get(15,TimeUnit.SECONDS);
+                }
+                boolean late=verified && !moneyFirst;
+                assertEquals(late?"CANCELLED":"PAID",orders.read(f.actor(),order.orderNo()).status());
+                assertEquals(late?"CLOSED":"SUCCEEDED",jdbc.queryForObject("SELECT status FROM tc_payment_attempt WHERE tenant_id=?",String.class,tenant));
+                assertEquals(late?"AFTER_TERMINAL":"NORMAL",receive(f,payment,"txn",100,"CNY").disposition());
+                assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+                assertEquals(late?1:0,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=? AND job_type='REFUND_COMPENSATE'",tenant));
+                assertEquals(late?0:1,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-paid.v1'",tenant));
+                assertEquals(late?0:1,balance(f).sold());
+                assertEquals(0,balance(f).reserved());
+                assertConservation(f);
+            }
+        }
+    }
+
+    @Test void oldWriterWithoutRuleColumnUsesLegacyAndCanStillClose() {
+        var f=paymentFixture(3);
+        long tenant=f.actor().tenantId();
+        var payment=createPayment(f.actor(),"pay",factOrder(f,"old-writer").orderNo(),"TEST_A","return");
+        paymentObservations.closed(tenant,payment.activeAttemptNo(),"test:closed");
+        // 模拟旧实例省略所有新增列，不通过新版本的分配器。
+        assertEquals(1,jdbc.update("""
+            INSERT INTO tc_payment_attempt(tenant_id,intent_id,order_id,channel_id,merchant_request_no,created_at,updated_at)
+            SELECT tenant_id,intent_id,order_id,channel_id,?,created_at,updated_at FROM tc_payment_attempt
+            WHERE tenant_id=? AND merchant_request_no=?
+            ""","original-"+tenant,tenant,payment.activeAttemptNo()));
+        paymentObservations.closed(tenant,"original-"+tenant,"test:proof");
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_payment_attempt WHERE tenant_id=? AND rule_version='LEGACY' AND status='CLOSED'",tenant));
+    }
+
+    @Test void missingAttemptVersionKeepsEncryptedCallbackAndBlocksDispatch() {
+        var f=paymentFixture(3);
+        long tenant=f.actor().tenantId();
+        var payment=createPayment(f.actor(),"pay",factOrder(f,"future").orderNo(),"TEST_A","return");
+        jdbc.update("UPDATE tc_payment_attempt SET rule_version='FUTURE' WHERE tenant_id=?",tenant);
+        assertEquals("REVIEW",paymentDispatch.prepare(tenant,payment.activeAttemptNo()).action());
+        var number=callbackInbox.accept(tenant,verifiedCallback(f,payment,"notify","txn",100));
+        assertEquals(List.of(com.lrj.trade.jobs.PaymentCallbackWorker.Outcome.REVIEW),callbackWorker.runBatch(tenant,"old-node",1));
+        assertEquals("REVIEW",callbackState(tenant,number));
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_payment_attempt WHERE tenant_id=? AND submitted_at IS NULL AND status='PREPARED'",tenant));
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+        assertEquals(1,balance(f).reserved());
     }
 
     @Test void competingDispatchPermitsAndDistinctReceiptsConserveFunds() throws Exception {

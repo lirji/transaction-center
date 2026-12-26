@@ -1,5 +1,8 @@
 package com.lrj.trade.payment;
 
+import com.lrj.trade.payment.statemachine.PaymentAttemptPolicyRouter;
+import com.lrj.trade.payment.statemachine.PaymentAttemptPolicy.*;
+
 import com.lrj.trade.core.*;
 import com.lrj.trade.order.OrderPaymentPort;
 import com.lrj.trade.payment.mapper.*;
@@ -15,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 生成受风险门禁保护的内部执行计划，不执行网络；真实供应商及限流仍须认证接入。 */
 @Service
 public class PaymentDispatchService implements PaymentRecoveryPort {
+    private final PaymentAttemptPolicyRouter policies;
     private final PaymentMapper mapper;
     private final ChannelMapper channels;
     private final OrderPaymentPort orders;
@@ -22,7 +26,8 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
     private final PaymentRiskPort risks;
     private final TransactionTemplate tx;
     /** 网络调用方必须等待本地事务提交，不能在回调中持锁发请求。 */
-    public PaymentDispatchService(PaymentMapper mapper,ChannelMapper channels,OrderPaymentPort orders,Clock clock,PlatformTransactionManager transactions,PaymentRiskPort risks) {
+    public PaymentDispatchService(PaymentMapper mapper,ChannelMapper channels,OrderPaymentPort orders,Clock clock,PlatformTransactionManager transactions,PaymentRiskPort risks,PaymentAttemptPolicyRouter policies) {
+        this.policies=policies;
         this.mapper=mapper; this.channels=channels; this.orders=orders; this.clock=clock;
         this.risks=risks;
         this.tx=new TransactionTemplate(transactions); this.tx.setTimeout(10);
@@ -79,29 +84,41 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
             action="DONE";
         } else if(attempt.status().equals("CLOSED") || intent.status().equals("SUCCEEDED") || order.status().equals("CANCELLED")) action="DONE";
         else if(attempt.status().equals("SUCCEEDED")) action="REVIEW";
-        else if(order.status().equals("CLOSING") || intent.closeFenceAt()!=null || !now.isBefore(order.expiresAt())) {
-            orders.beginPaymentClose(tenant,Long.parseLong(order.orderId()));
-            mapper.fenceIntent(tenant,Long.parseLong(intent.intentId()),now);
-            action="CLOSE";
-        } else if(attempt.submittedAt()==null || safeReplay) {
-            // 首次创建与同号补建共用风险门禁；等待风险不等于已经获得渠道创建许可。
-            var risk=risks.prepareInTransaction(tenant,requestNo);
-            var permittedAt=clock.instant().truncatedTo(ChronoUnit.MILLIS);
-            if(!permittedAt.isBefore(order.expiresAt())) {
-                // 风险持久查询也消耗时间；不能用进入门禁前的旧时间跨过订单到期点创建。
-                orders.beginPaymentClose(tenant,Long.parseLong(order.orderId()));
-                mapper.fenceIntent(tenant,Long.parseLong(intent.intentId()),permittedAt);
-                action="CLOSE";
-            } else if(risk.state().equals("DENY")) action="REVIEW";
-            else if(!risk.state().equals("ALLOW") || risk.validUntil()==null || !permittedAt.isBefore(risk.validUntil())) action="RISK";
-            else {
-                if(attempt.submittedAt()==null) {
-                    if(mapper.markSubmitted(tenant,requestNo,permittedAt)!=1) throw new TradeException("STATE_CONFLICT","支付尝试已改变");
-                    attempt=mapper.lockAttempt(tenant,requestNo).getFirst();
-                }
-                action="CREATE";
+        else {
+            boolean active=requestNo.equals(intent.activeAttemptNo()) && intent.succeededReceiptId()==null;
+            boolean fenced=order.status().equals("CLOSING") || intent.closeFenceAt()!=null || !now.isBefore(order.expiresAt());
+            Permit permit=Permit.WAIT;
+            if(active && !fenced && (attempt.submittedAt()==null || safeReplay) && policies.supports(attempt.ruleVersion())) {
+                var risk=risks.prepareInTransaction(tenant,requestNo);
+                // 风险指针写入同样递增版本，必须使用最新条件，不能沿用进入门禁前的快照。
+                attempt=mapper.lockAttempt(tenant,requestNo).getFirst();
+                now=clock.instant().truncatedTo(ChronoUnit.MILLIS);
+                fenced=!now.isBefore(order.expiresAt());
+                if(risk.state().equals("DENY")) permit=Permit.DENY;
+                else if(risk.state().equals("ALLOW") && risk.validUntil()!=null && now.isBefore(risk.validUntil()))
+                    permit=Permit.ALLOW;
             }
-        } else action="QUERY";
+            var snapshot=Snapshot.of(tenant,attempt,Source.DISPATCH,active,fenced,permit,false);
+            // 关闭屏障只允许请求证明，渠道确认前不修改尝试终态。
+            var plan=policies.decide(snapshot,fenced?Event.REQUEST_CLOSE:safeReplay?Event.REPLAY:Event.SUBMIT);
+            if(plan.reason()==Reason.MISSING_RULE || !active) action="REVIEW";
+            else if(plan.action()==Action.REQUEST_PROOF) {
+                orders.beginPaymentClose(tenant,Long.parseLong(order.orderId()));
+                if(intent.closeFenceAt()==null && mapper.fenceIntent(tenant,Long.parseLong(intent.intentId()),now)!=1)
+                    throw new TradeException("STATE_CONFLICT","支付关闭屏障已改变");
+                action="CLOSE";
+            } else action=switch(plan.action()) {
+                case SUBMIT_ONCE -> {
+                    policies.written(tenant,attempt.attemptId(),plan,mapper.markSubmitted(tenant,requestNo,now,plan));
+                    attempt=mapper.lockAttempt(tenant,requestNo).getFirst();
+                    yield "CREATE";
+                }
+                case REPLAY_ORIGINAL -> "CREATE";
+                case QUERY_ORIGINAL -> "QUERY";
+                case NONE -> plan.reason()==Reason.RISK_PENDING?"RISK":"REVIEW";
+                default -> throw new TradeException("STATE_CONFLICT","非法支付派发计划");
+            };
+        }
         return new PaymentDispatch(action,requestNo,channel.channelCode(),channel.channelMerchantNo(),channel.credentialRef(),
             intent.expectedAmount(),intent.currency(),channel.returnUrl(),attempt.version());
     }

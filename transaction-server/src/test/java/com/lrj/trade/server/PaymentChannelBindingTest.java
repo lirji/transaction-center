@@ -16,7 +16,7 @@ class PaymentChannelBindingTest {
     private final PaymentChannelBindingService service=new PaymentChannelBindingService(payments,channels);
     private void attempt() {
         when(payments.findAttemptById(7,9)).thenReturn(List.of(new PaymentAttempt("9","2","3","4","original",
-            "SUCCEEDED",null,null,null,1)));
+            "SUCCEEDED",null,null,null,1,"LEGACY")));
     }
     @Test void frozenHistoricalBindingDoesNotSelectCurrentConfiguration() {
         attempt();

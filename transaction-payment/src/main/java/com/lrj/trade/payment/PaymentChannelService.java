@@ -15,9 +15,11 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class PaymentChannelService implements PaymentChannelPort {
     private final Map<String,PaymentChannelAdapter> adapters;
     private final PaymentCallbackService inbox;
+    private final PaymentObservationPort observations;
 
     /** 只接受依赖注入的固定实现，重复代码立即失败，避免首个或末个实现随机生效。 */
-    public PaymentChannelService(List<PaymentChannelAdapter> configured,PaymentCallbackService inbox) {
+    public PaymentChannelService(List<PaymentChannelAdapter> configured,PaymentCallbackService inbox,PaymentObservationPort observations) {
+        this.observations=observations;
         Map<String,PaymentChannelAdapter> entries=new HashMap<>();
         for(var adapter:configured) {
             String code=Checks.text(adapter.channelCode(),64);
@@ -41,10 +43,16 @@ public class PaymentChannelService implements PaymentChannelPort {
         if(adapter==null) return Outcome.UNAVAILABLE;
         PaymentChannelAdapter.Reply reply;
         try { reply=adapter.execute(plan,Duration.ofSeconds(10)); }
-        catch(ChannelCallUncertainException uncertain) { return Outcome.UNKNOWN; }
+        catch(ChannelCallUncertainException uncertain) {
+            observations.unresolved(tenant,plan.requestNo(),true);
+            return Outcome.UNKNOWN;
+        }
         if(reply==null) throw new TradeException("CHANNEL_PROTOCOL_INVALID","渠道返回缺少结果");
-        if(reply.state()==PaymentChannelAdapter.State.UNKNOWN) return Outcome.UNKNOWN;
-        if(reply.state()==PaymentChannelAdapter.State.PENDING) return Outcome.PENDING;
+        if(reply.state()==PaymentChannelAdapter.State.UNKNOWN || reply.state()==PaymentChannelAdapter.State.PENDING) {
+            boolean unknown=reply.state()==PaymentChannelAdapter.State.UNKNOWN;
+            observations.unresolved(tenant,plan.requestNo(),unknown);
+            return unknown?Outcome.UNKNOWN:Outcome.PENDING;
+        }
         if(reply.state()==PaymentChannelAdapter.State.REPLAYABLE_ABSENCE) {
             // 普通不存在不够：仅认证过幂等补建能力的QUERY结果可申请重新检查本地许可。
             if(!"QUERY".equals(plan.action()) || !adapter.supportsSafeCreateReplay())

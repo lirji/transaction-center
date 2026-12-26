@@ -5,6 +5,9 @@ import java.time.Instant;
 
 /** 仅供已完成商户绑定和原始报文验签或认证查单的内部适配器调用，禁止公开给用户。 */
 public interface PaymentObservationPort {
+    /** 未定结果仅用于恢复诊断，不改变状态进入时间。 */
+    void unresolved(long tenant,String requestNo,boolean timeout);
+
     /** 持久记录真实交易号；渠道时间只作证据，异常资金不能触发第二次履约。 */
     PaymentReceipt received(long tenant,String requestNo,String providerTransactionNo,long amount,String currency,Instant providerPaidAt,String evidenceRef);
     /**

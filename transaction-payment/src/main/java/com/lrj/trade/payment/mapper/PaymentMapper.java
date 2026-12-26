@@ -2,6 +2,7 @@ package com.lrj.trade.payment.mapper;
 
 import com.lrj.trade.payment.model.*;
 import java.time.Instant;
+import com.lrj.trade.payment.statemachine.PaymentAttemptPolicy.Decision;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -26,7 +27,7 @@ public interface PaymentMapper {
     /** 最后尝试早已关闭后才取消订单时，空活跃指针仍可安全结束意图。 */
     int finishWithoutActive(@Param("tenant") long tenant,@Param("intent") long intent,@Param("now") Instant now);
     /** 生成的渠道请求号永久保留，关闭后也不复用。 */
-    int insertAttempt(@Param("tenant") long tenant,@Param("intent") long intent,@Param("order") long order,@Param("channel") long channel,@Param("number") String number,@Param("now") Instant now);
+    int insertAttempt(@Param("tenant") long tenant,@Param("intent") long intent,@Param("order") long order,@Param("channel") long channel,@Param("number") String number,@Param("now") Instant now,@Param("rule") String rule);
     /** 只有无未决尝试且未设关闭屏障时可建立新活跃指针。 */
     int setActive(@Param("tenant") long tenant,@Param("intent") long intent,@Param("number") String number,@Param("now") Instant now);
     /** 先读取不可变所属订单以获取正确锁序，不用此快照裁决可变状态。 */
@@ -34,7 +35,7 @@ public interface PaymentMapper {
     /** 订单和意图锁之后当前读尝试，避免旧快照覆盖终态。 */
     List<PaymentAttempt> lockAttempt(@Param("tenant") long tenant,@Param("number") String number);
     /** 外部调用前持久化未知状态，提交后宕机只能同号查询，不换号重付。 */
-    int markSubmitted(@Param("tenant") long tenant,@Param("number") String number,@Param("now") Instant now);
+    int markSubmitted(@Param("tenant") long tenant,@Param("number") String number,@Param("now") Instant now,@Param("plan") Decision plan);
     /** 关闭屏障不可清除；不据此直接释放库存。 */
     int fenceIntent(@Param("tenant") long tenant,@Param("intent") long intent,@Param("now") Instant now);
     /** 真实交易号永久去重，与回调事件或HTTP命令保留期无关。 */
@@ -49,9 +50,9 @@ public interface PaymentMapper {
     /** 异常收款进入核对，已经正常成功的意图不回退。 */
     int markReview(@Param("tenant") long tenant,@Param("intent") long intent,@Param("now") Instant now);
     /** 真实资金不被晚到失败覆盖；已可靠关闭的矛盾成功保留原屏障。 */
-    int markAttemptSucceeded(@Param("tenant") long tenant,@Param("number") String number,@Param("now") Instant now);
+    int markAttemptSucceeded(@Param("tenant") long tenant,@Param("number") String number,@Param("now") Instant now,@Param("plan") Decision plan);
     /** 仅可信不可支付证据可推进关闭；已有成功资金不能被关单回退。 */
-    int closeAttempt(@Param("tenant") long tenant,@Param("number") String number,@Param("evidence") String evidence,@Param("now") Instant now);
+    int closeAttempt(@Param("tenant") long tenant,@Param("number") String number,@Param("evidence") String evidence,@Param("now") Instant now,@Param("plan") Decision plan);
     /** 当前尝试可靠关闭后才清指针，过期或取消时关闭意图，否则允许新渠道尝试。 */
     int clearActive(@Param("tenant") long tenant,@Param("intent") long intent,@Param("number") String number,@Param("status") String status,@Param("fence") Instant fence,@Param("now") Instant now);
 }
