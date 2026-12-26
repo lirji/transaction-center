@@ -73,7 +73,7 @@ export function RefundDetailPage() {
   const { refundNo = '' } = useParams()
   const detail = useQuery({
     queryKey: ['admin-refund', refundNo],
-    queryFn: () => api.refund(refundNo),
+    queryFn: ({ signal }) => api.refund(refundNo, signal),
     retry: false,
     enabled: Boolean(refundNo),
   })

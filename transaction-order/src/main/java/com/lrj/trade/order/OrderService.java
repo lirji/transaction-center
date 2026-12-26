@@ -154,14 +154,21 @@ public class OrderService implements OrderPaymentPort {
                 throw new TradeException("ORDER_ATTRIBUTION_CONSUMED","订单归因令牌已消费");
             }
         }
-        for(var item:quote.items()) {
-            String reservation=item.stockType().equals("PHYSICAL")?no+":"+item.skuId():null;
-            long lineGross=Math.multiplyExact(item.unitPrice(),item.quantity());
-            mapper.insertItem(actor.tenantId(),order,Long.parseLong(item.skuId()),item.skuRevision(),item.title(),
-                JSON.writeValueAsString(item.specification()),item.stockType(),item.quantity(),item.unitPrice(),
-                lineGross,lineGross-item.payableAmount(),item.payableAmount(),reservation,now);
-            if(reservation!=null) {
-                inventory.reserve(actor,reservation,warehouse,Long.parseLong(item.skuId()),item.quantity());
+        // 一次写入冻结明细，再沿用报价顺序预占。任一行失败，主单、明细和库存一并回滚。
+        var lines = new ArrayList<OrderMapper.NewItem>(quote.items().size());
+        for (var item : quote.items()) {
+            String reservation = item.stockType().equals("PHYSICAL") ? no + ":" + item.skuId() : null;
+            long lineGross = Math.multiplyExact(item.unitPrice(), item.quantity());
+            lines.add(new OrderMapper.NewItem(Long.parseLong(item.skuId()), item.skuRevision(), item.title(),
+                JSON.writeValueAsString(item.specification()), item.stockType(), item.quantity(), item.unitPrice(),
+                lineGross, lineGross - item.payableAmount(), item.payableAmount(), reservation));
+        }
+        if (mapper.insertItems(actor.tenantId(), order, lines, now) != lines.size())
+            throw new TradeException("STATE_CONFLICT", "订单明细写入不完整");
+        for (var line : lines) {
+            String reservation = line.reservation();
+            if (reservation != null) {
+                inventory.reserve(actor, reservation, warehouse, line.sku(), line.quantity());
                 // 零元订单没有渠道收款，也不设置paidAt或消费首单；仅确认履约库存。
                 if(free) inventory.confirm(actor,"zero:"+reservation,reservation);
             }

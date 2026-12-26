@@ -23,7 +23,7 @@ export function ProductDetailPage() {
 
 function ProductDetail({ id }: { id: string }) {
   const queryClient = useQueryClient()
-  const product = useQuery({ queryKey: ['product', id], queryFn: () => api.product(id), enabled: Boolean(id) })
+  const product = useQuery({ queryKey: ['product', id], queryFn: ({ signal }) => api.product(id, signal), enabled: Boolean(id) })
   const [skuAfter, setSkuAfter, page, setPage] = useLocalListPage<number>(0)
   const [pageSize, setPageSize] = usePageSize('product-skus', 20, () => setSkuAfter(0))
   const skus = useNumberedList({ queryKey: ['product-skus', id, skuAfter, pageSize], queryFn: () => api.productSkus(id, skuAfter, pageSize), enabled: Boolean(id) }, { path: `numbered-pages/product-skus/${encodeURIComponent(id)}`, schema: skuSchema, after: skuAfter, page: page, pageSize: pageSize }, pageItems)
@@ -48,9 +48,11 @@ function ProductDetail({ id }: { id: string }) {
   const [editSpecValue, setEditSpecValue] = useState('')
 
   const invalidate = async () => {
-    await queryClient.invalidateQueries({ queryKey: ['product', id] })
-    await queryClient.invalidateQueries({ queryKey: ['product-skus', id] })
-    await queryClient.invalidateQueries({ queryKey: ['products'] })
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['product', id] }),
+      queryClient.invalidateQueries({ queryKey: ['product-skus', id] }),
+      queryClient.invalidateQueries({ queryKey: ['products'] }),
+    ])
   }
   const onConflict = (error: unknown) => void invalidateIfVersionConflict(queryClient, error, ['product', id])
   const edit = useMutation({

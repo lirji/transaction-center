@@ -57,9 +57,7 @@ public class QuoteService implements QuotePort {
             insertQuote(actor.tenantId(),member,total,currency,pricing.version(),created,created.plusSeconds(ttlSeconds));
             // 紧跟INSERT且处于同一连接事务，LAST_INSERT_ID不会被其他请求或后续明细写入覆盖。
             long quote=mapper.lastInsertedQuoteId(actor.tenantId());
-            for(QuoteItem line:priced) mapper.insertItem(actor.tenantId(),quote,Long.parseLong(line.skuId()),line.skuRevision(),
-                line.title(),Specifications.encode(line.specification()),line.stockType(),line.quantity(),line.unitPrice(),
-                0,line.payableAmount(),created);
+            insertItems(actor.tenantId(), quote, priced, created, false);
             audit.append(actor,"quote.create","QUOTE",Long.toString(quote),"创建不可变服务端报价",0,0);
             return Long.toString(quote);
         });
@@ -106,11 +104,7 @@ public class QuoteService implements QuotePort {
             throw new TradeException("CHECKOUT_PILOT_SOURCE_CONFLICT", "试点报价已失效或应付校验失败");
         String number=insertQuote(tenant, member, payable, price.currency(), CheckoutPrice.POLICY, created, price.expiresAt());
         long quote = mapper.lastInsertedQuoteId(tenant);
-        for (var item : items) {
-            mapper.insertItem(tenant, quote, Long.parseLong(item.skuId()), item.skuRevision(), item.title(),
-                Specifications.encode(item.specification()), item.stockType(), item.quantity(), item.unitPrice(),
-                Math.multiplyExact(item.unitPrice(), item.quantity()) - item.payableAmount(), item.payableAmount(), created);
-        }
+        insertItems(tenant, quote, items, created, true);
         audit.append(actor, "quote.create", "QUOTE", Long.toString(quote), "创建试点原生报价", 0, 0);
         return new Quote(Long.toString(quote), payable, price.currency(), CheckoutPrice.POLICY, created, price.expiresAt(),
             List.copyOf(items),number);
@@ -134,6 +128,17 @@ public class QuoteService implements QuotePort {
         return new Quote(header.quoteId(),header.payableAmount(),header.currency(),header.pricingPolicy(),
             header.createdAt(),header.expiresAt(),List.copyOf(mapper.listItems(tenant,quoteId)),header.businessNo());
     }
+    // 普通报价沿用零折扣，试点报价按已冻结的行应付还原分摊折扣。
+    private void insertItems(long tenant, long quote, List<QuoteItem> items, java.time.Instant created, boolean checkout) {
+        var lines = items.stream().map(item -> new QuoteMapper.NewItem(
+            Long.parseLong(item.skuId()), item.skuRevision(), item.title(), Specifications.encode(item.specification()),
+            item.stockType(), item.quantity(), item.unitPrice(),
+            checkout ? Math.multiplyExact(item.unitPrice(), item.quantity()) - item.payableAmount() : 0,
+            item.payableAmount())).toList();
+        if (mapper.insertItems(tenant, quote, lines, created) != lines.size())
+            throw new TradeException("STATE_CONFLICT", "报价明细写入不完整");
+    }
+
     private SortedMap<Long,Long> normalize(List<QuoteSelection> selections) {
         if(selections==null || selections.isEmpty() || selections.size()>50)
             throw new TradeException("INVALID_ARGUMENT","报价必须包含1至50个不同SKU");

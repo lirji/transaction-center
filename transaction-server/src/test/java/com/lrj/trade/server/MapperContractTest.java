@@ -61,11 +61,12 @@ class MapperContractTest {
                     while(matcher.find()) {
                         String bindingRoot=matcher.group(1);bindings.add(bindingRoot);
                         if(matcher.group(2)!=null) {
-                            var parameter=Arrays.stream(method.getParameters()).filter(p->p.getAnnotation(Param.class).value().equals(bindingRoot)).findFirst().orElseThrow();
-                            assertTrue(parameter.getType().isRecord(),"嵌套绑定仅允许明确record合同："+method);
-                            assertNotNull(parameter.getType().getMethod(matcher.group(2)),"绑定属性必须是实际record字段");
+                            // 批量写入的属性属于集合元素，按泛型声明检查，不能跳过别名字段校验。
+                            Class<?> owner = bindingType(method, statement, bindingRoot);
+                            assertTrue(owner.isRecord(),"嵌套绑定仅允许明确record合同："+method);
+                            assertNotNull(owner.getMethod(matcher.group(2)),"绑定属性必须是实际record字段");
                             if (matcher.group(3) != null) {
-                                assertEquals(AdminQuery.class, parameter.getType(), "二级绑定只接受经过白名单解析的管理筛选");
+                                assertEquals(AdminQuery.class, owner, "二级绑定只接受经过白名单解析的管理筛选");
                                 assertEquals("filters", matcher.group(2));
                             }
                         }
@@ -125,6 +126,24 @@ class MapperContractTest {
             }
         }
     }
+    private Class<?> bindingType(java.lang.reflect.Method method, Element statement, String root) {
+        for (var parameter : method.getParameters()) {
+            if (parameter.getAnnotation(Param.class).value().equals(root)) return parameter.getType();
+        }
+        var loops = statement.getElementsByTagName("foreach");
+        for (int i = 0; i < loops.getLength(); i++) {
+            var loop = (Element) loops.item(i);
+            if (!root.equals(loop.getAttribute("item"))) continue;
+            var collection = Arrays.stream(method.getParameters())
+                .filter(p -> p.getAnnotation(Param.class).value().equals(loop.getAttribute("collection")))
+                .findFirst().orElseThrow();
+            assertEquals(List.class, collection.getType());
+            var list = (java.lang.reflect.ParameterizedType) collection.getParameterizedType();
+            return (Class<?>) list.getActualTypeArguments()[0];
+        }
+        throw new AssertionError("未声明的绑定：" + root);
+    }
+
     /** 展开静态SQL片段后检查实际绑定，避免漏掉复用投影中的参数。 */
     private String expandedText(Element element,Element mapper) {
         var text=new StringBuilder();

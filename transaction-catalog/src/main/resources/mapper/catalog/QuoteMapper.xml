@@ -33,11 +33,14 @@
   <select id="lastInsertedQuoteId" resultType="java.lang.Long" useCache="false">
     SELECT id FROM tc_quote WHERE tenant_id=#{tenant} AND id=LAST_INSERT_ID()
   </select>
-  <insert id="insertItem">
+  <insert id="insertItems">
     INSERT INTO tc_quote_item(tenant_id,quote_id,sku_id,sku_revision,title,specification,stock_type,quantity,
       unit_price,discount_amount,payable_amount,created_at,updated_at)
-    VALUES (#{tenant},#{quote},#{sku},#{revision},#{title},#{specification},#{stockType},#{quantity},
-      #{price},#{discount},#{amount},#{created},#{created})
+    VALUES
+    <foreach collection="lines" item="line" separator=",">
+      (#{tenant},#{quote},#{line.sku},#{line.revision},#{line.title},#{line.specification},#{line.stockType},#{line.quantity},
+      #{line.price},#{line.discount},#{line.amount},#{created},#{created})
+    </foreach>
   </insert>
   <select id="findOwn" resultMap="header" useCache="false">
     SELECT id,payable_amount,currency,pricing_policy,created_at,expires_at,business_no

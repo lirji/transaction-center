@@ -17,10 +17,14 @@ public interface QuoteMapper {
     /** 仅在插入报价后同一事务连接立即调用，并校验租户，禁止作为普通查号接口。 */
     Long lastInsertedQuoteId(@Param("tenant") long tenant);
     /** 追加明细快照，不提供覆盖接口，失败时必须回滚整张报价。 */
-    int insertItem(@Param("tenant") long tenant,@Param("quote") long quote,@Param("sku") long sku,
-        @Param("revision") long revision,@Param("title") String title,@Param("specification") String specification,
-        @Param("stockType") String stockType,@Param("quantity") long quantity,@Param("price") long price,
-        @Param("discount") long discount,@Param("amount") long amount,@Param("created") Instant created);
+    int insertItems(@Param("tenant") long tenant, @Param("quote") long quote,
+        @Param("lines") List<NewItem> lines, @Param("created") Instant created);
+
+    /** 已编码的不可变明细，同批共享租户、主单与创建时间。 */
+    record NewItem(long sku, long revision, String title, String specification,
+                   String stockType, long quantity, long price, long discount,
+                   long amount) {}
+
     /** 同时核对租户与会员，越权与不存在均返回空列表。 */
     List<QuoteHeader> findOwn(@Param("tenant") long tenant,@Param("member") long member,@Param("quote") long quote);
     /** 按规格主键排序，后续订单以相同顺序处理库存锁。 */

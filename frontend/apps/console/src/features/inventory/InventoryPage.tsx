@@ -1,3 +1,4 @@
+import { useAuth } from '../../shared/auth/useAuth'
 import { focusWorkSection } from '../../shared/ui/listScroll'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { InventoryAlerts } from './InventoryAlerts'
@@ -39,6 +40,7 @@ function StockProjection({ balance, delta }: { balance?: Balance; delta: number 
 }
 
 export function InventoryPage() {
+  const { tenantId, subject } = useAuth()
   const [whAfter, setWhAfter, warehousePage, setWarehousePage] = useLocalListPage<number>(0)
   const [warehouseSize, setWarehouseSize] = usePageSize('warehouses', 20, () => setWhAfter(0))
   const { params, after: balAfter, page: balPage, setPage: setBalPage, apply, remove, setAfter: setBalAfter, pageSize, setPageSize } = useAdminListSearch()
@@ -81,14 +83,16 @@ export function InventoryPage() {
     onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ['warehouses'] }) },
   })
   const adjust = useMutation({
-    mutationFn: api.adjustInventory,
+    mutationFn: (body: Parameters<typeof api.adjustInventory>[0]) => api.adjustInventory(body, { tenantId, subject }),
     onSuccess: async () => {
       setConfirmation(undefined)
       setDelta('')
       setReason('')
-      await queryClient.invalidateQueries({ queryKey: ['inventories'] })
-      await queryClient.invalidateQueries({ queryKey: ['inventory-alerts'] })
-      await queryClient.invalidateQueries({ queryKey: ['ledgers'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['inventories'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory-alerts'] }),
+        queryClient.invalidateQueries({ queryKey: ['ledgers'] }),
+      ])
     },
   })
 

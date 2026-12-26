@@ -95,9 +95,11 @@ export function rememberIdempotencyKey(action: string, bodyHash: string): string
   }
 }
 
-export function forgetIdempotencyKey(action: string) {
+export function forgetIdempotencyKey(action: string, expectedKey: string) {
   try {
-    sessionStorage.removeItem(`${KEY_PREFIX}${action}`)
+    const name = `${KEY_PREFIX}${action}`
+    const raw = sessionStorage.getItem(name)
+    if (raw && JSON.parse(raw).key === expectedKey) sessionStorage.removeItem(name)
   } catch {
     /* ignore quota / private mode */
   }

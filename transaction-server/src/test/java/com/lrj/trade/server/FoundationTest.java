@@ -1469,6 +1469,30 @@ class FoundationTest {
         return new com.lrj.trade.jobs.OutboxPublishWorker(jobLeases,delivery,publisher,transactions);
     }
 
+    @Test void inventoryRetriesAndDistinctAdjustmentsHaveDifferentEffects() {
+        Fixture f=fixture(10);
+        var first=inventory.adjust(f.actor(),"first",f.warehouse(),f.sku(),5,"补货");
+        assertEquals(first,inventory.adjust(f.actor(),"first",f.warehouse(),f.sku(),5,"补货"));
+        assertNotEquals(first,inventory.adjust(f.actor(),"second",f.warehouse(),f.sku(),5,"补货"));
+        assertEquals(20,balance(f).available());
+    }
+
+    @Test void lostCommandReceiptRollsBackNestedInventoryAdjustment() {
+        Fixture f=fixture(10);
+        var before=balance(f);
+        var commands=application.getBean(Commands.class);
+        assertCode("STATE_CONFLICT",()->commands.run(f.actor(),"test.receipt","lost",Checks.hash("test"),()->{
+            String ref=inventory.adjust(f.actor(),"nested",f.warehouse(),f.sku(),5,"补货");
+            // 仅移除本测试事务自己的占位，模拟保存回执时更新不到目标行。
+            assertEquals(1,jdbc.update("DELETE FROM tc_command WHERE tenant_id=? AND operation=? AND request_key=?",
+                f.actor().tenantId(),"test.receipt","lost"));
+            return ref;
+        }));
+        assertEquals(before,balance(f));
+        inventory.adjust(f.actor(),"nested",f.warehouse(),f.sku(),5,"补货");
+        assertEquals(15,balance(f).available());
+    }
+
     @Test void inventoryV1SnapshotsFollowActualLedgerAndDoNotReplayOrRebuild() {
         Fixture f=fixture(10); long tenant=f.actor().tenantId();
         inventory.reserve(f.actor(),"v1-reserve",f.warehouse(),f.sku(),2); inventory.confirm(f.actor(),"v1-confirm","v1-reserve");
@@ -5646,6 +5670,19 @@ class FoundationTest {
         assertEquals("测试收件人",new String(decrypt.doFinal(Arrays.copyOfRange(cipher,12,cipher.length)),java.nio.charset.StandardCharsets.UTF_8));
         assertNull(order.paidAt()); assertFalse(members.me(f.actor()).everPaid());
         assertConservation(f);
+    }
+
+    @Test void batchOrderKeepsAmountsAndReservationsForDistinctSkus() {
+        Fixture f=orderFixture(10);
+        long other=publishedSku(f.actor(),"batch-other",200,"CNY");
+        inventory.adjust(f.actor(),"more",f.warehouse(),other,4,"补货");
+        var quote=quotes.create(f.actor(),"quote",List.of(
+            new QuoteSelection(Long.toString(other),3L),new QuoteSelection(Long.toString(f.sku()),2L)));
+        var order=orders.create(f.actor(),"order",Long.parseLong(quote.quoteId()),f.warehouse(),shipping());
+        assertEquals(800,order.payableAmount());
+        assertEquals(List.of(200L,600L),order.items().stream().map(line->line.payableAmount()).toList());
+        assertEquals(List.of(2L,3L),order.items().stream().map(line->line.quantity()).toList());
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RESERVED'",f.actor().tenantId()));
     }
 
     @Test void multiSkuOrderFailureRollsBackAllReservationsAndSnapshots() {

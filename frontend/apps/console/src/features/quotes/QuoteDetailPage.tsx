@@ -11,7 +11,7 @@ export function QuoteDetailPage() {
   const { quoteId = '' } = useParams()
   const detail = useQuery({
     queryKey: ['admin-quote', quoteId],
-    queryFn: () => api.quote(quoteId),
+    queryFn: ({ signal }) => api.quote(quoteId, signal),
     retry: false,
     enabled: Boolean(quoteId),
   })
