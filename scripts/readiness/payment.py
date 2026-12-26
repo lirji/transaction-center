@@ -39,6 +39,7 @@ CASES = {
                       (SERVER + 'OpenApiTest', 'everyControllerEndpointHasExactlyOneDocumentedOperation')],
     },
     'inventory-capacity': {'P12': [(SERVER + 'capacity.HotInventoryIT', 'hotInventoryMatrix'),
+                                   (SERVER + 'capacity.HotInventoryIT', 'fundsProgressDuringOrderSaturation'),
                                    (SERVER + 'capacity.HotInventoryIT', 'busyLastSkuSkipsWritesAndAllowsReplayAndRetry')]},
     'recovery-drill': {'E21-E22': [(SERVER + 'recovery.PaymentRecoveryIT', 'fencedSwitchAndBrokerRecoveryConserveFunds')]},
     'multi-instance': {'recovery': [(SERVER + 'multiprocess.MultiInstanceIT', 'multiProcessCorrectnessAndRecovery')]},

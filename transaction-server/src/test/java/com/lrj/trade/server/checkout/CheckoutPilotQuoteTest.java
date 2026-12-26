@@ -123,6 +123,7 @@ class CheckoutPilotQuoteTest {
     @Autowired MerchantService merchants;
     @Autowired com.lrj.trade.core.Commands commands;
     @Autowired OrderService history;
+    @Autowired com.lrj.trade.server.OrderConnectionBudget budget;
     @Autowired CheckoutPilotQuoteService quotes;
     @Autowired CatalogService catalog;
     @Autowired InventoryService inventory;
@@ -277,7 +278,7 @@ class CheckoutPilotQuoteTest {
         var nativeOrder = json.readTree(opened.body());
         assertEquals(nativeOrder, json.readTree(repeated.body()));
         var disabled = new CheckoutPilotOrderController(new org.springframework.beans.factory.support.DefaultListableBeanFactory()
-            .getBeanProvider(CheckoutPilotOrderService.class), quotes, commands, history);
+            .getBeanProvider(CheckoutPilotOrderService.class), quotes, commands, history, budget);
         var input = new CheckoutPilotOrderController.Input(reference,Long.toString(warehouse),
             new com.lrj.trade.order.model.ShippingAddress("验收人","13900000001","隔离验收地址"));
         var jwtBuyer = decoder.decode("buyer");

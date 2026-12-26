@@ -185,6 +185,7 @@ jobs:
       - name: Check hot inventory evidence
         id: evidence
         run: |
+          test -s transaction-server/target/capacity/mixed.json
           test -s transaction-server/target/capacity/hot.json
           python3 scripts/readiness/payment.py inventory-capacity
       - uses: actions/upload-artifact@v4
@@ -195,6 +196,7 @@ jobs:
           path: |
             build-hot.log
             transaction-server/target/capacity/hot.json
+            transaction-server/target/capacity/mixed.json
             transaction-server/target/surefire-reports/*.xml
 
   payment-readiness:

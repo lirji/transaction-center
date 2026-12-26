@@ -23,7 +23,7 @@ public class Errors {
     @ExceptionHandler(TradeException.class)
     public ResponseEntity<Failure> business(TradeException error) {
         int status=statusFor(error.code());
-        if(java.util.Set.of("HOT_SKU_BUSY","CATALOG_QUERY_BUSY","ADMIN_QUERY_BUSY").contains(error.code())) return ResponseEntity.status(429).header("Retry-After","1").body(new Failure(error.code(),error.getMessage(),com.lrj.trade.core.TraceContext.correlationUuid(),true));
+        if(status==429) return ResponseEntity.status(429).header("Retry-After","1").body(new Failure(error.code(),error.getMessage(),com.lrj.trade.core.TraceContext.correlationUuid(),true));
         if(error.code().equals("ORDER_ADMISSION_PAUSED") || error.code().equals("PAYMENT_ADMISSION_PAUSED"))
             return ResponseEntity.status(503).header("Retry-After","5").body(new Failure(error.code(),error.getMessage(),com.lrj.trade.core.TraceContext.correlationUuid(),true));
         return response(status,error.code(),error.getMessage(),java.util.Set.of("REFUND_APPROVAL_AUDIT_UNAVAILABLE","EVIDENCE_UNAVAILABLE","ADMIN_QUERY_UNAVAILABLE",
@@ -40,7 +40,7 @@ public class Errors {
             case com.lrj.trade.server.checkout.CheckoutPilotQuoteService.UNAVAILABLE -> 503;
             case "ORDER_ATTRIBUTION_TRANSACTION","ORDER_ATTRIBUTION_CONSUMED" -> 409;
             case "NOT_FOUND" -> 404;
-            case "HOT_SKU_BUSY","CATALOG_QUERY_BUSY","ADMIN_QUERY_BUSY" -> 429;
+            case OrderConnectionBudget.BUSY,"HOT_SKU_BUSY","CATALOG_QUERY_BUSY","ADMIN_QUERY_BUSY" -> 429;
             case "FULFILLMENT_DISABLED","CATALOG_QUERY_UNAVAILABLE" -> 503;
             case "FULFILLMENT_UNTRUSTED" -> 403;
             case "PRECONDITION_FAILED" -> 412;
