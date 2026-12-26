@@ -29,13 +29,15 @@ export function ProductsPage() {
   }
   const selectionScope = JSON.stringify(filters)
   const [selection, setSelection] = useState<{ scope: string; items: ProductSelection[] }>({ scope: selectionScope, items: [] })
-  const selected = selection.scope === selectionScope ? selection.items : []
+  // 同条件翻页保留勾选，切换条件后即使返回原筛选也不能恢复旧批次。
+  if (selection.scope !== selectionScope) setSelection({ scope: selectionScope, items: [] })
+  const selected = selection.items
   const [imageProduct, setImageProduct] = useState<AdminProduct>()
   const clearSelection = () => setSelection({ scope: selectionScope, items: [] })
   function toggleSelection(row: AdminProduct) {
     const previous = selected.some((item) => item.productId === row.productId)
     const items = previous ? selected.filter((item) => item.productId !== row.productId)
-      : [...selected, { productId: row.productId, version: row.version }]
+      : [...selected, { productId: row.productId, version: row.version, name: row.name, productNo: row.productNo, status: row.status }]
     if (items.length <= PRODUCT_BATCH_LIMIT) setSelection({ scope: selectionScope, items })
   }
   const [productNoFilter, setProductNoFilter] = useState(filters.productNo ?? '')
@@ -99,7 +101,7 @@ export function ProductsPage() {
       <PageHeader
         title="商品"
         description="查询目录价和发布状态，维护商品与 SKU。"
-        actions={<><ProductOperations selected={selected} clear={clearSelection} resetPage={() => setAfter('0')} />
+        actions={<><ProductOperations key={selectionScope} selected={selected} clear={clearSelection} resetPage={() => setAfter('0')} />
           <Button tone="primary" aria-haspopup="dialog" onClick={openCreate}><Plus size={16} aria-hidden="true" />创建草稿</Button></>}
       />
       <div className="status-presets product-status-presets" role="group" aria-label="商品发布状态">

@@ -658,3 +658,46 @@ test('checkout hides the code in background and ignores conflicting responses', 
   await expect(page.getByText('暂时无法获取支付进度')).toBeVisible()
   await expect(page.locator('.checkout-qr')).toHaveCount(0)
 })
+
+test('商品批次更改筛选后失效，预览与提交使用同一版本', async ({ page }, testInfo) => {
+  const draft = {
+    productId: '9', productNo: 'P-1', name: '企业采购测试商品', skuId: '1',
+    unitPrice: 199, currency: 'CNY', status: 'DRAFT', version: 3, publishedRevision: null,
+  }
+  const requests: unknown[] = []
+  await page.route('**/api/v1/trade/admin/products**', async (route) => {
+    if (route.request().method() === 'POST') {
+      requests.push(route.request().postDataJSON())
+      await route.fulfill({ json: { items: [{ reference: '9', state: 'COMPLETED' }] } })
+    } else await route.fulfill({ json: [draft] })
+  })
+  await page.goto('/products')
+  const select = page.getByLabel('选择 企业采购测试商品')
+  await select.check()
+  const filters = page.getByRole('group', { name: '商品发布状态' })
+  await filters.getByRole('button', { name: '草稿', exact: true }).click()
+  await filters.getByRole('button', { name: '全部商品' }).click()
+  await expect(select).not.toBeChecked()
+  await select.check()
+  await page.getByRole('button', { name: '批量上架' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(draft.name)
+  await expect(dialog).toContainText('草稿 · v3')
+  for (const width of [414, 1024, 1440]) {
+    await page.setViewportSize({ width, height: 900 })
+    await expect(dialog).toBeInViewport()
+    await page.screenshot({ path: testInfo.outputPath(`1-${width}.png`) })
+  }
+  await dialog.getByText('确认批量操作').click()
+  await expect(dialog).toHaveCount(0)
+  expect(requests).toEqual([{ action: 'PUBLISH', items: [{ productId: '9', version: 3 }] }])
+  await page.getByRole('button', { name: '导入草稿' }).click()
+  await dialog.locator('input[type=file]').setInputFiles({
+    name: 'draft.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify([{ productNo: 'P-2', name: '新品', skuNo: 'SKU-2', unitPrice: 199, currency: 'CNY' }])),
+  })
+  await expect(dialog.getByLabel('草稿预览')).toContainText('SKU-2')
+  await expect(dialog.getByLabel('草稿预览')).toContainText('199 CNY')
+  await dialog.getByText('取消').click()
+  expect(requests).toHaveLength(1)
+})

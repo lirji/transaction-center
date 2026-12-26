@@ -3,7 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ImageOff, Upload } from 'lucide-react'
 import { z } from 'zod'
 import { api } from '../../shared/api/client'
-import { catalogDraftImportSchema, type CatalogDraftImport } from '../../shared/api/schemas'
+import { productStatusLabels } from './productDisplay'
+import { catalogDraftImportSchema, type CatalogDraftImport, type AdminProduct } from '../../shared/api/schemas'
 import { Button, ConfirmDialog, Field, Modal } from '../../components/ui'
 import { MutationBanner } from '../../shared/ui/QueryGate'
 
@@ -11,7 +12,7 @@ export const PRODUCT_BATCH_LIMIT = 100
 const MAX_IMPORT_BYTES = 256 * 1024
 const draftFileSchema = z.array(catalogDraftImportSchema).min(1).max(PRODUCT_BATCH_LIMIT)
 
-export type ProductSelection = { productId: string; version: number }
+export type ProductSelection = Pick<AdminProduct, 'productId' | 'version' | 'productNo' | 'name' | 'status'>
 type ProductAction = 'PUBLISH' | 'OFFLINE'
 
 export function ProductOperations({ selected, clear, resetPage }: {
@@ -37,7 +38,7 @@ export function ProductOperations({ selected, clear, resetPage }: {
     },
   })
   const batch = useMutation({
-    mutationFn: (next: ProductAction) => api.changeProductBatch({ action: next, items: selected }),
+    mutationFn: (next: ProductAction) => api.changeProductBatch({ action: next, items: selected.map(({ productId, version }) => ({ productId, version })) }),
     onSuccess: async (result) => {
       setAction(undefined)
       setMessage(`已处理 ${result.items.length} 条商品`)
@@ -96,7 +97,15 @@ export function ProductOperations({ selected, clear, resetPage }: {
           <input type="file" accept=".json,application/json" disabled={upload.isPending}
             onChange={(event) => void readFile(event.target.files?.[0])} />
         </Field>
-        {fileRows.length > 0 && <p role="status">已校验 {fileRows.length} 条草稿</p>}
+        {fileRows.length > 0 && <>
+          <p role="status">已校验 {fileRows.length} 条草稿 · 单价按最小货币单位显示</p>
+          <ol className="product-review" aria-label="草稿预览" tabIndex={0}>
+            {fileRows.map((row, index) => <li key={index}>
+              <div><strong>{index + 1}. {row.name}</strong><small>{row.productNo} · SKU {row.skuNo}</small></div>
+              <span>{row.unitPrice} {row.currency}</span>
+            </li>)}
+          </ol>
+        </>}
         <footer className="modal-actions">
           <Button onClick={() => setOpen(false)} disabled={upload.isPending}>取消</Button>
           <Button tone="primary" type="submit" loading={upload.isPending} disabled={fileRows.length === 0}>确认导入</Button>
@@ -107,6 +116,12 @@ export function ProductOperations({ selected, clear, resetPage }: {
       tone={action === 'PUBLISH' ? 'primary' : 'danger'} confirmLabel="确认批量操作" pending={batch.isPending}
       onClose={() => setAction(undefined)} onConfirm={() => batch.mutate(action)}>
       <MutationBanner error={batch.error} />
+      <ul className="product-review" aria-label="所选商品" tabIndex={0}>
+        {selected.map((row) => <li key={row.productId}>
+          <div><strong>{row.name}</strong><small>{row.productNo} · ID {row.productId}</small></div>
+          <span>{productStatusLabels[row.status]} · v{row.version}</span>
+        </li>)}
+      </ul>
     </ConfirmDialog>}
   </>
 }
