@@ -1,5 +1,7 @@
 # 支付数据模型、API 与运营端改造
 
+> 2026-12-26 实施增补见 [P2 收银台](PAYMENT_CHECKOUT.md)。V056、扫码展示、支付通知接收与 SDK 已有仓内实现。以下是原评审稿，示例中的 action 以当前 OpenAPI 的 nextAction 为准。
+
 [原方案](COLA_PAYMENT_INTEGRATION.md) · [渠道](PAYMENT_CHANNEL_DESIGN.md) · [实施计划](PAYMENT_IMPLEMENTATION_PLAN.md) · 基线 a4381c7
 
 本文是评审稿，新增表和接口尚未上线。已有 HTTP 以 [OpenAPI](openapi.json) 和 [TradeController](../transaction-server/src/main/java/com/lrj/trade/server/TradeController.java) 为核对入口。JSON 使用虚构示例值。

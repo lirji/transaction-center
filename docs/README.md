@@ -1,5 +1,7 @@
 # 交易中心文档导航
 
+[P2 买家收银台、通知验签与原号恢复](PAYMENT_CHECKOUT.md)
+
 [PaymentAttempt 实施与运维](COLA_STATE_MACHINE_IMPLEMENTATION.md) · [自动生成的矩阵与状态图](COLA_STATE_MACHINE_FLOW.md) · [P0/P1 测试与复审](COLA_STATE_MACHINE_TEST.md)
 
 [COLA 状态机与支付宝、微信支付、随行付接入方案（历史基线）](COLA_PAYMENT_INTEGRATION.md) · [复查问题与实施计划](PAYMENT_IMPLEMENTATION_PLAN.md) · [状态机](TRADE_STATE_MACHINE_DESIGN.md) · [支付渠道](PAYMENT_CHANNEL_DESIGN.md) · [跨系统对接](PAYMENT_SYSTEM_INTEGRATION.md) · [数据与 API](PAYMENT_DATA_AND_API_DESIGN.md)
