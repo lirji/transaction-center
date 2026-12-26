@@ -54,4 +54,4 @@ mvn -Dtest=PaymentAttemptPolicyTest -Dsurefire.failIfNoSpecifiedTests=false -Dtr
 - 控制台 lint、53 项单测、生产构建通过。首次浏览器合同测试的 2560px 用例超出 30 秒，保留原断言和超时，用两个并行 worker 重跑 20 项通过。
 - verify-multi-instance.sh 11 项通过，包含两个 API、两个 Worker 的同键竞争、租约独占、陈旧写回滚、进程退出接管、恢复任务消费及 API 重启。它验证同版多进程，不覆盖生产老包执行新规则。
 - Flyway 在 MySQL 8.4.11 提示其已验证范围至 8.1。实际隔离迁移和回归已执行，生产数据量下的 DDL 时间及锁等待仍需预演。
-- 控制台提交 ，verify-console-integration.sh 真实 Spring API、OIDC、MySQL 和 Chromium 共 13 项通过。从订单资金明细进入支付，筛选已收款，断言 LEGACY 和已核实新收款，检查北京时间及独立列。
+- 控制台提交 `0bb47d6`，verify-console-integration.sh 真实 Spring API、OIDC、MySQL 和 Chromium 共 13 项通过。从订单资金明细进入支付，筛选已收款，断言 LEGACY 和已核实新收款，检查北京时间及独立列。
