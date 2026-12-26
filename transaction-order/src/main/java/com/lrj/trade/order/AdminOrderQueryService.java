@@ -30,6 +30,14 @@ public class AdminOrderQueryService {
         }
         AdminQuery filters = orderNumberSearch(query);
         Instant observedAt = clock.instant();
+        if (page == 1) {
+            // 已限定 after=0，最多多取一条。没有下一页时行数就是精确总数。
+            var rows = mapper.page(tenant, filters);
+            int limit = filters.limit();
+            long total = rows.size() <= limit ? rows.size() : mapper.count(tenant, filters);
+            return AdminNumberedPage.of(1, limit, total, observedAt,
+                    ignored -> rows.subList(0, Math.min(limit, rows.size())));
+        }
         long count = mapper.count(tenant, filters);
         return AdminNumberedPage.of(page, filters.limit(), count, observedAt,
                 offset -> mapper.numberedPage(tenant, filters, offset));

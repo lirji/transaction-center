@@ -7256,6 +7256,42 @@ class FoundationTest {
         assertEquals(403,request("POST","/api/v1/trade/integrations/refund-approvals","query-admin","{\"signedReceipt\":\"fake\"}").statusCode());
     }
 
+    @Test void numberedOrderFirstPageUsesExactBoundedTotalsAndStableSort() {
+        var f = orderFixture(8);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        var service = application.getBean(com.lrj.trade.order.AdminOrderQueryService.class);
+        var mapper = application.getBean(com.lrj.trade.order.mapper.AdminOrderMapper.class);
+        var query = new com.lrj.trade.core.query.AdminQuery(0, 3, null, null, Map.of("sort", "CREATED_DESC"));
+        for (int size = 0; size <= 4; size++) {
+            if (size > 0) {
+                var quote = quotes.create(actor, "page-q-" + size, List.of(new QuoteSelection(Long.toString(f.sku()), 1L)));
+                orders.create(actor, "page-o-" + size, Long.parseLong(quote.quoteId()), f.warehouse(), shipping());
+            }
+            // 与原计数和派生表查询按相同过滤条件核对，覆盖空页、刚好一页和多一行。
+            var original = probe.measure(() -> com.lrj.trade.core.query.AdminNumberedPage.of(1, query.limit(),
+                mapper.count(tenant, query), clock.instant(), offset -> mapper.numberedPage(tenant, query, offset)));
+            var actual = probe.measure(() -> service.numberedPage(tenant, query, 1));
+            System.out.printf("ADMIN_ORDER_FIRST n=%d old=%d new=%d%n", size, original.statements(), actual.statements());
+            assertEquals(size > 3 ? 2 : 1, actual.statements());
+            assertEquals(original.value().items(), actual.value().items());
+            assertEquals(size, actual.value().totalCount());
+            assertEquals(original.value().totalPages(), actual.value().totalPages());
+            assertEquals(1, actual.value().page());
+        }
+        var first = service.numberedPage(tenant, query, 1);
+        var last = service.numberedPage(tenant, query, 999);
+        assertEquals(2, last.page());
+        assertEquals(1, last.items().size());
+        assertFalse(first.items().contains(last.items().getFirst()));
+        var number = new com.lrj.trade.core.query.AdminQuery(0, 3, null, null,
+            Map.of("orderNo", first.items().getFirst().businessNo()));
+        var match = probe.measure(() -> service.numberedPage(tenant, number, 1));
+        assertEquals(1, match.statements());
+        assertEquals(List.of(first.items().getFirst()), match.value().items());
+        assertEquals(0, service.numberedPage(actor().tenantId(), number, 1).totalCount());
+    }
+
     @Test void adminOrderPlansUseActualMapperAndWarehouseForeignKeyPrefix() throws Exception {
         var f = orderFixture(40);
         var actor = f.actor();

@@ -238,3 +238,7 @@ FoundationTest.orderSettlementBudget 继续限制实际执行的 MyBatis 语句�
 ## 第九批，多规格库存余额条件更新
 
 [第八批基线](https://github.com/lirji/transaction-center/actions/runs/51973507577) 中，50 行实物订单下单 83 条 SQL，取消、支付确认、关单释放为 75、71、66 条。每个 SKU 都要单独更新一次余额。计划对同仓多规格按唯一索引升序批量更新，保留逐行数量下限、版本递增和受影响行数校验。验证执行计划、部分匹配回滚、旧写法与新写法并发以及 1、5、10、50 行的 SQL 预算。
+
+## 第十批，管理订单第一页查询
+
+AdminOrderQueryService.numberedPage 原来先 COUNT，再用带 OFFSET 的派生表读取订单。第一页可复用已有的多读一行查询。如果结果不超过页大小，直接从返回行数得出准确总数。超过一页时保留同一 RR 快照内的 COUNT。其他页继续按总数修正页码并延迟读取展示字段。保持排序、租户隔离、订单号转换及前端协议。
