@@ -58,6 +58,8 @@ public class AlipayFixture implements PaymentNotificationVerifier, PaymentProduc
         final HttpServer http;
         final AlipayGateway gateway;
         public final PaymentChannelAdapter adapter;
+        public final com.lrj.trade.refund.RefundChannelAdapter refunds;
+        private volatile String refundRequest;
         public final List<String> paths=new java.util.concurrent.CopyOnWriteArrayList<>();
         public volatile String external,amount;
         volatile String response;
@@ -84,6 +86,21 @@ public class AlipayFixture implements PaymentNotificationVerifier, PaymentProduc
                         if(!SELLER.equals(json.path("seller_id").asString()) || !json.path("notify_url").asString().startsWith("https://shop.test/callbacks/")) return;
                     }
                     String raw=response!=null?response:AlipayBindings.JSON.writeValueAsString(Map.of("out_trade_no",external,"qr_code","https://qr.alipay.com/test"));
+                    // 模拟渠道先受理，只有对原支付号和原退款号的查询才返回成功。
+                    if(response==null && path.contains("/refund")) {
+                        if(!"202609070001".equals(json.path("trade_no").asString())) return;
+                        String request=json.path("out_request_no").asString();
+                        if(path.endsWith("/refund")) {
+                            if(!"0.30".equals(json.path("refund_amount").asString()) || refundRequest!=null) return;
+                            refundRequest=request;
+                            raw=AlipayBindings.JSON.writeValueAsString(Map.of("trade_no","202609070001","out_trade_no",external,"fund_change","Y"));
+                        } else {
+                            if(!request.equals(refundRequest) || !"gmt_refund_pay".equals(json.path("query_options").path(0).asString())) return;
+                            raw=AlipayBindings.JSON.writeValueAsString(Map.of("trade_no","202609070001","out_trade_no",external,
+                                "out_request_no",request,"refund_amount","0.30","refund_status","REFUND_SUCCESS",
+                                "gmt_refund_pay",AlipayProtocol.TIME.format(clock.instant().atZone(AlipayProtocol.ZONE))));
+                        }
+                    }
                     String nonce=UUID.randomUUID().toString();
                     x.getResponseHeaders().set("alipay-timestamp",""+clock.millis());
                     x.getResponseHeaders().set("alipay-nonce",nonce);
@@ -96,6 +113,7 @@ public class AlipayFixture implements PaymentNotificationVerifier, PaymentProduc
             http.start();
             gateway=new AlipayGateway(clock,new SimpleMeterRegistry(),URI.create("http://127.0.0.1:"+http.getAddress().getPort()));
             adapter=new AlipayPaymentAdapter(bindings,gateway,clock);
+            refunds=new AlipayRefundAdapter(bindings,gateway);
         }
         public void close() { gateway.close(); http.stop(0); }
     }

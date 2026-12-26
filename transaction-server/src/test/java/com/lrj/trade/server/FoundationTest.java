@@ -6157,8 +6157,24 @@ class FoundationTest {
             assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",Integer.class,tenant));
             assertEquals(1,callbackWorker.runBatch(tenant,"notify",10).size());
             assertEquals("SUCCEEDED",checkout.read(f.actor(),pay.paymentNo()).displayStatus());
-            for(String table:List.of("tc_payment_receipt","tc_money_ledger"))
-                assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE tenant_id=?",Integer.class,tenant));
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",tenant));
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+
+            // 冻结新收款后，原单仍能退款。提交响应不核销，只有原号查询证据处理完成后才释放占用。
+            jdbc.update("UPDATE tc_merchant_channel SET status='FROZEN' WHERE id=? AND tenant_id=?",channel,tenant);
+            var refund=requestRefund(f,order,"ali-refund",30);
+            approveRefund(f,refund,true,1);
+            var recovery=refundRecoveryWith(new com.lrj.trade.refund.RefundChannelService(List.of(server.refunds),List.of(refundInbox),channelBindings));
+            recovery.runBatch(tenant,"ali-create",1);
+            assertApplicationAmounts(f,30,0);
+            assertTrue(refundCallbackWorker.runBatch(tenant,"ali-no-evidence",1).isEmpty());
+            makeRefundRecoveryDue(tenant);
+            recovery.runBatch(tenant,"ali-query",1);
+            assertEquals(List.of("/v3/alipay/trade/precreate","/v3/alipay/trade/refund","/v3/alipay/trade/fastpay/refund/query"),server.paths);
+            assertApplicationAmounts(f,30,0);
+            assertEquals(List.of(com.lrj.trade.jobs.RefundCallbackWorker.Outcome.DONE),refundCallbackWorker.runBatch(tenant,"ali-evidence",1));
+            assertApplicationAmounts(f,0,30);
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=? AND entry_type='REFUND'",tenant));
         }
     }
 
