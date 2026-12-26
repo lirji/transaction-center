@@ -34,7 +34,7 @@
   <update id="saveResult">
     <![CDATA[
       UPDATE tc_command SET result_ref=#{result},version=version+1
-      WHERE tenant_id=#{tenant} AND actor_key=#{actorKey} AND operation=#{operation} AND request_key=#{requestKey}
+      WHERE result_ref IS NULL AND tenant_id=#{tenant} AND actor_key=#{actorKey} AND operation=#{operation} AND request_key=#{requestKey}
     ]]>
   </update>
 </mapper>

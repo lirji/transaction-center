@@ -36,7 +36,9 @@ public class Commands {
             }
             if (row.resultRef() != null) return row.resultRef();
             String result = action.get();
-            mapper.saveResult(result,actor.tenantId(),actor.key(),operation,key);
+            // 业务事实与幂等回执必须同时提交，避免重试时再次执行已成功的动作。
+            if (mapper.saveResult(result, actor.tenantId(), actor.key(), operation, key) != 1)
+                throw new TradeException("STATE_CONFLICT", "幂等结果保存失败");
             return result;
         });
     }

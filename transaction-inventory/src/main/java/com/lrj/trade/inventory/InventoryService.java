@@ -115,7 +115,9 @@ public class InventoryService implements InventoryTradingPort {
             long sold=confirm?r.quantity():0;
             if(mapper.settleReservedBalance(available,r.quantity(),sold,actor.tenantId(),r.warehouse(),r.sku(),r.quantity())!=1)
                 throw new IllegalStateException("库存预占余额与事实不一致");
-            mapper.updateReservationStatus(target,actor.tenantId(),r.id());
+            // 预占未进入目标状态时，余额结转也必须随事务回滚。
+            if (mapper.updateReservationStatus(target, actor.tenantId(), r.id()) != 1)
+                throw new TradeException("STATE_CONFLICT", "库存预占状态已改变");
             ledger(actor,r.warehouse(),r.sku(),confirm?"CONFIRM":"RELEASE",available,-r.quantity(),sold,0,reservationKey);
             return r.id();
         });

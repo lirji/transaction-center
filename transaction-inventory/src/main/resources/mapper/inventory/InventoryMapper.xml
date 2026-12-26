@@ -121,7 +121,7 @@
   <!-- 持有预占锁时更新终态，不独立判断支付或关单事实。 -->
   <update id="updateReservationStatus">
     <![CDATA[
-      UPDATE tc_inventory_reservation SET status=#{status},version=version+1 WHERE tenant_id=#{tenant} AND id=#{reservationId}
+      UPDATE tc_inventory_reservation SET status=#{status},version=version+1 WHERE tenant_id=#{tenant} AND id=#{reservationId} AND status='RESERVED'
     ]]>
   </update>
 

@@ -1469,6 +1469,30 @@ class FoundationTest {
         return new com.lrj.trade.jobs.OutboxPublishWorker(jobLeases,delivery,publisher,transactions);
     }
 
+    @Test void inventoryRetriesAndDistinctAdjustmentsHaveDifferentEffects() {
+        Fixture f=fixture(10);
+        var first=inventory.adjust(f.actor(),"first",f.warehouse(),f.sku(),5,"补货");
+        assertEquals(first,inventory.adjust(f.actor(),"first",f.warehouse(),f.sku(),5,"补货"));
+        assertNotEquals(first,inventory.adjust(f.actor(),"second",f.warehouse(),f.sku(),5,"补货"));
+        assertEquals(20,balance(f).available());
+    }
+
+    @Test void lostCommandReceiptRollsBackNestedInventoryAdjustment() {
+        Fixture f=fixture(10);
+        var before=balance(f);
+        var commands=application.getBean(Commands.class);
+        assertCode("STATE_CONFLICT",()->commands.run(f.actor(),"test.receipt","lost",Checks.hash("test"),()->{
+            String ref=inventory.adjust(f.actor(),"nested",f.warehouse(),f.sku(),5,"补货");
+            // 仅移除本测试事务自己的占位，模拟保存回执时更新不到目标行。
+            assertEquals(1,jdbc.update("DELETE FROM tc_command WHERE tenant_id=? AND operation=? AND request_key=?",
+                f.actor().tenantId(),"test.receipt","lost"));
+            return ref;
+        }));
+        assertEquals(before,balance(f));
+        inventory.adjust(f.actor(),"nested",f.warehouse(),f.sku(),5,"补货");
+        assertEquals(15,balance(f).available());
+    }
+
     @Test void inventoryV1SnapshotsFollowActualLedgerAndDoNotReplayOrRebuild() {
         Fixture f=fixture(10); long tenant=f.actor().tenantId();
         inventory.reserve(f.actor(),"v1-reserve",f.warehouse(),f.sku(),2); inventory.confirm(f.actor(),"v1-confirm","v1-reserve");
