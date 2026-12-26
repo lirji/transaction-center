@@ -178,7 +178,9 @@ public class JobLeaseService implements JobSchedulerPort,OutboxReplaySchedulePor
             throw new TradeException("INVALID_ARGUMENT", "补漏任务批次数量无效");
         for (var id : eventIds) Checks.text(id,36);
         var existing = new java.util.HashSet<>(mapper.existingPublications(tenant,eventIds));
-        var missing = eventIds.stream().filter(id -> !existing.contains(id)).toList();
+        // UUID 的事件顺序与 uk_job_business 顺序无关。并发扫到相同缺口时按唯一键升序插入，
+        // 避免后续键落入竞争者等待的前方间隙。原事件页和扫描游标保持不变。
+        var missing = eventIds.stream().filter(id -> !existing.contains(id)).sorted().toList();
         if (!missing.isEmpty()) mapper.backfillPublications(tenant,missing,TraceContext.currentParent());
     }
 
