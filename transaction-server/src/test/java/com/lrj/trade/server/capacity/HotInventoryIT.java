@@ -6,6 +6,7 @@ import com.lrj.trade.core.*;
 import com.lrj.trade.inventory.*;
 import com.lrj.trade.member.MemberService;
 import com.lrj.trade.order.OrderService;
+import com.lrj.trade.order.MerchantService;
 import com.lrj.trade.order.model.ShippingAddress;
 import com.lrj.trade.server.TradeApplication;
 import com.zaxxer.hikari.HikariDataSource;
