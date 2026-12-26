@@ -17,6 +17,81 @@
     }
   ],
   "paths": {
+    "/internal/v1/refunds/{refundNo}/allocations": {
+      "get": {
+        "operationId": "checkoutRefundAllocations",
+        "summary": "按原退款号核对营销冲正分摊",
+        "description": "要求 trade.checkout-pilot.refund-allocations 及本租户下单时绑定的机器身份。双事件按 applicationId、refundNo、componentKey 和出资方去重，金额单位为分。待核时不得按零冲正。",
+        "security": [
+          {
+            "BearerJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "refundNo",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^RF-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "原成功版本的冻结明细，禁止缓存",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CheckoutRefundAllocation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "未认证",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "权限或主体不符",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "无可见的试点分摊",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "退款未成功或分摊需核对",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Failure"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/trade/orders/{orderNo}/refunds": {
       "post": {
         "operationId": "requestRefund",
@@ -13605,6 +13680,110 @@
       }
     },
     "schemas": {
+      "CheckoutRefundAllocation": {
+        "type": "object",
+        "properties": {
+          "tradeTenantId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tradeQuoteRef": {
+            "type": "string",
+            "minLength": 1
+          },
+          "applicationId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "orderId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "refundNo": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evidenceVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "allocationVersion": {
+            "type": "string",
+            "minLength": 1
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 1
+          },
+          "campaignId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "funderId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lines": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/CheckoutRefundLine"
+            }
+          }
+        },
+        "required": [
+          "tradeTenantId",
+          "tradeQuoteRef",
+          "applicationId",
+          "orderId",
+          "refundNo",
+          "evidenceVersion",
+          "allocationVersion",
+          "currency",
+          "campaignId",
+          "funderId",
+          "lines"
+        ],
+        "additionalProperties": false
+      },
+      "CheckoutRefundLine": {
+        "type": "object",
+        "properties": {
+          "componentKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "orderItemId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "lineKey": {
+            "type": "string",
+            "minLength": 1
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "refundedMinor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "reversalMinor": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          }
+        },
+        "required": [
+          "componentKey",
+          "orderItemId",
+          "lineKey",
+          "quantity",
+          "refundedMinor",
+          "reversalMinor"
+        ],
+        "additionalProperties": false
+      },
       "RefundSelection": {
         "type": "object",
         "additionalProperties": false,
