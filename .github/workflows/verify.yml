@@ -166,6 +166,28 @@ jobs:
             transaction-server/target/recovery/payment.json
             transaction-server/target/surefire-reports/*.xml
 
+  inventory-capacity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Measure hot inventory contention and check stock conservation
+        run: mvn -B -Dtest=HotInventoryIT -Dsurefire.failIfNoSpecifiedTests=false test > build-hot.log 2>&1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: hot-inventory-evidence
+          retention-days: 7
+          path: |
+            build-hot.log
+            transaction-server/target/capacity/hot.json
+            transaction-server/target/surefire-reports/*.xml
+
   payment-readiness:
     runs-on: ubuntu-latest
     timeout-minutes: 5
