@@ -197,6 +197,82 @@ test.describe('transaction console', () => {
     await expect(page).toHaveURL(/status=PENDING/)
   })
 
+  test('昨日同期只读取等长时间，失败可重试并精确展示差额', async ({ page }) => {
+    let start = 0
+    let attempts = 0
+    const hour = 3600000
+    await page.route('**/admin/operations/summary?**', route => {
+      const p = new URL(route.request().url()).searchParams
+      const from = p.get('createdFrom')!
+      const to = p.get('createdTo')!
+      start ||= Date.parse(from)
+      const prior = Date.parse(from) < start
+      if (prior) {
+        expect(Date.parse(from)).toBe(start - 24 * hour)
+        expect(Date.parse(to)).toBe(start - 14 * hour)
+        if (++attempts === 1) return route.fulfill({ status: 503 })
+      }
+      return route.fulfill({ json: {
+        from, to, currency: 'CNY', observedAt: new Date(start + 10 * hour).toISOString(),
+        orderCount: prior ? 0 : 8, paidOrderCount: 0, orderPayable: prior ? '9007199254740992' : '9007199254740993',
+        normalReceipt: '0', abnormalReceipt: '0', normalRefund: prior ? '250' : '320', abnormalRefund: '0', netReceipt: prior ? '-250' : '-320',
+      } })
+    })
+    await page.goto('/')
+    const panel = page.locator('.today-summary')
+    await expect(panel.getByText('90,071,992,547,409.93', { exact: false })).toBeVisible()
+    expect(attempts).toBe(0)
+    await panel.getByRole('button', { name: '昨日同期' }).click()
+    await panel.getByRole('button', { name: '重试同期' }).click()
+    for (const name of ['持平', '增加 8 单', '增加 0.01 元', '减少 0.70 元']) await expect(panel.getByText(name)).toBeVisible()
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 850 })
+      await panel.screenshot({ path: test.info().outputPath('compare-' + width + '.png') })
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0)
+    }
+    await panel.getByRole('link', { name: '查看昨日同期明细' }).click()
+    expect(Date.parse(new URL(page.url()).searchParams.get('createdTo')!)).toBe(start - 14 * hour)
+  })
+
+  test('售后速览切换不改验收草稿，关闭后恢复焦点', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 820 })
+    await page.emulateMedia({ reducedMotion: 'reduce' })
+    const items = [1, 2].map(i => ({
+      orderNo: 'ORD-' + i, version: 1, returnNo: 'RET-' + i, returnId: String(i), memberId: '1',
+      orderItemId: '12', warehouseId: String(i), quantity: i, status: 'OPEN', receiptNo: null,
+      createdAt: order.updatedAt, updatedAt: order.updatedAt,
+    }))
+    await page.route('**/admin/returns?**', route => route.fulfill({ json: { items, hasMore: false, nextAfter: null, observedAt: order.updatedAt } }))
+    await page.route('**/admin/refunds?**', route => route.fulfill({ json: items.map((row, i) => ({
+      ...row, cursor: String(i + 1), refundNo: 'RF-' + i, amount: 101 + i, currency: 'CNY',
+      status: 'PENDING_APPROVAL', approvalRef: 'AP-' + i, approvalDeadline: order.updatedAt,
+    })) }))
+    for (const [path, label, id] of [['refunds', '退款速览', 'RF-1'], ['returns', '退货速览', 'RET-2']]) {
+      await page.goto('/' + path)
+      const input = page.locator('#return-lookup input').first()
+      if (path === 'returns') await input.fill('RET-DRAFT')
+      const open = page.getByRole('button', { name: label }).first()
+      await open.click()
+      const dialog = page.getByRole('dialog')
+      await expect(dialog.getByRole('button', { name: '上一笔' })).toBeDisabled()
+      await dialog.getByRole('button', { name: '下一笔' }).click()
+      await expect(dialog).toContainText(id)
+      await expect(dialog.getByRole('button', { name: '下一笔' })).toBeDisabled()
+      expect(await dialog.evaluate(node => node.getAnimations({ subtree: true }).length)).toBe(0)
+      await dialog.screenshot({ path: test.info().outputPath(path + '.png') })
+      await page.keyboard.press('Escape')
+      await expect(open).toBeFocused()
+      if (path === 'returns') {
+        await expect(input).toHaveValue('RET-DRAFT')
+        await open.click()
+        await dialog.getByRole('button', { name: '下一笔' }).click()
+        await dialog.getByRole('button', { name: '查看验收' }).click()
+        await expect(input).toHaveValue('RET-2')
+        await expect(page.locator('#return-lookup')).toBeFocused()
+      }
+    }
+  })
+
   test('工作台趋势按需加载，区分缺数和零笔，日链接带北京时区', async ({ page }) => {
     let reads = 0
     await page.route('**/admin/operations/analysis?**', route => {
