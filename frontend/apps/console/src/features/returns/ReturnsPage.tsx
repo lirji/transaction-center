@@ -138,6 +138,16 @@ export function ReturnsPage() {
     apply({})
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['退货单号', 'returnNo', () => setReturnNoFilter('')],
+    ['订单号', 'orderNo', () => setOrderNo('')],
+    ['会员 ID', 'memberId', () => setMemberId('')],
+    ['订单明细 ID', 'orderItemId', () => setItemId('')],
+    ['仓库 ID', 'warehouseId', () => setWarehouseFilter('')],
+    ['验收状态', 'status', () => setStatus(''), inspectionLabel],
+    ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
+  ])
+
   return (
     <div className="workspace queue-workspace">
       <PageHeader
@@ -150,15 +160,7 @@ export function ReturnsPage() {
       <Panel className="table-panel queue-results" id="return-queue" tabIndex={-1}>
         <div className="queue-heading"><h2 className="table-title">退货结果</h2><p>按退货单号、订单或验收状态定位记录。</p></div>
         <div className="queue-filter">
-          <FilterBar applied={appliedFilters(params, remove, [
-            ['退货单号', 'returnNo', () => setReturnNoFilter('')],
-            ['订单号', 'orderNo', () => setOrderNo('')],
-            ['会员 ID', 'memberId', () => setMemberId('')],
-            ['订单明细 ID', 'orderItemId', () => setItemId('')],
-            ['仓库 ID', 'warehouseId', () => setWarehouseFilter('')],
-            ['验收状态', 'status', () => setStatus(''), inspectionLabel],
-            ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
-          ])}
+          <FilterBar applied={activeFilters}
             onSubmit={submitFilters} onReset={resetFilters} invalid={Boolean(filterError) || incompleteWindow}
             activeAdvanced={[filters.orderItemId, filters.warehouseId, filters.createdFrom || filters.createdTo].filter(Boolean).length}
             advanced={<>
@@ -176,7 +178,7 @@ export function ReturnsPage() {
           <p className="invalid-filter" role="alert">当前筛选无效，请检查或清空筛选条件。</p>
         ) : (
           <>
-            <PageQueryGate query={list} emptyTitle="没有退货申请" emptyDetail="当前筛选没有退货记录。">
+            <PageQueryGate query={list} onResetFilters={activeFilters.length ? resetFilters : undefined} emptyTitle="没有退货申请" emptyDetail="当前筛选没有退货记录。">
               {(page) => <ReturnRows rows={page.items} onSelect={selectReturn} />}
             </PageQueryGate>
             <NumberedPagePager numbered={list.numbered} onNumber={setPage} scope={['returns', filters]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}

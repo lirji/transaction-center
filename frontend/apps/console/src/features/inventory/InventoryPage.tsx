@@ -180,6 +180,12 @@ export function InventoryPage() {
     apply({})
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['仓库 ID', 'warehouseId', () => setWarehouseFilter('')],
+    ['SKU ID', 'skuId', () => setSkuFilter('')],
+    ['可售数量上限', 'maxAvailable', () => setAvailableFilter('')],
+  ])
+
   return (
     <div className="workspace queue-workspace">
       <PageHeader
@@ -188,11 +194,7 @@ export function InventoryPage() {
       />
       <WorkSections sections={[{ id: 'inventory-balances', label: '库存余额' }, { id: 'inventory-warehouses', label: '仓库' }, { id: 'inventory-create', label: '创建仓库' }, { id: 'inventory-adjustment', label: '盘点调整' }, { id: 'inventory-ledger', label: '库存流水' }]} />
       <MutationBanner error={createWh.error} success={createWh.data ? `仓库记录编号 ${createWh.data.resourceId}` : undefined} />
-      <FilterBar applied={appliedFilters(params, remove, [
-          ['仓库 ID', 'warehouseId', () => setWarehouseFilter('')],
-          ['SKU ID', 'skuId', () => setSkuFilter('')],
-          ['可售数量上限', 'maxAvailable', () => setAvailableFilter('')],
-        ])}
+      <FilterBar applied={activeFilters}
           onReset={clearFilters} onSubmit={() => {
         setBalanceError('')
         try {
@@ -214,7 +216,7 @@ export function InventoryPage() {
       <div className="section-gap">
         <Panel className="table-panel" id="inventory-balances" tabIndex={-1}>
           <h2 className="table-title">库存余额</h2>
-          <QueryGate query={balances} emptyTitle="没有余额行" emptyDetail="当前条件没有匹配的库存余额。">
+          <QueryGate query={balances} onResetFilters={activeFilters.length ? clearFilters : undefined} emptyTitle="没有余额行" emptyDetail="当前条件没有匹配的库存余额。">
             {(rows) => (
               <>
                 <DataTable label="库存余额列表" className="pin-actions">

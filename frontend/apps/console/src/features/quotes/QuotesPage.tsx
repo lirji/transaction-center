@@ -87,6 +87,12 @@ export function QuotesPage() {
     apply({})
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['报价号', 'quoteId', () => setQuoteId('')],
+    ['会员 ID', 'memberId', () => setMemberId('')],
+    ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
+  ])
+
   return (
     <div className="workspace queue-workspace">
       <PageHeader
@@ -96,11 +102,7 @@ export function QuotesPage() {
       <Panel className="table-panel queue-results">
         <div className="queue-heading"><h2 className="table-title">报价列表</h2><p>按报价号核对冻结价格和有效时间。</p></div>
         <div className="queue-filter">
-          <FilterBar applied={appliedFilters(params, remove, [
-            ['报价号', 'quoteId', () => setQuoteId('')],
-            ['会员 ID', 'memberId', () => setMemberId('')],
-            ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
-          ])}
+          <FilterBar applied={activeFilters}
             onSubmit={submit} onReset={resetFilters} invalid={Boolean(formError) || incompleteWindow}
             activeAdvanced={[filters.createdFrom || filters.createdTo].filter(Boolean).length}
             advanced={<>
@@ -114,7 +116,7 @@ export function QuotesPage() {
           <p className="invalid-filter" role="alert">当前筛选无效，请检查或清空筛选条件。</p>
         ) : (
           <>
-            <PageQueryGate query={query} emptyTitle="没有报价" emptyDetail="当前筛选没有报价记录。">
+            <PageQueryGate query={query} onResetFilters={activeFilters.length ? resetFilters : undefined} emptyTitle="没有报价" emptyDetail="当前筛选没有报价记录。">
               {(page) => <QuoteRows rows={page.items} observedAt={page.observedAt} />}
             </PageQueryGate>
             <NumberedPagePager numbered={query.numbered} onNumber={setPage} scope={['quotes', filters]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}

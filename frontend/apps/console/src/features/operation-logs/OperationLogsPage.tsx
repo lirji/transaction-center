@@ -214,7 +214,7 @@ export function OperationLogsPage() {
         <Panel className="table-panel queue-results">
           <div className="queue-heading"><h2 className="table-title">操作日志记录</h2><p>按业务对象与时间范围追溯操作。</p></div>
           <OperationFilters key={JSON.stringify(filters)} params={params} apply={apply} remove={remove} />
-          <PageQueryGate query={query} emptyTitle="暂无操作日志" emptyDetail="当前筛选范围没有操作记录。">
+          <PageQueryGate query={query} onResetFilters={Object.values(filters).some(Boolean) ? () => apply({}) : undefined} emptyTitle="暂无操作日志" emptyDetail="当前筛选范围没有操作记录。">
             {(page) => <OperationRows rows={page.items} />}
           </PageQueryGate>
           <NumberedPagePager numbered={query.numbered} onNumber={setPage} scope={['operation-logs', filters]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
