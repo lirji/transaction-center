@@ -508,3 +508,4 @@
 .draft-notice strong { margin-inline-end: auto; }
 .modal-confirm .danger-confirm > .modal-actions:only-child { border-top: 0; padding-top: 0; }
 .modal-confirm > header p { text-wrap: pretty; }
+.stack-form .draft-indicator { align-self: center; margin-inline-end: auto; }

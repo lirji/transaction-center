@@ -1,3 +1,4 @@
+import { DraftReset } from '../../shared/ui/DraftReset'
 import { ChangeSummary, HistoryLink } from '../../components/ChangeSummary'
 import { Select } from '../../components/Select'
 import { useState, type FormEvent } from 'react'
@@ -17,6 +18,13 @@ export function AdmissionPage() {
   const [paymentEnabled, setPaymentEnabled] = useState<boolean>()
   const [reason, setReason] = useState('')
   const [confirmation, setConfirmation] = useState<ReturnType<typeof payload>>()
+
+  function resetPolicy() {
+    setOrderEnabled(undefined)
+    setPaymentEnabled(undefined)
+    setReason('')
+  }
+
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['admission'], queryFn: api.admissionPolicy })
   const update = useMutation({
@@ -24,9 +32,7 @@ export function AdmissionPage() {
       api.updateAdmissionPolicy(payload.version, { orderEnabled: payload.orderEnabled, paymentEnabled: payload.paymentEnabled, reason: payload.reason }),
     onSuccess: async () => {
       setConfirmation(undefined)
-      setOrderEnabled(undefined)
-      setPaymentEnabled(undefined)
-      setReason('')
+      resetPolicy()
       await queryClient.invalidateQueries({ queryKey: ['admission'] })
     },
     onError: async error => {
@@ -103,20 +109,16 @@ export function AdmissionPage() {
             {changes.length > 0 && <StateBanner tone={disabling ? 'warn' : 'info'} title="保存后生效" detail={changes.join('、')} />}
             {changes.length > 0 && preview}
             <StackForm onSubmit={submit} actions={<>
-              <Button disabled={update.isPending || (!changes.length && !reason)} onClick={() => {
-                setOrderEnabled(undefined)
-                setPaymentEnabled(undefined)
-                setReason('')
-              }}>撤销修改</Button>
+              <DraftReset label="准入策略修改" dirty={Boolean(changes.length || reason)} pending={update.isPending} reset={resetPolicy} />
               <Button aria-haspopup="dialog" tone="primary" type="submit" disabled={query.isError || query.isFetching || !canWrite || !changes.length || update.isPending || !reason.trim()}>保存</Button></>}>
               <Field label="新订单受理">
-                <Select disabled={update.isPending} value={String(orderEnabled ?? query.data.orderEnabled)} onChange={(value) => setOrderEnabled(value === 'true')}>
+                <Select disabled={update.isPending} value={String(orderEnabled ?? query.data.orderEnabled)} onChange={(value) => setOrderEnabled(value === String(query.data?.orderEnabled) ? undefined : value === 'true')}>
                   <option value="true">允许新订单</option>
                   <option value="false">关闭新订单</option>
                 </Select>
               </Field>
               <Field label="新支付受理">
-                <Select disabled={update.isPending} value={String(paymentEnabled ?? query.data.paymentEnabled)} onChange={(value) => setPaymentEnabled(value === 'true')}>
+                <Select disabled={update.isPending} value={String(paymentEnabled ?? query.data.paymentEnabled)} onChange={(value) => setPaymentEnabled(value === String(query.data?.paymentEnabled) ? undefined : value === 'true')}>
                   <option value="true">允许新支付</option>
                   <option value="false">关闭新支付</option>
                 </Select>
