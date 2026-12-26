@@ -32,6 +32,10 @@ server:
   address: ${TRADE_BIND:127.0.0.1}
   shutdown: graceful
 trade:
+  alipay:
+    sandbox:
+      enabled: ${TRADE_ALIPAY_SANDBOX_ENABLED:false}
+      file: ${TRADE_ALIPAY_SANDBOX_FILE:}
   refund-archive:
     enabled: ${TRADE_REFUND_ARCHIVE_ENABLED:false}
     recovery-enabled: ${TRADE_REFUND_ARCHIVE_RECOVERY_ENABLED:false}

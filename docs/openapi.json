@@ -13652,8 +13652,12 @@
           }
         },
         "responses": {
+          "200": {
+            "description": "支付宝扫码通知已持久接收",
+            "content": {"text/plain": {"schema": {"type": "string", "const": "success"}}}
+          },
           "204": {
-            "description": "已持久接收"
+            "description": "其他渠道已持久接收"
           },
           "403": {
             "description": "拒绝接收"

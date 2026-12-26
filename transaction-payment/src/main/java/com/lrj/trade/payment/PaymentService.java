@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 /** 支付HTTP只持久受理，不在订单事务内等待风控或渠道网络。 */
 @Service
 public class PaymentService {
+    private final PaymentProductGate products;
     private final PaymentAttemptPolicyRouter policies;
     private final PaymentMapper mapper;
     private final ChannelMapper channels;
@@ -29,7 +30,8 @@ public class PaymentService {
     private final JobSchedulerPort jobs;
     /** 所有跨领域访问经过Port，支付Mapper不读取其他领域表。 */
     public PaymentService(PaymentMapper mapper,ChannelMapper channels,OrderPaymentPort orders,MerchantTradingPort merchants,
-        MemberTradingPort members,Commands commands,Outbox outbox,Clock clock,JobSchedulerPort jobs,AdmissionService admission,PaymentAttemptPolicyRouter policies) {
+        MemberTradingPort members,Commands commands,Outbox outbox,Clock clock,JobSchedulerPort jobs,AdmissionService admission,PaymentAttemptPolicyRouter policies,PaymentProductGate products) {
+        this.products=products;
         this.policies=policies;
         this.mapper=mapper; this.channels=channels; this.orders=orders; this.merchants=merchants; this.members=members;
         this.commands=commands; this.outbox=outbox; this.clock=clock; this.jobs=jobs; this.admission=admission;
@@ -82,6 +84,8 @@ public class PaymentService {
                 throw new TradeException("STATE_CONFLICT","支付尝试创建失败");
             // 无扫码产品的旧渠道保持原合同，绝不为历史请求推测外部单号。
             var profiles=mapper.currentProfile(actor.tenantId(),Long.parseLong(channel.channelId()));
+            if(!products.allows(channel.channelCode(),order.currency(),profiles))
+                throw new TradeException("CHANNEL_UNAVAILABLE","扫码产品未授权或绑定不匹配");
             if(!profiles.isEmpty() && mapper.mapRequest(actor.tenantId(),profiles.getFirst(),requestNo,
                 UUID.randomUUID().toString().replace("-",""),order.expiresAt(),now)!=1)
                 throw new TradeException("STATE_CONFLICT","渠道请求绑定失败");

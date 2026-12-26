@@ -8,7 +8,6 @@ import com.lrj.trade.payment.model.RiskEvaluation;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.net.URI;
 import java.net.http.*;
-import java.nio.ByteBuffer;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
@@ -84,7 +83,7 @@ public final class RiskPlatformPaymentRiskProvider implements PaymentRiskProvide
                 .header("Authorization","Bearer "+token).header("Content-Type","application/json")
                 .header("X-Correlation-Id",e.evaluationNo())
                 .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build();
-            pending=client.sendAsync(request,info->new LimitedBody());
+            pending=client.sendAsync(request,info->new LimitedBody(MAX_BYTES));
             var response=pending.get(budget-(System.nanoTime()-start),TimeUnit.NANOSECONDS);
             if(response.statusCode()==401 || response.statusCode()==403) return waitFor(e,"unauthorized");
             if(response.statusCode()!=200) return waitFor(e,"unavailable");
@@ -148,31 +147,4 @@ public final class RiskPlatformPaymentRiskProvider implements PaymentRiskProvide
 
     /** 关闭进程内复用的 HTTP 客户端。 */
     @Override public void close() { client.shutdownNow(); }
-
-    /** 即使服务未声明长度或使用分块响应，也在聚合前限制内存。 */
-    private static final class LimitedBody implements HttpResponse.BodySubscriber<byte[]> {
-        private final HttpResponse.BodySubscriber<byte[]> delegate=HttpResponse.BodySubscribers.ofByteArray();
-        private Flow.Subscription subscription;
-        private int remaining=MAX_BYTES;
-        /** 返回受限聚合结果。 */
-        @Override public CompletionStage<byte[]> getBody() { return delegate.getBody(); }
-        /** 保存取消句柄。 */
-        @Override public void onSubscribe(Flow.Subscription value) { subscription=value; delegate.onSubscribe(value); }
-        /** 超限立即取消并拒绝解析。 */
-        @Override public void onNext(List<ByteBuffer> chunks) {
-            for(var chunk:chunks) {
-                if(chunk.remaining()>remaining) {
-                    subscription.cancel();
-                    delegate.onError(new IllegalArgumentException("风控响应超限"));
-                    return;
-                }
-                remaining-=chunk.remaining();
-            }
-            delegate.onNext(chunks);
-        }
-        /** 错误只供本次调用分类。 */
-        @Override public void onError(Throwable error) { delegate.onError(error); }
-        /** 完成原文接收。 */
-        @Override public void onComplete() { delegate.onComplete(); }
-    }
 }

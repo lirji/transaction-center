@@ -18,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 生成受风险门禁保护的内部执行计划，不执行网络；真实供应商及限流仍须认证接入。 */
 @Service
 public class PaymentDispatchService implements PaymentRecoveryPort {
+    private final PaymentProductGate products;
     private final PaymentAttemptPolicyRouter policies;
     private final PaymentMapper mapper;
     private final ChannelMapper channels;
@@ -26,7 +27,8 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
     private final PaymentRiskPort risks;
     private final TransactionTemplate tx;
     /** 网络调用方必须等待本地事务提交，不能在回调中持锁发请求。 */
-    public PaymentDispatchService(PaymentMapper mapper,ChannelMapper channels,OrderPaymentPort orders,Clock clock,PlatformTransactionManager transactions,PaymentRiskPort risks,PaymentAttemptPolicyRouter policies) {
+    public PaymentDispatchService(PaymentMapper mapper,ChannelMapper channels,OrderPaymentPort orders,Clock clock,PlatformTransactionManager transactions,PaymentRiskPort risks,PaymentAttemptPolicyRouter policies,PaymentProductGate products) {
+        this.products=products;
         this.policies=policies;
         this.mapper=mapper; this.channels=channels; this.orders=orders; this.clock=clock;
         this.risks=risks;
@@ -96,7 +98,8 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
                 // 冻结及轮换与提交串行化，已有提交事实只能继续原号查询或关闭。
                 var enabled=channels.lockActive(tenant,channel.merchantNo(),channel.channelCode(),channel.currency());
                 var current=mapper.currentProfile(tenant,Long.parseLong(attempt.channelId()));
-                boolean allowed=!enabled.isEmpty() && (route==null?current.isEmpty():
+                boolean allowed=!enabled.isEmpty() && products.allows(channel.channelCode(),intent.currency(),current)
+                    && (route==null?current.isEmpty():
                     !current.isEmpty() && current.getFirst().bindingVersion()==route.bindingVersion());
                 now=clock.instant().truncatedTo(ChronoUnit.MILLIS);
                 fenced=!now.isBefore(order.expiresAt());

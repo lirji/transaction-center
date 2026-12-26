@@ -21,7 +21,7 @@ public class PaymentNotificationController {
 
     /** 不经表单或JSON重编码，流式上限同时覆盖分块传输。 */
     @PostMapping("/{provider}/{bindingRef}/payment")
-    public ResponseEntity<Void> payment(@PathVariable String provider,@PathVariable String bindingRef,
+    public ResponseEntity<String> payment(@PathVariable String provider,@PathVariable String bindingRef,
             HttpServletRequest request) throws IOException {
         if(!provider.matches("[A-Za-z0-9_-]{1,64}") || !bindingRef.matches("[A-Za-z0-9_-]{16,64}"))
             return ResponseEntity.status(403).build();
@@ -31,7 +31,11 @@ public class PaymentNotificationController {
         var headers=new TreeMap<String,List<String>>(String.CASE_INSENSITIVE_ORDER);
         for(String name:Collections.list(request.getHeaderNames()))
             headers.put(name,List.copyOf(Collections.list(request.getHeaders(name))));
-        return notifications.accept(provider,bindingRef,Collections.unmodifiableMap(headers),raw)
-            ?ResponseEntity.noContent().build():ResponseEntity.status(403).build();
+        if(!notifications.accept(provider,bindingRef,Collections.unmodifiableMap(headers),raw))
+            return ResponseEntity.status(403).build();
+        // 仅在收件箱及任务已经提交后按渠道协议确认，其他渠道保留历史 204。
+        if(com.lrj.trade.payment.PaymentProductGate.ALIPAY_QR.equals(provider))
+            return ResponseEntity.ok().contentType(org.springframework.http.MediaType.TEXT_PLAIN).body("success");
+        return ResponseEntity.noContent().build();
     }
 }
