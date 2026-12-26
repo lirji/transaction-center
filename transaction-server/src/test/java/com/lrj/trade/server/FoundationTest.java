@@ -6561,6 +6561,47 @@ class FoundationTest {
         assertEquals(403,request("POST","/api/v1/trade/integrations/refund-approvals","query-admin","{\"signedReceipt\":\"fake\"}").statusCode());
     }
 
+    @Test void adminOrderPlansUseActualMapperAndWarehouseForeignKeyPrefix() throws Exception {
+        var f = orderFixture(40);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long rare = Long.parseLong(inventory.warehouse(actor, "rare", "rare", "低频仓"));
+        inventory.adjust(actor, "rare-stock", rare, f.sku(), 1, "查询造数");
+        for (int i = 0; i < 32; i++) {
+            var quote = quotes.create(actor, "plan-" + i, List.of(new QuoteSelection(Long.toString(f.sku()), 1L)));
+            var order = orders.create(actor, "plan-" + i, Long.parseLong(quote.quoteId()), i == 31 ? rare : f.warehouse(), shipping());
+            if (i == 0) orders.cancel(actor, "plan-cancel", order.orderNo(), "验证组合条件");
+        }
+        assertTrue(count("""
+            SELECT COUNT(*) FROM information_schema.statistics a JOIN information_schema.statistics b
+              USING(table_schema,table_name,index_name)
+            WHERE a.table_schema=DATABASE() AND a.table_name='tc_order'
+              AND a.seq_in_index=1 AND a.column_name='tenant_id' AND b.seq_in_index=2 AND b.column_name='warehouse_id'
+            """) > 0);
+        var sample = clock.instant();
+        var queries = Map.of(
+            "warehouse", new com.lrj.trade.core.query.AdminQuery(0,20,null,null,Map.of("warehouseId", rare)),
+            "state", new com.lrj.trade.core.query.AdminQuery(0,20,null,null,Map.of("status","CANCELLED","financialStatus","UNPAID")),
+            "created", new com.lrj.trade.core.query.AdminQuery(0,20,sample.minusSeconds(1),sample.plusSeconds(1),Map.of("sort","CREATED_DESC")));
+        var statement = sqlSessions.getConfiguration().getMappedStatement("com.lrj.trade.order.mapper.AdminOrderMapper.page");
+        try (var connection = application.getBean(javax.sql.DataSource.class).getConnection()) {
+            for (var example : queries.entrySet()) {
+                Map<String,Object> params = Map.of("tenant", tenant, "q", example.getValue());
+                var bound = statement.getBoundSql(params);
+                try (var sql = connection.prepareStatement("EXPLAIN ANALYZE " + bound.getSql())) {
+                    new org.apache.ibatis.scripting.defaults.DefaultParameterHandler(statement, params, bound).setParameters(sql);
+                    try (var rows = sql.executeQuery()) {
+                        assertTrue(rows.next());
+                        System.out.println("ORDER_PLAN " + example.getKey() + " " + rows.getString(1).replace('\n',' '));
+                    }
+                }
+            }
+        }
+        var page = application.getBean(com.lrj.trade.order.AdminOrderQueryService.class).page(tenant, queries.get("warehouse"));
+        assertEquals(1, page.items().size());
+        assertEquals(Long.toString(rare), page.items().getFirst().warehouseId());
+    }
+
     /** 隔离数据验证选择性索引和实际Mapper执行计划，不能用LIMIT代替索引证明。 */
     @Test void adminQueryIndexedPlansAndLeaseObservation() throws Exception {
         long tenant=TENANTS.incrementAndGet();Instant at=Instant.now();

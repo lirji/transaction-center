@@ -72,6 +72,30 @@ class AdminQueryTest {
         try {auth(1);guard.preHandle(req,res,handler);guard.afterCompletion(req,res,handler,null);assertThrows(TradeException.class,()->guard.preHandle(new MockHttpServletRequest(),res,handler));}
         finally {SecurityContextHolder.clearContext();}
     }
+    @Test void periodicCleanupKeepsActiveTenantAndResetsExpiredRateWindow() throws Exception {
+        var now = new java.util.concurrent.atomic.AtomicLong();
+        var guard = new AdminReadConfiguration.Guard(3, 1, 1, now::get);
+        var handler = new HandlerMethod(new ReadEndpoint(), ReadEndpoint.class.getMethod("query"));
+        var held = new MockHttpServletRequest();
+        var response = new MockHttpServletResponse();
+        try {
+            auth(1);
+            assertTrue(guard.preHandle(held, response, handler));
+            now.set(Duration.ofSeconds(61).toNanos());
+            auth(2);
+            var second = new MockHttpServletRequest();
+            assertTrue(guard.preHandle(second, response, handler));
+            guard.afterCompletion(second, response, handler, null);
+            auth(1);
+            assertThrows(TradeException.class, () -> guard.preHandle(new MockHttpServletRequest(), response, handler));
+            guard.afterCompletion(held, response, handler, null);
+            assertTrue(guard.preHandle(held, response, handler));
+            guard.afterCompletion(held, response, handler, null);
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+    }
+
     private void auth(long tenant) {
         var jwt=Jwt.withTokenValue("test").header("alg","RS256").issuer("https://identity.test").subject("admin").claim("tenant_id",Long.toString(tenant)).build();
         SecurityContextHolder.getContext().setAuthentication(new JwtAuthenticationToken(jwt));

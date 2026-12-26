@@ -29,20 +29,40 @@ public class AdminReadConfiguration implements WebMvcConfigurer {
     /** 请求生命周期内持有并发槽位，正常和异常完成均释放。 */
     static final class Guard implements HandlerInterceptor {
         private static final String LEASE=Guard.class.getName();
+        private static final int MAX_TENANTS = 1024;
+        private static final long WINDOW = 1_000_000_000L;
+        private static final long RETENTION = 60 * WINDOW;
+        private final java.util.function.LongSupplier ticker;
+        private long lastSweep;
         private final Map<Long,Bucket> buckets=new HashMap<>();private final int globalLimit,tenantLimit,rate;private int active;
-        Guard(int globalLimit,int tenantLimit,int rate) { this.globalLimit=globalLimit;this.tenantLimit=tenantLimit;this.rate=rate; }
+        Guard(int globalLimit, int tenantLimit, int rate) {
+            this(globalLimit, tenantLimit, rate, System::nanoTime);
+        }
+
+        Guard(int globalLimit, int tenantLimit, int rate, java.util.function.LongSupplier ticker) {
+            this.globalLimit = globalLimit;
+            this.tenantLimit = tenantLimit;
+            this.rate = rate;
+            this.ticker = ticker;
+            lastSweep = ticker.getAsLong();
+        }
         /** 立即拒绝超配额，不在请求线程中排队占用连接。 */
         @Override public boolean preHandle(HttpServletRequest request,HttpServletResponse response,Object handler) {
             if(!(handler instanceof HandlerMethod method) || !(method.getBeanType().isAnnotationPresent(AdminRead.class) || method.hasMethodAnnotation(AdminRead.class))) return true;
             response.setHeader("Cache-Control","no-store");
             var principal=SecurityContextHolder.getContext().getAuthentication().getPrincipal();
             if(!(principal instanceof Jwt jwt)) throw new TradeException("INVALID_IDENTITY","缺少可信身份");
-            long tenant=Long.parseLong(jwt.getClaimAsString("tenant_id"));long now=System.nanoTime();
+            long tenant=Long.parseLong(jwt.getClaimAsString("tenant_id"));
             try { synchronized(this) {
-                buckets.entrySet().removeIf(e->e.getValue().active==0 && now-e.getValue().window>60_000_000_000L);
+                long now = ticker.getAsLong();
+                // 常规请求只查自己的配额。新租户遇到容量上限时立即回收过期空槽。
+                if (now - lastSweep >= WINDOW || (buckets.size() >= MAX_TENANTS && !buckets.containsKey(tenant))) {
+                    buckets.values().removeIf(bucket -> bucket.active == 0 && now - bucket.window > RETENTION);
+                    lastSweep = now;
+                }
                 Bucket b=buckets.get(tenant);
-                if(b==null) { if(buckets.size()>=1024) throw busy();b=new Bucket(now);buckets.put(tenant,b); }
-                if(now-b.window>=1_000_000_000L) {b.window=now;b.count=0;}
+                if(b==null) { if(buckets.size()>=MAX_TENANTS) throw busy();b=new Bucket(now);buckets.put(tenant,b); }
+                if(now-b.window>=WINDOW) {b.window=now;b.count=0;}
                 if(active>=globalLimit || b.active>=tenantLimit || b.count>=rate) throw busy();
                 active++;b.active++;b.count++;request.setAttribute(LEASE,tenant);
             } } catch(TradeException rejected) {
