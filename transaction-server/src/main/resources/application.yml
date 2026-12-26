@@ -32,6 +32,10 @@ server:
   address: ${TRADE_BIND:127.0.0.1}
   shutdown: graceful
 trade:
+  settlement:
+    benefit-key: ${TRADE_SETTLEMENT_BENEFIT_KEY:}
+    marketing-key: ${TRADE_SETTLEMENT_MARKETING_KEY:}
+    erp-key: ${TRADE_SETTLEMENT_ERP_KEY:}
   operations:
     review-enabled: ${TRADE_OPERATIONS_REVIEW_ENABLED:false}
   wechat:

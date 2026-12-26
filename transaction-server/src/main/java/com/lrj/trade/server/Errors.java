@@ -47,6 +47,7 @@ public class Errors {
             case "PRECONDITION_REQUIRED" -> 428;
             case "ORDER_ADMISSION_PAUSED","PAYMENT_ADMISSION_PAUSED" -> 503;
             case "INVALID_ARGUMENT" -> 400;
+            case "SETTLEMENT_UNTRUSTED" -> 403;
             case "OPERATIONS_REVIEW_DENIED" -> 403;
             case "INVALID_IDENTITY" -> 403;
             case "RECONCILIATION_UNTRUSTED","REFUND_APPROVAL_UNTRUSTED","EVIDENCE_UNTRUSTED" -> 403;

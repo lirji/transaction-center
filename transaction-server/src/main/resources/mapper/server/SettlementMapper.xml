@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lrj.trade.server.mapper.SettlementMapper">
+  <select id="source" resultType="com.lrj.trade.server.mapper.SettlementMapper$Source" useCache="false" timeout="3">
+    SELECT event_type AS eventType,aggregate_id AS aggregateId,payload FROM tc_outbox
+    WHERE tenant_id=#{tenant} AND event_id=#{event}
+  </select>
+  <select id="lockOrder" resultType="long" useCache="false" timeout="3">
+    SELECT id FROM tc_order WHERE tenant_id=#{tenant} AND id=#{order} FOR UPDATE
+  </select>
+  <select id="subsidy" resultType="long" useCache="false" timeout="3">
+    SELECT discount_minor FROM tc_checkout_pilot_quote_ref
+    WHERE tenant_id=#{tenant} AND native_order_id=#{order} AND allocation_caller=#{caller} AND allocation_version='QUANTITY_V1'
+  </select>
+  <select id="receipt" resultType="com.lrj.trade.server.mapper.SettlementMapper$Receipt" useCache="false" timeout="3">
+    SELECT basis_hash AS basisHash,effect_code AS effect,voucher_no AS voucherNo FROM tc_settlement_receipt
+    WHERE tenant_id=#{tenant} AND stream_code=#{stream} AND business_ref=#{reference}
+  </select>
+  <select id="progress" resultType="com.lrj.trade.server.mapper.SettlementMapper$Progress" useCache="false" timeout="3">
+    SELECT evidence_version AS version,cumulative_refunded AS cumulative FROM tc_settlement_receipt
+    WHERE tenant_id=#{tenant} AND stream_code=#{stream} AND order_id=#{order} ORDER BY evidence_version DESC LIMIT 1
+  </select>
+  <insert id="append">
+    INSERT INTO tc_settlement_receipt(tenant_id,stream_code,order_id,evidence_version,event_id,business_ref,basis_hash,
+      amount,cumulative_refunded,currency,subsidy_minor,effect_code,voucher_no,actor_key)
+    VALUES(#{tenant},#{basis.stream},#{basis.orderId},#{basis.version},#{event},#{basis.reference},#{basis.basisHash},
+      #{basis.amount},#{basis.cumulative},#{basis.currency},#{basis.subsidyMinor,jdbcType=BIGINT},#{receipt.effect},#{receipt.voucherNo},#{actor})
+  </insert>
+</mapper>

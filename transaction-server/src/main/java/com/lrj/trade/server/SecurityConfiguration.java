@@ -53,6 +53,7 @@ public class SecurityConfiguration {
                     com.lrj.trade.server.checkout.CheckoutFundingReceiptController.PATH).hasAuthority("SCOPE_trade.checkout-pilot.funding")
                 .requestMatchers(org.springframework.http.HttpMethod.GET,
                     com.lrj.trade.server.checkout.CheckoutPilotOrderController.EVIDENCE_PATH).hasAuthority("SCOPE_trade.checkout-pilot.order-evidence")
+                .requestMatchers("/internal/v1/settlement-receipts/*").hasAuthority("SCOPE_trade.settlement.confirm")
                 .requestMatchers(org.springframework.http.HttpMethod.GET,"/internal/v1/refunds/*/allocations")
                     .hasAuthority("SCOPE_trade.checkout-pilot.refund-allocations")
                 .requestMatchers(org.springframework.http.HttpMethod.POST,"/internal/v1/reconciliation/reports").hasAuthority("SCOPE_trade.reconciliation.report")

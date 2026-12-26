@@ -80,6 +80,8 @@ class FoundationTest {
         r.add("trade.reconciliation.query-enabled",()->"true");
         r.add("trade.reconciliation.report-enabled",()->"true");
         r.add("trade.reconciliation.report-allowed-actor-keys",()->Checks.hash("https://identity.test","recon-reporter"));
+        r.add("trade.settlement.erp-key",()->Checks.hash("https://identity.test","erp"));
+        r.add("trade.settlement.benefit-key",()->Checks.hash("https://identity.test","benefit"));
         r.add("trade.reconciliation.enabled",()->"true");
         r.add("trade.reconciliation.allowed-actor-keys",()->Checks.hash("https://identity.test","recon-reader"));
         r.add("trade.evidence.enabled",()->"true");
@@ -1469,6 +1471,72 @@ class FoundationTest {
         assertEquals(before,balance(f)); assertEquals(0,count("SELECT COUNT(*) FROM tc_inventory_balance WHERE tenant_id=? AND warehouse_id=?",tenant,target));
         assertEquals(0,count("SELECT COUNT(*) FROM tc_return_receipt WHERE tenant_id=?",tenant));
         assertEquals(eventsBefore,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.inventory-changed.v1'",tenant));
+    }
+
+    @Test void settlementReceiptsRequireContinuousPrincipalAndIndependentConsumers() throws Exception {
+        var f=paymentFixture(2);
+        long tenant=f.actor().tenantId();
+        var order=paidRefundOrder(f,"settlement",1);
+        String base="/internal/v1/settlement-receipts/";
+        String paid=base+jdbc.queryForObject("SELECT event_id FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-paid.v1'",String.class,tenant);
+        jwt("erp","trade.settlement.confirm",tenant);
+        jwt("benefit","trade.settlement.confirm",tenant);
+        jwt("outsider","trade.settlement.confirm",tenant);
+        jwt("operator","trade.admin",tenant);
+        assertEquals(403,request("GET",paid,"operator",null).statusCode());
+        assertEquals(403,request("GET",paid,"outsider",null).statusCode());
+        jwt("erp","trade.settlement.confirm",tenant+100000);
+        assertEquals(404,request("GET",paid,"erp",null).statusCode());
+        jwt("erp","trade.settlement.confirm",tenant);
+        var first=requestRefund(f,order,"first",40);
+        String held=base+lastRefundEvidence(tenant).eventId();
+        assertEquals(409,request("GET",held,"erp",null).statusCode());
+        approveRefund(f,first,true,1);
+        prepareRefund(f,first);
+        completeRefund(f,first,"provider-40");
+        String changed=base+lastRefundEvidence(tenant).eventId();
+        String success=base+jdbc.queryForObject("SELECT event_id FROM tc_outbox WHERE tenant_id=? AND event_type='trade.refund-succeeded.v1'",String.class,tenant);
+        var second=requestRefund(f,order,"second",60);
+        approveRefund(f,second,true,1);
+        prepareRefund(f,second);
+        completeRefund(f,second,"provider-60");
+        String last=base+lastRefundEvidence(tenant).eventId();
+        assertEquals(409,request("GET",changed,"erp",null).statusCode());
+        String post=settlementInput(paid,"erp","POST","voucher-1");
+        assertEquals(409,request("POST",paid,"erp",post.replaceFirst("[a-f0-9]{64}","0".repeat(64))).statusCode());
+        var target=org.springframework.test.util.AopTestUtils.<AuditWriter>getUltimateTargetObject(auditWriter);
+        doThrow(new IllegalStateException("audit failed")).when(target).append(any(),eq("settlement.confirm"),anyString(),anyString(),anyString(),anyLong(),anyLong());
+        try {
+            assertTrue(request("POST",paid,"erp",post).statusCode()>=500);
+            assertEquals(0,count("SELECT COUNT(*) FROM tc_settlement_receipt WHERE tenant_id=?",tenant));
+        } finally {reset(target);}
+        var posted=request("POST",paid,"erp",post);
+        assertEquals(200,posted.statusCode(),posted.body());
+        assertEquals(409,request("GET",last,"erp",null).statusCode());
+        assertEquals(409,request("GET",changed,"benefit",null).statusCode());
+        String grant=settlementInput(paid,"benefit","GRANT","voucher-1");
+        assertEquals(200,request("POST",paid,"benefit",grant).statusCode());
+        String reverse=settlementInput(changed,"erp","REVERSE","voucher-2");
+        assertEquals(409,request("POST",changed,"erp",reverse.replace("voucher-2","voucher-1")).statusCode());
+        var which=new java.util.concurrent.atomic.AtomicInteger();
+        for(var response:parallel(10,()->request("POST",which.incrementAndGet()%2==0?success:changed,"erp",reverse)))
+            assertEquals(200,response.statusCode(),response.body());
+        assertEquals(409,request("POST",success,"erp",reverse.replace("voucher-2","voucher-4")).statusCode());
+        assertEquals(200,request("POST",last,"erp",settlementInput(last,"erp","REVERSE","voucher-3")).statusCode());
+        assertEquals(posted.body(),request("POST",paid,"erp",post).body());
+        assertEquals(200,request("POST",success,"benefit",settlementInput(success,"benefit","RECLAIM","reclaim-1")).statusCode());
+        assertEquals(5,count("SELECT COUNT(*) FROM tc_operation_audit WHERE tenant_id=? AND action='settlement.confirm'",tenant));
+        assertEquals(5,count("SELECT COUNT(*) FROM tc_settlement_receipt WHERE tenant_id=?",tenant));
+        assertEquals(100,count("SELECT SUM(amount) FROM tc_settlement_receipt WHERE tenant_id=? AND effect_code='REVERSE'",tenant));
+    }
+
+    private String settlementInput(String path,String caller,String effect,String voucher) throws Exception {
+        var response=request("GET",path,caller,null);
+        assertEquals(200,response.statusCode(),response.body());
+        assertEquals("no-store",response.headers().firstValue("Cache-Control").orElse(""));
+        var json=tools.jackson.databind.json.JsonMapper.builder().build();
+        var hash=json.readTree(response.body()).path("basisHash").asString();
+        return json.writeValueAsString(java.util.Map.of("basisHash",hash,"effect",effect,"voucherNo",voucher));
     }
 
     @Test void refundEvidenceV1TracksReserveReleaseSuccessAndPermanentReplay() {

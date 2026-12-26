@@ -171,6 +171,7 @@ public final class ErrorCodes {
     /** 服务端稳定错误标识，不依赖展示文案判断。 */
     public static final String RISK_PROTOCOL_INVALID = "RISK_PROTOCOL_INVALID";
     /** 服务端稳定错误标识，不依赖展示文案判断。 */
+    public static final String SETTLEMENT_UNTRUSTED = "SETTLEMENT_UNTRUSTED";
     public static final String STATE_CONFLICT = "STATE_CONFLICT";
     /** 服务端稳定错误标识，不依赖展示文案判断。 */
     public static final String TRANSACTION_BOUNDARY = "TRANSACTION_BOUNDARY";

@@ -17,6 +17,250 @@
     }
   ],
   "paths": {
+    "/internal/v1/settlement-receipts/{eventId}": {
+      "get": {
+        "summary": "读取核销依据与已有凭据",
+        "description": "要求 trade.settlement.confirm 和独立机器身份，按原收款号或成功退款号去重。所有金额为最小单位。",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "交易核对结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orderId": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "reference": {
+                      "type": "string"
+                    },
+                    "evidenceVersion": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "cumulativeRefundedMinor": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "subsidyMinor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "basisHash": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "effect": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "GRANT",
+                            "RECLAIM",
+                            "NO_CHANGE",
+                            "REDEEM",
+                            "REVERSE",
+                            "POST"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "voucherNo": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "orderId",
+                    "reference",
+                    "evidenceVersion",
+                    "amountMinor",
+                    "currency",
+                    "cumulativeRefundedMinor",
+                    "basisHash"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "未授权机器"
+          },
+          "404": {
+            "description": "无可用本租户事实"
+          },
+          "409": {
+            "description": "缺少前置凭据、版本冲突或重复占用"
+          }
+        }
+      },
+      "post": {
+        "summary": "确认外部完成凭据",
+        "description": "要求 trade.settlement.confirm 和独立机器身份，按原收款号或成功退款号去重。所有金额为最小单位。",
+        "parameters": [
+          {
+            "name": "eventId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "交易核对结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orderId": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "reference": {
+                      "type": "string"
+                    },
+                    "evidenceVersion": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "amountMinor": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "currency": {
+                      "type": "string"
+                    },
+                    "cumulativeRefundedMinor": {
+                      "type": "string",
+                      "pattern": "^[0-9]+$"
+                    },
+                    "subsidyMinor": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "basisHash": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{64}$"
+                    },
+                    "effect": {
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "GRANT",
+                            "RECLAIM",
+                            "NO_CHANGE",
+                            "REDEEM",
+                            "REVERSE",
+                            "POST"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "voucherNo": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "orderId",
+                    "reference",
+                    "evidenceVersion",
+                    "amountMinor",
+                    "currency",
+                    "cumulativeRefundedMinor",
+                    "basisHash"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "未授权机器"
+          },
+          "404": {
+            "description": "无可用本租户事实"
+          },
+          "409": {
+            "description": "缺少前置凭据、版本冲突或重复占用"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "basisHash": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "effect": {
+                    "type": "string",
+                    "enum": [
+                      "GRANT",
+                      "RECLAIM",
+                      "NO_CHANGE",
+                      "REDEEM",
+                      "REVERSE",
+                      "POST"
+                    ]
+                  },
+                  "voucherNo": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,95}$"
+                  }
+                },
+                "required": [
+                  "basisHash",
+                  "effect",
+                  "voucherNo"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/v1/refunds/{refundNo}/allocations": {
       "get": {
         "operationId": "checkoutRefundAllocations",

@@ -97,6 +97,7 @@ class CheckoutPilotQuoteTest {
         registry.add("spring.flyway.password", MYSQL::getPassword);
         registry.add("trade.checkout-pilot.commerce-base-url", () -> "http://127.0.0.1:" + COMMERCE.getAddress().getPort());
         registry.add("trade.checkout-pilot.commerce-token", () -> OUTGOING_TOKEN);
+        registry.add("trade.settlement.marketing-key", () -> Checks.hash(ISSUER, SUBJECT));
         registry.add("trade.checkout-pilot.caller-key", () -> Checks.hash(ISSUER, SUBJECT));
         registry.add("trade.checkout-pilot.marketing-public-key", () ->
             Base64.getEncoder().encodeToString(MARKETING_KEY.getPublic().getEncoded()));
@@ -446,6 +447,22 @@ class CheckoutPilotQuoteTest {
                 var result=settle(buyer,no,"lid",other,4100,tx,null);
                 assertEquals("0",result.path("lines").get(0).path("reversalMinor").asString());
                 assertEquals("1200",settle(buyer,no,"mug",original,4700,tx,null).path("lines").get(0).path("reversalMinor").asString());
+                // 真实试点签价与两笔原路退款，核销必须复用原行分摊，不按退款本金比例重算。
+                when(decoder.decode("settler")).thenReturn(jwt("settler",SUBJECT,TENANT,"trade.settlement.confirm"));
+                var events=jdbc.queryForList("SELECT event_id FROM tc_outbox WHERE tenant_id=? AND event_type IN ('trade.order-paid.v1','trade.refund-succeeded.v1') ORDER BY id",String.class,tenant);
+                assertEquals(3,events.size());
+                for(int index=0;index<3;index++) {
+                    String route="/internal/v1/settlement-receipts/"+events.get(index);
+                    var read=get("settler",route);
+                    assertEquals(200,read.statusCode(),read.body());
+                    var basis=json.readTree(read.body());
+                    assertEquals(index==1?"0":"1200",basis.path("subsidyMinor").asString());
+                    String body=json.writeValueAsString(java.util.Map.of("basisHash",basis.path("basisHash").asString(),
+                        "voucherNo","marketing-"+index,"effect",index==0?"REDEEM":"REVERSE"));
+                    var posted=http.send(api("settler",route).header("Content-Type","application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)).build(),HttpResponse.BodyHandlers.ofString());
+                    assertEquals(200,posted.statusCode(),posted.body());
+                }
             } else {
                 var failed=refunds.request(buyer,"failed",no,5867,java.util.List.of(
                     new com.lrj.trade.refund.model.RefundSelection("GOODS",original,1,5867)),"退一件");
