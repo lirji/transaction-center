@@ -23,7 +23,7 @@ store=$(docker run -d -p 127.0.0.1::9000 -e MINIO_ROOT_USER -e MINIO_ROOT_PASSWO
   -ec 'exec minio server /tmp/verification --address :9000')
 TRADE_ARCHIVE_TEST_ENDPOINT="http://$(docker port "$store" 9000/tcp)"
 export TRADE_ARCHIVE_TEST_ENDPOINT
-curl --fail --silent --show-error --retry 25 --retry-delay 2 --retry-connrefused --max-time 3 \
+curl --fail --silent --show-error --retry 25 --retry-delay 2 --retry-all-errors --max-time 3 \
   "$TRADE_ARCHIVE_TEST_ENDPOINT/minio/health/ready" >/dev/null
 export TRADE_ARCHIVE_WRITE_KEY=verification-writer TRADE_ARCHIVE_RESTORE_KEY=verification-reader
 TRADE_ARCHIVE_WRITE_SECRET=$(openssl rand -hex 24)
