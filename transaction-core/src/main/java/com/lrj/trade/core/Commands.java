@@ -1,6 +1,9 @@
 package com.lrj.trade.core;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -74,6 +77,9 @@ public class Commands {
         }
         long tenant = actor.tenantId();
         String owner = actor.key();
+        // uk_command 的请求键按 utf8mb4_0900_bin 排序。逆序插入时，等待首键的并发事务
+        // 可能挡住其前方间隙的新键。仅排序占位副本，业务动作仍按调用方的 SKU 数值顺序执行。
+        entries.sort(Comparator.comparing(entry -> entry.key().getBytes(StandardCharsets.UTF_8), Arrays::compareUnsigned));
         // 重复键的影响行数依赖驱动配置，以完整的加锁当前读为准。
         mapper.insertBatchIfAbsent(tenant, owner, operation, entries);
         var locked = new HashMap<String, LockedCommand>();

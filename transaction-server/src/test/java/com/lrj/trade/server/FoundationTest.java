@@ -5875,21 +5875,26 @@ class FoundationTest {
         var tx = new TransactionTemplate(transactions);
         var calls = new AtomicLong();
         var steps = List.of(
-            new Commands.Step("sku-2", Checks.hash("two"), () -> { calls.incrementAndGet(); return "second"; }),
-            new Commands.Step("sku-10", Checks.hash("ten"), () -> { calls.incrementAndGet(); return "tenth"; }));
-        // 业务顺序和字符串排序相反，重放仍必须按请求键关联原结果。
-        parallel(8, () -> {
-            tx.executeWithoutResult(s -> commands.runReplayableBatch(actor, "test.settle", steps));
-            return true;
-        });
-        assertEquals(2, calls.get());
+            new Commands.Step("sku-2", Checks.hash("two"), () -> { assertEquals(0, calls.getAndIncrement() % 2); return "second"; }),
+            new Commands.Step("sku-10", Checks.hash("ten"), () -> { assertEquals(1, calls.getAndIncrement() % 2); return "tenth"; }));
+        // 每轮竞争一组不存在的新键，同时覆盖批内逆索引顺序和并发重放，不重试死锁。
+        for (int round = 0; round < 32; round++) {
+            String operation = round == 0 ? "test.settle" : "test.settle." + round;
+            var start = new CyclicBarrier(8);
+            parallel(8, () -> {
+                start.await(10, TimeUnit.SECONDS);
+                tx.executeWithoutResult(s -> commands.runReplayableBatch(actor, operation, steps));
+                return true;
+            });
+            assertEquals(2 * (round + 1), calls.get());
+        }
         assertEquals("second", commands.run(actor, "test.settle", "sku-2", Checks.hash("two"), () -> fail("重复执行")));
         assertEquals("tenth", commands.completed(actor, "test.settle", "sku-10", Checks.hash("ten")));
         assertEquals(2, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='test.settle' AND version=1",
             actor.tenantId()));
         var other = new Actor(actor.tenantId(), actor.issuer(), actor.subject() + "-other");
         tx.executeWithoutResult(s -> commands.runReplayableBatch(other, "test.settle", steps));
-        assertEquals(4, calls.get());
+        assertEquals(66, calls.get());
     }
 
     @Test void replayableBatchFillsPendingAndFreshCommandsButLeavesOldReceiptsUntouched() {
