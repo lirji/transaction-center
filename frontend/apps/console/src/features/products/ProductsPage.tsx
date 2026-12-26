@@ -1,3 +1,4 @@
+import { ReviewDrawer } from '../../components/ReviewDrawer'
 import { ProductImageEditor, ProductOperations, ProductThumbnail, PRODUCT_BATCH_LIMIT, type ProductSelection } from './ProductOperations'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
@@ -9,7 +10,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { Badge, Button, DataTable, Field, Modal, PageHeader, Panel, CopyValue } from '../../components/ui'
 import { api } from '../../shared/api/client'
 import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
-import { formatMinorAmount, parseInteger } from '../../shared/api/money'
+import { formatMinor, formatMinorAmount, parseInteger } from '../../shared/api/money'
 import { parseCurrencyCode } from '../../shared/api/validate'
 
 import { EmptySelect, FilterBar } from '../../shared/ui/FilterBar'
@@ -53,6 +54,10 @@ export function ProductsPage() {
   const [formError, setFormError] = useState('')
   const queryClient = useQueryClient()
   const query = useNumberedList({ queryKey: ['products', after, pageSize, filters], queryFn: () => api.searchProducts({ after, limit: pageSize, ...filters }) }, { path: 'numbered-pages/products', schema: adminProductSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageItems)
+  const [preview, setPreview] = useState<string>()
+  const rowsOnPage = query.data ?? []
+  const index = rowsOnPage.findIndex(row => row.productId === preview)
+  const current = rowsOnPage[index]
   const create = useMutation({
     mutationFn: api.createProduct,
     onSuccess: async () => {
@@ -142,7 +147,7 @@ export function ProductsPage() {
                 <thead><tr><th className="key-cell">商品名称</th><th>商品编号</th><th>发布状态</th><th className="numeric-cell">目录价</th><th>币种</th><th>主 SKU ID</th><th>商品 ID</th><th>发布修订</th><th>版本</th><th>操作</th></tr></thead>
                 <tbody>
                   {rows.map((row) => (
-                    <tr key={row.productId}>
+                    <tr key={row.productId} className={row === current ? 'selected-order' : undefined}>
                       <td>
                         <div className="product-identity">
                           <input type="checkbox" aria-label={`选择 ${row.name}`} checked={selected.some((item) => item.productId === row.productId)}
@@ -160,11 +165,22 @@ export function ProductsPage() {
                       <td><CopyValue value={row.productId} name="商品 ID" /></td>
                       <td>{row.publishedRevision ?? '—'}</td>
                       <td className="mono">{row.version}</td>
-                      <td><Button tone="ghost" aria-haspopup="dialog" onClick={() => setImageProduct(row)}>编辑展示图</Button></td>
+                      <td><Button tone="ghost" aria-haspopup="dialog" onClick={() => setPreview(row.productId)}>商品速览</Button>
+                        <Button tone="ghost" aria-haspopup="dialog" onClick={() => setImageProduct(row)}>编辑展示图</Button></td>
                     </tr>
                   ))}
                 </tbody>
               </DataTable>
+              {current && <ReviewDrawer title={current.name} description="商品速览"
+                index={index} count={rows.length} select={i => setPreview(rows[i].productId)} close={() => setPreview(undefined)}
+                footer={<Link className="button primary" to={`/products/${current.productId}`} state={{ listSearch: search }}>查看商品与 SKU</Link>}>
+                  <div><dt>目录价</dt><dd>{formatMinor(current.unitPrice, current.currency)}</dd></div>
+                  <div><dt>发布状态</dt><dd><Badge tone={current.status === 'PUBLISHED' ? 'good' : 'neutral'}>{productStatusLabels[current.status]}</Badge></dd></div>
+                  <div><dt>商品编号</dt><dd><CopyValue name="商品编号" value={current.productNo} /></dd></div>
+                  <div><dt>主 SKU ID</dt><dd>{current.skuId}</dd></div>
+                  <div><dt>发布修订</dt><dd>{current.publishedRevision ?? '—'}</dd></div>
+                  <div><dt>版本</dt><dd>{current.version}</dd></div>
+              </ReviewDrawer>}
             </>
           )}
         </QueryGate>

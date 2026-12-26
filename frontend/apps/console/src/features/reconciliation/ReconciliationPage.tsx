@@ -31,13 +31,15 @@ export function ReconciliationPage() {
   const [operationSize, setOperationSize] = usePageSize('recon-operations', 50, () => setOpAfter(0))
   const [queryNumber, setQueryNumber] = useState('')
   const [number, setNumber] = useState('')
+  const [operationInput, setOperationInput] = useState('')
+  const [operationNumber, setOperationNumber] = useState('')
   const [selected, setSelected] = useState<ReconciliationCase>()
   const [action, setAction] = useState<'QUERY_PAYMENT' | 'QUERY_REFUND'>('QUERY_PAYMENT')
   const [reason, setReason] = useState('')
   const [ticketRef, setTicketRef] = useState('')
   const queryClient = useQueryClient()
   const cases = useNumberedList({ queryKey: ['recon-cases', state, after, pageSize, number], queryFn: () => api.reconciliationCases(state, after, pageSize, number || undefined) }, { path: 'numbered-operations/reconciliation-cases', schema: reconciliationCaseSchema, after: after, page: page, pageSize: pageSize, filters: { state, number: number || undefined } }, pageItems)
-  const operations = useNumberedList({ queryKey: ['recon-ops', opState, opAfter, operationSize, number], enabled: cases.isFetched, queryFn: () => api.reconciliationOperations(opState, opAfter, operationSize, number || undefined) }, { path: 'numbered-operations/reconciliation-operations', schema: reconciliationOperationSchema, after: opAfter, page: operationPage, pageSize: operationSize, filters: { state: opState, number: number || undefined } }, pageItems)
+  const operations = useNumberedList({ queryKey: ['recon-ops', opState, opAfter, operationSize, operationNumber], enabled: cases.isFetched, queryFn: () => api.reconciliationOperations(opState, opAfter, operationSize, operationNumber || undefined) }, { path: 'numbered-operations/reconciliation-operations', schema: reconciliationOperationSchema, after: opAfter, page: operationPage, pageSize: operationSize, filters: { state: opState, number: operationNumber || undefined } }, pageItems)
   const queryCase = useMutation({
     mutationFn: (payload: { caseNo: string; expectedVersion: number; action: 'QUERY_PAYMENT' | 'QUERY_REFUND'; reason: string; ticketRef: string }) =>
       api.queryReconciliationCase(payload.caseNo, { expectedVersion: payload.expectedVersion, action: payload.action, reason: payload.reason, ticketRef: payload.ticketRef }),
@@ -65,9 +67,8 @@ export function ReconciliationPage() {
             event.preventDefault()
             setNumber(queryNumber.trim())
             setAfter(0)
-            setOpAfter(0)
           }}>
-            <Field label="差异或操作编号">
+            <Field label="差异编号">
               <input value={queryNumber} maxLength={64} onChange={(event) => setQueryNumber(event.target.value)} />
             </Field>
             <Button type="submit">精确查询</Button>
@@ -80,7 +81,9 @@ export function ReconciliationPage() {
             </Select>
           </Field>
         </div>
-        <QueryGate query={cases} emptyTitle="没有差异" emptyDetail="当前状态下没有对账差异。">
+        {number && <div className="lookup-scope"><span>当前差异编号 <b>{number}</b></span>
+          <Button tone="ghost" onClick={() => { setQueryNumber(''); setNumber(''); setAfter(0) }}>清除差异编号</Button></div>}
+        <QueryGate query={cases} emptyTitle="没有差异" emptyDetail={number ? "没有匹配的差异，请核对状态或清除差异编号。" : "当前状态下没有对账差异。"}>
           {(rows) => (
             <>
               <DataTable label="对账差异列表" className="trade-list-table pin-actions">
@@ -93,7 +96,7 @@ export function ReconciliationPage() {
                       <td><Badge>{operationLabel(row.status)}</Badge></td>
                       <td><Badge>{row.differenceType}</Badge></td>
                       <td>
-                        <Button tone="ghost" aria-haspopup="dialog" disabled={!canQuery || row.status === 'CLOSED'} onClick={() => { setSelected(row); setReason(''); setTicketRef('') }}>只查单</Button>
+                        <Button tone="ghost" aria-haspopup="dialog" disabled={!canQuery || row.status === 'CLOSED'} onClick={() => { queryCase.reset(); setSelected(row); setAction('QUERY_PAYMENT'); setReason(''); setTicketRef('') }}>只查单</Button>
                         <OperationsReview kind="CASE" target={row.caseNo} version={row.version} status={row.status} />
                       </td>
                     </tr>
@@ -109,6 +112,16 @@ export function ReconciliationPage() {
       <Panel className="table-panel queue-results" id="reconciliation-history" tabIndex={-1}>
         <h2 className="table-title">查单作业</h2>
         <div className="queue-filter queue-filter-inline">
+          <form className="action-bar" onSubmit={event => {
+            event.preventDefault()
+            setOperationNumber(operationInput.trim())
+            setOpAfter(0)
+          }}>
+            <Field label="操作编号">
+              <input value={operationInput} maxLength={64} onChange={event => setOperationInput(event.target.value)} />
+            </Field>
+            <Button type="submit">查询作业</Button>
+          </form>
           <Field label="作业状态">
             <Select value={opState} onChange={(value) => { setOpState(value as typeof opState); setOpAfter(0) }}>
               <option value="REVIEW">{operationLabel('REVIEW')}</option>
@@ -118,7 +131,9 @@ export function ReconciliationPage() {
             </Select>
           </Field>
         </div>
-        {cases.isFetched ? <QueryGate query={operations} emptyTitle="没有作业" emptyDetail="当前状态下没有查单作业。">
+        {operationNumber && <div className="lookup-scope"><span>当前操作编号 <b>{operationNumber}</b></span>
+          <Button tone="ghost" onClick={() => { setOperationInput(''); setOperationNumber(''); setOpAfter(0) }}>清除操作编号</Button></div>}
+        {cases.isFetched ? <QueryGate query={operations} emptyTitle="没有作业" emptyDetail={operationNumber ? "没有匹配的作业，请核对状态或清除操作编号。" : "当前状态下没有查单作业。"}>
           {(rows) => (
             <>
               <DataTable label="对账查单操作列表">
@@ -137,7 +152,7 @@ export function ReconciliationPage() {
             </>
           )}
         </QueryGate> : <StateBanner tone="loading" title="正在读取查单作业" detail="差异队列读取结束后显示查单作业。" />}
-        <NumberedCursorPager numbered={operations.numbered} onNumber={setOperationPage} scope={['recon-operations', opState, number]} after={opAfter} onPage={setOpAfter} pageSize={operationSize} onPageSize={setOperationSize}
+        <NumberedCursorPager numbered={operations.numbered} onNumber={setOperationPage} scope={['recon-operations', opState, operationNumber]} after={opAfter} onPage={setOpAfter} pageSize={operationSize} onPageSize={setOperationSize}
           rows={operations.isSuccess ? operations.data : undefined} getCursor={(row) => row.id} />
       </Panel>
       {selected && (

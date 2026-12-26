@@ -2,7 +2,7 @@ import { focusWorkSection } from '../../shared/ui/listScroll'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { InventoryAlerts } from './InventoryAlerts'
 import { NumberedPagePager, NumberedCursorPager } from '../../components/NumberedPager'
-import { balanceSchema, warehouseSchema, ledgerEntrySchema } from '../../shared/api/schemas'
+import { type Balance, balanceSchema, warehouseSchema, ledgerEntrySchema } from '../../shared/api/schemas'
 import { useLocalListPage, useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { formatInteger } from '../../shared/ui/display'
@@ -23,6 +23,19 @@ function StockDelta({ value }: { value: number }) {
   return <span className={value > 0 ? 'stock-increase' : value < 0 ? 'stock-decrease' : undefined}>
     {value > 0 ? '+' : ''}{value}
   </span>
+}
+
+function StockProjection({ balance, delta }: { balance?: Balance; delta: number }) {
+  if (!balance || !Number.isSafeInteger(balance.available) || !Number.isSafeInteger(balance.stockTotal)) {
+    return <p className="panel-note">当前页无可核对的余额，无法预估调整结果。请核对仓库和 SKU。</p>
+  }
+  const available = BigInt(balance.available) + BigInt(delta)
+  return <div className="stock-projection" role="status">
+    <small>按余额版本 {balance.version} 预估 · 以提交时库存为准</small>
+    <dl>{([['可售', balance.available], ['总量', balance.stockTotal]] as const).map(([name, value]) =>
+      <div key={name}><dt>{name}</dt><dd>{formatInteger(value)} → <strong>{formatInteger(BigInt(value) + BigInt(delta))}</strong></dd></div>)}</dl>
+    {available < 0n && <Badge tone="warn">预计可售不足，请刷新余额并核对数量</Badge>}
+  </div>
 }
 
 export function InventoryPage() {
@@ -50,8 +63,9 @@ export function InventoryPage() {
   const [ledgerSize, setLedgerSize] = usePageSize('inventory-ledger', 20, () => setLedgerAfter(0))
   const [ledgerSelection, setLedgerSelection] = useState<{ warehouseId: number; skuId: number }>()
   const [ledgerError, setLedgerError] = useState('')
+  const [reasonError, setReasonError] = useState('')
   const [formError, setFormError] = useState('')
-  const [confirmAdjust, setConfirmAdjust] = useState(false)
+  const [confirmation, setConfirmation] = useState<{ payload: Parameters<typeof api.adjustInventory>[0]; balance?: Balance }>()
   const queryClient = useQueryClient()
   const balances = useNumberedList({ queryKey: ['inventories', balAfter, pageSize, balanceFilters], queryFn: () => api.inventories({ after: balAfter, limit: pageSize, ...balanceFilters }) }, { path: 'numbered-pages/inventories', schema: balanceSchema, after: balAfter, page: balPage, pageSize: pageSize, filters: balanceFilters }, pageItems)
   const warehouses = useNumberedList({ queryKey: ['warehouses', whAfter, warehouseSize], enabled: balances.isFetched, queryFn: () => api.warehouses(whAfter, warehouseSize) }, { path: 'numbered-pages/warehouses', schema: warehouseSchema, after: whAfter, page: warehousePage, pageSize: warehouseSize }, pageItems)
@@ -69,7 +83,9 @@ export function InventoryPage() {
   const adjust = useMutation({
     mutationFn: api.adjustInventory,
     onSuccess: async () => {
-      setConfirmAdjust(false)
+      setConfirmation(undefined)
+      setDelta('')
+      setReason('')
       await queryClient.invalidateQueries({ queryKey: ['inventories'] })
       await queryClient.invalidateQueries({ queryKey: ['inventory-alerts'] })
       await queryClient.invalidateQueries({ queryKey: ['ledgers'] })
@@ -80,6 +96,10 @@ export function InventoryPage() {
     event.preventDefault()
     createWh.mutate({ warehouseNo: warehouseNo.trim(), name: warehouseName.trim() })
   }
+
+  const balance = balances.isSuccess ? balances.data.find(row =>
+    row.warehouseId === adjWarehouse && row.skuId === adjSku.trim()) : undefined
+  const previewDelta = /^-?[1-9]\d*$/.test(delta.trim()) && Math.abs(Number(delta)) <= 1_000_000_000 ? Number(delta) : 0
 
   function parsedAdjust() {
     return {
@@ -93,9 +113,13 @@ export function InventoryPage() {
   function submitAdjust(event: FormEvent) {
     event.preventDefault()
     setFormError('')
+    setReasonError('')
     try {
-      parsedAdjust()
-      setConfirmAdjust(true)
+      const payload = parsedAdjust()
+      if (!payload.delta) throw new Error('调整数量不能为零')
+      if (!payload.reason) return setReasonError('请填写调整原因')
+      adjust.reset()
+      setConfirmation({ payload, balance })
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : '输入无效')
     }
@@ -127,9 +151,20 @@ export function InventoryPage() {
     focusWorkSection('inventory-ledger')
   }
 
-  function prepareAdjustment(warehouseId: string, skuId: string) {
+  function changeTarget(warehouseId: string, skuId: string) {
+    if ((adjWarehouse && adjWarehouse !== warehouseId) || (adjSku.trim() && adjSku.trim() !== skuId.trim())) {
+      setDelta('')
+      setReason('')
+      adjust.reset()
+    }
+    setFormError('')
+    setReasonError('')
     setAdjWarehouse(warehouseId)
     setAdjSku(skuId)
+  }
+
+  function prepareAdjustment(warehouseId: string, skuId: string) {
+    changeTarget(warehouseId, skuId)
     focusWorkSection('inventory-adjustment')
   }
 
@@ -148,7 +183,7 @@ export function InventoryPage() {
         description="先核对库存余额和预占，再按仓库与 SKU 查看流水或登记盘点调整。"
       />
       <WorkSections sections={[{ id: 'inventory-balances', label: '库存余额' }, { id: 'inventory-warehouses', label: '仓库' }, { id: 'inventory-create', label: '创建仓库' }, { id: 'inventory-adjustment', label: '盘点调整' }, { id: 'inventory-ledger', label: '库存流水' }]} />
-      <MutationBanner error={createWh.error ?? adjust.error} success={createWh.data || adjust.data ? `记录编号 ${(createWh.data ?? adjust.data)?.resourceId}` : undefined} />
+      <MutationBanner error={createWh.error} success={createWh.data ? `仓库记录编号 ${createWh.data.resourceId}` : undefined} />
       <FilterBar applied={appliedFilters(params, remove, [
           ['仓库 ID', 'warehouseId', () => setWarehouseFilter('')],
           ['SKU ID', 'skuId', () => setSkuFilter('')],
@@ -235,9 +270,10 @@ export function InventoryPage() {
           <section id="inventory-adjustment" tabIndex={-1}>
             <Panel>
               <h2>盘点调整</h2>
+              {!confirmation && <MutationBanner error={adjust.error} success={adjust.data ? `盘点记录编号 ${adjust.data.resourceId}` : undefined} />}
               <StackForm onSubmit={submitAdjust} actions={<Button tone="primary" type="submit" aria-haspopup="dialog" loading={adjust.isPending}>提交</Button>}>
                 <Field label="仓库">
-                  <Select value={adjWarehouse} onChange={(value) => setAdjWarehouse(value)} required>
+                  <Select value={adjWarehouse} onChange={(value) => changeTarget(value, adjSku)} required>
                     <option value="">选择仓库</option>
                     {adjWarehouse && !warehouses.data?.some((row) => row.id === adjWarehouse) ? <option value={adjWarehouse}>仓库 ID {adjWarehouse}</option> : null}
                     {(warehouses.data ?? []).map((row) => (
@@ -246,10 +282,11 @@ export function InventoryPage() {
                   </Select>
                 </Field>
                 <Field label="SKU ID" hint="可从余额行带入，或填写尚未建余额的 SKU。">
-                  <input value={adjSku} onChange={(event) => setAdjSku(event.target.value)} required />
+                  <input value={adjSku} onChange={(event) => changeTarget(adjWarehouse, event.target.value)} required />
                 </Field>
-                <Field label="调整数量（整数，可负）" error={formError}><input value={delta} onChange={(event) => setDelta(event.target.value)} required /></Field>
-                <Field label="原因"><input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={255} required /></Field>
+                <Field label="调整数量（整数，可负）" error={formError}><input value={delta} onChange={(event) => { setDelta(event.target.value); setFormError('') }} required /></Field>
+                {previewDelta !== 0 && <StockProjection balance={balance} delta={previewDelta} />}
+                <Field label="原因" error={reasonError}><input value={reason} onChange={(event) => { setReason(event.target.value); setReasonError('') }} maxLength={255} required /></Field>
               </StackForm>
             </Panel>
           </section>
@@ -304,25 +341,24 @@ export function InventoryPage() {
           </Panel>
         </section>
       </div>
-      {confirmAdjust ? (
+      {confirmation ? (
         <ConfirmDialog
           title="确认盘点调整"
-          description="盘点会写入库存流水。本台不会预占或释放库存。"
+          description="调整可售量和总量并写入库存流水，预占量和已售量保持不变。"
           confirmLabel="确认提交"
           tone="primary"
           pending={adjust.isPending}
-          onClose={() => setConfirmAdjust(false)}
-          onConfirm={() => {
-            try {
-              adjust.mutate(parsedAdjust())
-            } catch (cause) {
-              setFormError(cause instanceof Error ? cause.message : '输入无效')
-              setConfirmAdjust(false)
-            }
-          }}
+          onClose={() => setConfirmation(undefined)}
+          onConfirm={() => adjust.mutate(confirmation.payload)}
         >
           <MutationBanner error={adjust.error} />
-          <p>仓库 {adjWarehouse}，SKU {adjSku}，调整数量 {delta}</p>
+          <dl className="kv">
+            <dt>仓库 ID</dt><dd>{confirmation.payload.warehouseId}</dd>
+            <dt>SKU ID</dt><dd>{confirmation.payload.skuId}</dd>
+            <dt>调整数量</dt><dd><StockDelta value={confirmation.payload.delta} /></dd>
+            <dt>调整原因</dt><dd>{confirmation.payload.reason}</dd>
+          </dl>
+          <StockProjection balance={confirmation.balance} delta={confirmation.payload.delta} />
         </ConfirmDialog>
       ) : null}
     </div>
