@@ -2,6 +2,7 @@ package com.lrj.trade.server;
 import com.lrj.trade.catalog.CatalogQueryService;
 import com.lrj.trade.inventory.HotSkuAdmission;
 import io.micrometer.core.instrument.*;
+import java.util.concurrent.TimeUnit;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import org.springframework.context.annotation.*;
 /** 商品读预算与热点拒绝使用固定低基数指标，避免请求键放大时序数量。 */
@@ -16,6 +17,12 @@ public class CatalogProtectionMetrics {
             FunctionCounter.builder("trade.catalog.database.loads",query,q->q.statistics().loads()).register(registry);
             FunctionCounter.builder("trade.catalog.query.rejected",query,q->q.statistics().rejected()).register(registry);
             FunctionCounter.builder("trade.catalog.singleflight.joined",query,q->q.statistics().joined()).register(registry);
+            FunctionTimer.builder("trade.catalog.singleflight.wait", query, q -> q.statistics().waitsCompleted(),
+                q -> q.statistics().waitsNanos(), TimeUnit.NANOSECONDS).register(registry);
+            FunctionTimer.builder("trade.catalog.redis.lookup", cache, c -> c.statistics().lookups(),
+                c -> c.statistics().lookupNanos(), TimeUnit.NANOSECONDS).register(registry);
+            FunctionTimer.builder("trade.catalog.redis.store", cache, c -> c.statistics().stores(),
+                c -> c.statistics().storeNanos(), TimeUnit.NANOSECONDS).register(registry);
             Gauge.builder("trade.catalog.singleflight.keys",query,q->q.statistics().pendingKeys()).register(registry);
             FunctionCounter.builder("trade.catalog.redis.failures",cache,c->c.statistics().failures()).register(registry);
             FunctionCounter.builder("trade.catalog.cache.invalidations",cache,c->c.statistics().invalidations()).register(registry);

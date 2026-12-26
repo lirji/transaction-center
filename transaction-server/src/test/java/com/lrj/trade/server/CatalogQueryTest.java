@@ -24,6 +24,34 @@ class CatalogQueryTest {
         } finally {gate.countDown();}
         verify(loader,times(1)).load(any());assertEquals(0,service.statistics().pendingKeys());
     }
+    @Test void followersReadValidatedResultBeforeSlowCacheWriteCompletes() throws Exception {
+        var cache = mock(CatalogCachePort.class);
+        var loader = mock(CatalogQueryLoader.class);
+        when(cache.lookup(any())).thenReturn(new CatalogCachePort.Probe("same", null, true));
+        when(loader.load(any())).thenReturn(value(1, "已验证", 1));
+        var writing = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        doAnswer(call -> {
+            writing.countDown();
+            if (!release.await(5, TimeUnit.SECONDS)) throw new AssertionError("写缓存未释放");
+            throw new IllegalStateException("写入失败");
+        }).when(cache).store(any(), anyString(), any());
+        var service = service(cache, loader, 1, 64);
+        try (var pool = Executors.newSingleThreadExecutor()) {
+            var first = pool.submit(() -> service.product(1, 1));
+            try {
+                assertTrue(writing.await(2, TimeUnit.SECONDS));
+                assertEquals("已验证", service.product(1, 1).name());
+                assertFalse(first.isDone());
+            } finally {
+                release.countDown();
+            }
+            assertEquals("已验证", first.get(2, TimeUnit.SECONDS).name());
+        }
+        assertEquals(0, service.statistics().pendingKeys());
+        verify(loader, times(1)).load(any());
+    }
+
     @Test void newGenerationCannotJoinOldInFlightRead() throws Exception {
         var cache=mock(CatalogCachePort.class);var loader=mock(CatalogQueryLoader.class);var generation=new AtomicReference<>(UUID.randomUUID().toString());when(cache.lookup(any())).thenAnswer(c->new CatalogCachePort.Probe(generation.get(),null,true));
         var entered=new CountDownLatch(1);var release=new CountDownLatch(1);var calls=new AtomicInteger();when(loader.load(any())).thenAnswer(c->{if(calls.incrementAndGet()==1){entered.countDown();if(!release.await(3,TimeUnit.SECONDS)) throw new AssertionError();return value(1,"旧版本",1);}return value(1,"新版本",2);});var service=service(cache,loader,2,64);
