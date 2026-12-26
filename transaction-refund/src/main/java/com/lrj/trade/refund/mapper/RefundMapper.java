@@ -7,6 +7,15 @@ import org.apache.ibatis.annotations.*;
 /** 退款应用自己的持久化接口，所有SQL位于XML且显式限定租户。 */
 @Mapper
 public interface RefundMapper {
+    /** 与退款额度和审批关联同事务写入。 */
+    int enqueueWorkflow(@Param("tenant") long tenant,@Param("start") WorkflowStart start,@Param("now") Instant now);
+    /** 多实例跳过已锁行，单次只预取一个命令。 */
+    List<WorkflowStart> nextWorkflow(@Param("tenant") long tenant,@Param("now") Instant now);
+    /** 领取递增版本，过期工作者不能覆盖后续投递结果。 */
+    int leaseWorkflow(@Param("tenant") long tenant,@Param("start") WorkflowStart start,@Param("now") Instant now);
+    /** 仅记录消息结果，不授予资金许可。 */
+    int finishWorkflow(@Param("tenant") long tenant,@Param("start") WorkflowStart start,@Param("now") Instant now,
+        @Param("status") String status,@Param("next") Instant next,@Param("partition") Integer partition,@Param("offset") Long offset);
     /** 读取当前退款的商品金额、组件累计及历史分摊，不重新查询活动。 */
     List<AllocationRow> allocations(@Param("tenant") long tenant,@Param("refund") long refund);
     /** 在成功事务内更新累计可分摊数量，无签收规则时保留空值。 */

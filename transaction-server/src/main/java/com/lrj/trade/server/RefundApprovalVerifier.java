@@ -29,7 +29,7 @@ public final class RefundApprovalVerifier {
         Checks.text(receiptIssuer,255); Checks.text(jwks,1000); Checks.text(audience,255);
         Checks.text(accessIssuer,255); Checks.text(serviceSubject,255); Checks.text(approverIssuer,255);
         NimbusJwtDecoder decoder=NimbusJwtDecoder.withJwkSetUri(jwks).build();
-        OAuth2TokenValidator<Jwt> receiver=jwt->jwt.getAudience().contains(audience)
+        OAuth2TokenValidator<Jwt> receiver=jwt->java.util.List.of(audience).equals(jwt.getAudience())
             ? OAuth2TokenValidatorResult.success():OAuth2TokenValidatorResult.failure(new OAuth2Error("invalid_token"));
         JwtTimestampValidator timestamps=new JwtTimestampValidator(Duration.ofSeconds(30));
         timestamps.setClock(Objects.requireNonNull(clock));

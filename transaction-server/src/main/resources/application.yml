@@ -183,6 +183,11 @@ trade:
     issuer: ${TRADE_JWT_ISSUER}
     jwk-set-uri: ${TRADE_JWT_JWKS}
     audience: ${TRADE_JWT_AUDIENCE:transaction-center}
+  refund-workflow:
+    enabled: ${TRADE_REFUND_WORKFLOW_ENABLED:false}
+    tenant: ${TRADE_REFUND_WORKFLOW_TENANT:0}
+    key: ${TRADE_REFUND_WORKFLOW_KEY:}
+    bootstrap: ${TRADE_REFUND_WORKFLOW_BOOTSTRAP:}
   refund-approval:
     enabled: ${TRADE_REFUND_APPROVAL_ENABLED:false}
     issuer: ${TRADE_REFUND_APPROVAL_ISSUER:}

@@ -75,6 +75,7 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
                     throw new TradeException("REFUND_COMPONENT_EXCEEDED","累计退款不能超过本组件冻结金额");
                 changed(mapper.insertItem(actor.tenantId(),row.refundId(),orderId,component.key(),item.componentType(),itemId,item.quantity(),item.amount(),now));
             }
+            if(approval!=null) changed(mapper.enqueueWorkflow(actor.tenantId(),WorkflowStart.freeze(actor.tenantId(),row,false),now));
             refreshOrder(actor.tenantId(),row,"REFUND_RESERVED");
             recordEffect(actor,REQUEST,row,reason,attempt,null,row.status(),0,0);
             outbox.append(actor.tenantId(),policy.requiresApproval()?"refund.approval-requested.internal.v0":"refund.ready.internal.v0",no);
@@ -121,7 +122,8 @@ public class RefundService implements RefundApprovalPort,RefundExecutionPort,Ref
             String component="EXCESS:"+receipt;
             mapper.initializeBudget(tenant,orderId,component,"EXCESS",null,source.amount(),now);
             changed(mapper.reserveBudget(tenant,orderId,component,source.amount(),source.amount(),now));
-            mapper.insertItem(tenant,row.refundId(),orderId,component,"EXCESS",null,0,source.amount(),now);
+            changed(mapper.insertItem(tenant,row.refundId(),orderId,component,"EXCESS",null,0,source.amount(),now));
+            changed(mapper.enqueueWorkflow(tenant,WorkflowStart.freeze(tenant,row,true),now));
             // 异常资金不属于正常消费，不能触发正常订单财务状态/首单/库存更新。
             recordEffect(actor,"refund.compensation",row,reason,null,null,row.status(),0,0);
             outbox.append(tenant,"refund.approval-requested.internal.v0",no);

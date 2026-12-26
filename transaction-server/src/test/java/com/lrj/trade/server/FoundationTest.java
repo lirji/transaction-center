@@ -1,6 +1,7 @@
 package com.lrj.trade.server;
 
 import com.lrj.trade.inventory.model.Balance;
+import com.lrj.trade.refund.RefundWorkflowService;
 
 import com.lrj.trade.member.model.Consent;
 
@@ -2130,6 +2131,7 @@ class FoundationTest {
         assertEquals(1,result.stream().map(com.lrj.trade.refund.model.RefundView::refundNo).distinct().count());
         var refund=result.getFirst(); assertEquals("PENDING_APPROVAL",refund.status()); assertNotNull(refund.approvalRef());
         assertEquals("EXCESS",refund.items().getFirst().componentType());
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_refund_workflow WHERE tenant_id=? AND JSON_EXTRACT(payload,'$.payload.variables.compensation')=true",tenant));
         assertCode("REFUND_COMPENSATION_INVALID",()->refunds.requestCompensation(tenant,normal.receiptNo()));
         assertCode("NOT_FOUND",()->refunds.requestCompensation(tenant+10000,extra.receiptNo()));
         assertEquals("WAIT_APPROVAL",prepareRefund(f,refund).action());
@@ -2261,6 +2263,11 @@ class FoundationTest {
     @Test void approvalHttpRealAccessAndReceiptSignaturesReachAtomicDatabaseAcceptance() throws Exception {
         Fixture f=paymentFixture(1); long tenant=f.actor().tenantId();
         var refund=requestRefund(f,paidRefundOrder(f,"approval-real-rsa",1),"approval",100);
+        var command=new java.util.concurrent.atomic.AtomicReference<tools.jackson.databind.JsonNode>();
+        assertEquals(RefundWorkflowService.Outcome.SENT,workflows.dispatch(tenant,start->{
+            command.set(tools.jackson.databind.json.JsonMapper.builder().build().readTree(start.payload()).get("payload"));
+            return new EventPublisherPort.Receipt(start.eventId(),"workflow.command.start.v1",0,1);
+        }));
         var accessKey=new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).keyID("access-key").generate();
         var receiptKey=new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).keyID("receipt-key").generate();
         var keys=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
@@ -2287,7 +2294,8 @@ class FoundationTest {
                 .subject("workflow-service").jwtID("http-real-event").claim("tenant_id",Long.toString(tenant))
                 .claim("receipt_kind","REFUND_APPROVAL_DECISION_V1").claim("schema_version",1)
                 .claim("approver_issuer","https://identity.test").claim("approver_subject","human-reviewer")
-                .claim("refund_no",refund.refundNo()).claim("approval_ref",refund.approvalRef())
+                .claim("refund_no",command.get().get("businessKey").asString())
+                .claim("approval_ref",command.get().get("idempotencyKey").asString())
                 .claim("decision","APPROVE").claim("decision_version",1).claim("evidence_ref","workflow:real-event")
                 .issueTime(java.util.Date.from(clock.instant())).expirationTime(java.util.Date.from(clock.instant().plusSeconds(120))).build();
             var attacker=new com.nimbusds.jose.jwk.gen.RSAKeyGenerator(2048).keyID("receipt-key").generate();
@@ -3002,6 +3010,102 @@ class FoundationTest {
         return jdbc.queryForObject("SELECT status FROM tc_refund_callback WHERE tenant_id=? AND callback_no=?",String.class,tenant,number);
     }
 
+    @Autowired com.lrj.trade.refund.RefundWorkflowService workflows;
+
+    @Test void workflowRetriesFrozenSignedCommandAndRejectsStaleAck() throws Exception {
+        Fixture f=paymentFixture(1); long tenant=f.actor().tenantId();
+        var order=paidRefundOrder(f,"workflow",1);
+        var refund=requestRefund(f,order,"apply",40);
+        assertEquals(refund,requestRefund(f,order,"apply",40));
+        refundPolicies.configure(f.actor(),"change-policy","CNY",100,0);
+        assertEquals(RefundWorkflowService.Outcome.IDLE,workflows.dispatch(tenant+100000,start->fail()));
+        var serializer=new org.apache.kafka.common.serialization.StringSerializer();
+        var mock=new org.apache.kafka.clients.producer.MockProducer<String,String>(true,null,serializer,serializer);
+        byte[] secret=new byte[32]; new java.security.SecureRandom().nextBytes(secret);
+        var key=RefundWorkflowPublisher.signingKey(Base64.getUrlEncoder().encodeToString(secret));
+        try(var publisher=new RefundWorkflowPublisher(mock,key)) {
+            assertEquals(RefundWorkflowService.Outcome.RETRY,workflows.dispatch(tenant,start->{
+                publisher.publish(start);
+                throw new IllegalStateException("模拟确认丢失");
+            }));
+            assertEquals(RefundWorkflowService.Outcome.IDLE,workflows.dispatch(tenant,start->fail()));
+            Instant later=clock.instant().plusSeconds(6);
+            when(clock.instant()).thenReturn(later);
+            assertEquals(RefundWorkflowService.Outcome.STALE,workflows.dispatch(tenant,start->{
+                var ack=publisher.publish(start);
+                assertEquals(RefundWorkflowService.Outcome.IDLE,workflows.dispatch(tenant,ignored->fail()));
+                when(clock.instant()).thenReturn(later.plusSeconds(31));
+                assertEquals(RefundWorkflowService.Outcome.SENT,workflows.dispatch(tenant,publisher::publish));
+                return ack;
+            }));
+            assertEquals(RefundWorkflowService.Outcome.IDLE,workflows.dispatch(tenant,start->fail()));
+            assertEquals(3,mock.history().size());
+            var first=mock.history().getFirst();
+            var mac=javax.crypto.Mac.getInstance("HmacSHA256");mac.init(key);
+            for(var record:mock.history()) {
+                assertEquals("workflow.command.start.v1",record.topic());
+                assertEquals(refund.refundNo(),record.key());
+                assertEquals(first.value(),record.value());
+                assertArrayEquals(mac.doFinal(record.value().getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                    Base64.getUrlDecoder().decode(record.headers().lastHeader("workflow-signature-v1").value()));
+            }
+            var envelope=tools.jackson.databind.json.JsonMapper.builder().build().readTree(first.value());
+            assertEquals(Long.toString(tenant),envelope.get("tenantId").asString());
+            var command=envelope.get("payload");
+            assertEquals("tradeRefundReview",command.get("processDefinitionKey").asString());
+            assertEquals(refund.approvalRef(),command.get("idempotencyKey").asString());
+            var variables=command.get("variables");
+            assertEquals(40,variables.get("amount").asLong());
+            assertEquals(0,variables.get("policyVersion").asLong());
+            assertEquals(f.actor().key(),variables.get("applicantKey").asString());
+            assertFalse(first.value().contains("测试退款"));
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_refund_workflow WHERE tenant_id=? AND status='SENT' AND broker_offset=2",tenant));
+            assertEquals("WAIT_APPROVAL",prepareRefund(f,refund).action());
+            assertApplicationAmounts(f,40,0);
+        }
+    }
+
+    @Test void workflowSkipsClosedOrExpiredAndQuarantinesDamagedPayload() {
+        Fixture f=paymentFixture(1); long tenant=f.actor().tenantId();var order=paidRefundOrder(f,"skip",1);
+        var rejected=requestRefund(f,order,"reject",40);
+        approveRefund(f,rejected,false,1);
+        assertEquals(RefundWorkflowService.Outcome.SKIPPED,workflows.dispatch(tenant,start->fail()));
+        requestRefund(f,order,"damaged",40);
+        jdbc.update("UPDATE tc_refund_workflow SET payload='{}' WHERE tenant_id=? AND status='PENDING'",tenant);
+        assertEquals(RefundWorkflowService.Outcome.REVIEW,workflows.dispatch(tenant,start->fail()));
+        var expired=requestRefund(f,order,"expire",60);
+        when(clock.instant()).thenReturn(expired.createdAt().plusSeconds(86400));
+        assertEquals(RefundWorkflowService.Outcome.SKIPPED,workflows.dispatch(tenant,start->fail()));
+        assertCode("REFUND_APPROVAL_INVALID",()->approveRefund(f,expired,true,1));
+        assertApplicationAmounts(f,100,0);
+        new TransactionTemplate(transactions).executeWithoutResult(s->refunds.expireApproval(tenant,expired.refundNo()));
+        assertApplicationAmounts(f,40,0);
+    }
+
+    @Test void approvedPartialRefundUnknownRetainsBothBudgetsAndOriginalRoute() {
+        Fixture f=paymentFixture(88);var order=paidRefundOrder(f,"e05",88);
+        var one=requestRefund(f,order,"first",2000);
+        approveRefund(f,one,true,1);
+        var first=prepareRefund(f,one);
+        completeRefund(f,one,"first-provider");
+        var two=requestRefund(f,order,"second",3000);
+        approveRefund(f,two,true,1);
+        var submitted=prepareRefund(f,two);
+        assertEquals(first.providerTransactionNo(),submitted.providerTransactionNo());
+        assertNotEquals(first.merchantRefundNo(),submitted.merchantRefundNo());
+        var query=prepareRefund(f,two);
+        assertEquals("QUERY",query.action());
+        assertEquals(submitted.merchantRefundNo(),query.merchantRefundNo());
+        assertCode("REFUND_AMOUNT_EXCEEDED",()->requestRefund(f,order,"excess",4000));
+        assertApplicationAmounts(f,3000,2000);
+        completeRefund(f,two,"second-provider");
+        completeRefund(f,two,"second-provider");
+        assertApplicationAmounts(f,0,5000);
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=? AND entry_type='REFUND'",f.actor().tenantId()));
+        assertEquals("PENDING_APPROVAL",requestRefund(f,order,"remaining",3800).status());
+        assertApplicationAmounts(f,3800,5000);
+    }
+
     @Test void refundApplicationFreezesComponentsAndDefaultsToApproval() {
         Fixture f=paymentFixture(1); var order=paidRefundOrder(f,"application",1);
         var refund=requestRefund(f,order,"request",40);
@@ -3141,6 +3245,7 @@ class FoundationTest {
         assertThrows(IllegalStateException.class,()->new TransactionTemplate(transactions).execute(s->{
             requestRefund(f,order,"rollback",100); throw new IllegalStateException("下游失败，退款全部回滚");
         }));
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_refund_workflow WHERE tenant_id=?",f.actor().tenantId()));
         assertApplicationAmounts(f,0,0); assertEquals(version,orders.read(f.actor(),order.orderNo()).version());
         assertEquals(0,count("SELECT COUNT(*) FROM tc_refund WHERE tenant_id=?",f.actor().tenantId()));
         assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_refund_hold WHERE tenant_id=?",f.actor().tenantId()));

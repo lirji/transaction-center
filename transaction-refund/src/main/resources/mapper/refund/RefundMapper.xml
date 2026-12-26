@@ -113,11 +113,31 @@
   <!-- 成功原子转移组件预占到累计已退。 -->
   <update id="confirmBudget">UPDATE tc_refund_component_budget SET reserved_amount=reserved_amount-#{amount},refunded_amount=refunded_amount+#{amount},updated_at=#{now} WHERE tenant_id=#{tenant} AND order_id=#{order} AND component_key=#{key} AND reserved_amount &gt;= #{amount}</update>
   <!-- 仅待审批且版本匹配可受理唯一决定，不允许覆盖已执行申请。 -->
-  <update id="decide">UPDATE tc_refund SET status=#{status},approval_decision_version=#{decisionVersion},approval_actor_key=#{actor},approval_decision=#{decision},approval_evidence=#{evidence},updated_at=#{now},version=version+1 WHERE tenant_id=#{tenant} AND refund_no=#{number} AND version=#{version} AND status='PENDING_APPROVAL'</update>
+  <update id="decide">UPDATE tc_refund SET status=#{status},approval_decision_version=#{decisionVersion},approval_actor_key=#{actor},approval_decision=#{decision},approval_evidence=#{evidence},updated_at=#{now},version=version+1 WHERE tenant_id=#{tenant} AND refund_no=#{number} AND version=#{version} AND status='PENDING_APPROVAL' AND approval_deadline &gt; #{now}</update>
   <!-- 只有免审或已批准的就绪申请可获得本地派发屏障。 -->
   <update id="markSubmitted">UPDATE tc_refund SET status='SUBMITTED',updated_at=#{now},version=version+1 WHERE tenant_id=#{tenant} AND refund_no=#{number} AND version=#{version} AND status='READY'</update>
   <!-- 实际成功当前读裁决，必须和资金账本及组件余额一起提交。 -->
   <update id="markSucceeded">UPDATE tc_refund SET status='SUCCEEDED',provider_refund_no=#{provider},updated_at=#{now},version=version+1 WHERE tenant_id=#{tenant} AND refund_no=#{number} AND version=#{version} AND status='SUBMITTED'</update>
   <!-- 可靠不可再成功结果才允许结束已派发申请并释放额度。 -->
   <update id="markFailed">UPDATE tc_refund SET status='FAILED',updated_at=#{now},version=version+1 WHERE tenant_id=#{tenant} AND refund_no=#{number} AND version=#{version} AND status='SUBMITTED'</update>
+  <insert id="enqueueWorkflow">
+    INSERT INTO tc_refund_workflow(tenant_id,refund_no,event_id,payload,payload_hash,status,available_at,updated_at)
+    VALUES(#{tenant},#{start.refundNo},#{start.eventId},#{start.payload},#{start.payloadHash},'PENDING',#{now},#{now})
+  </insert>
+  <select id="nextWorkflow" resultType="com.lrj.trade.refund.model.WorkflowStart" useCache="false">
+    SELECT refund_no AS refundNo,event_id AS eventId,payload,payload_hash AS payloadHash,attempts
+    FROM tc_refund_workflow WHERE tenant_id=#{tenant} AND status='PENDING' AND available_at &lt;= #{now}
+    ORDER BY available_at,refund_no LIMIT 1 FOR UPDATE SKIP LOCKED
+  </select>
+  <update id="leaseWorkflow">
+    UPDATE tc_refund_workflow SET attempts=attempts+1,available_at=TIMESTAMPADD(SECOND,30,#{now}),updated_at=#{now}
+    WHERE tenant_id=#{tenant} AND refund_no=#{start.refundNo} AND status='PENDING'
+      AND attempts=#{start.attempts} AND available_at &lt;= #{now}
+  </update>
+  <update id="finishWorkflow">
+    UPDATE tc_refund_workflow SET status=#{status},updated_at=#{now},available_at=#{next},
+      broker_partition=#{partition,jdbcType=INTEGER},broker_offset=#{offset,jdbcType=BIGINT}
+    WHERE tenant_id=#{tenant} AND refund_no=#{start.refundNo} AND event_id=#{start.eventId}
+      AND status='PENDING' AND attempts=#{start.attempts}+1 AND available_at &gt; #{now}
+  </update>
 </mapper>

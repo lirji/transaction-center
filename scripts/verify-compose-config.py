@@ -79,8 +79,11 @@ def main():
                  for k, v in DEFAULTS.items()}
     risk = {'TRADE_PAYMENT_RISK_' + key: 'configuration-test' for key in
             ['ORIGIN', 'SOURCE', 'TOKEN', 'TENANT', 'TTL_SECONDS', 'ENABLED']}
-    roles = resolve({**overrides, **risk})['services']
-    for key, value in risk.items():
+    workflow = {'TRADE_REFUND_WORKFLOW_' + key: 'configuration-test' for key in
+                ['KEY', 'BOOTSTRAP', 'TENANT', 'ENABLED']}
+    assert default['trade-worker']['environment']['TRADE_REFUND_WORKFLOW_ENABLED'] == 'false'
+    roles = resolve({**overrides, **risk, **workflow})['services']
+    for key, value in {**risk, **workflow}.items():
         assert key not in roles['trade-api']['environment']
         assert roles['trade-worker']['environment'][key] == value
     assert default['trade-worker']['environment']['TRADE_PAYMENT_RISK_ENABLED'] == 'false'

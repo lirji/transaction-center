@@ -51,7 +51,7 @@ class RefundApprovalVerifierTest {
             assertEquals("VerifiedApprovalReceipt[REDACTED]",receipt.toString());
             assertFalse(f.verifier.verify(f.caller,f.token(f.key,Map.of("decision","REJECT"))).approve());
             for(var mutation:List.<Map<String,Object>>of(
-                Map.of("iss","https://attacker.test"),Map.of("aud","transaction-center"),Map.of("sub","other-service"),
+                Map.of("iss","https://attacker.test"),Map.of("aud","transaction-center"),Map.of("aud",List.of("transaction-refund-approval","transaction-center")),Map.of("sub","other-service"),
                 Map.of("tenant_id","8"),Map.of("approver_issuer","https://attacker.test"),Map.of("approver_subject","workflow-service"),
                 Map.of("decision","SUCCESS"),Map.of("decision_version",1.5),Map.of("decision_version",0),
                 Map.of("decision_version","1"),Map.of("schema_version",2),Map.of("receipt_kind","PAYMENT"),
