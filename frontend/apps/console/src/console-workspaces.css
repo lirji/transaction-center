@@ -499,3 +499,12 @@
 .table-scroll-managed a[href] { scroll-margin-block: calc(var(--topbar-height) + 10px) 16px; }
 .table-scroll-managed a[href]:focus { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
 .record-list > li:focus-within { box-shadow: inset 3px 0 var(--accent); }
+
+.draft-notice {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2);
+  background: var(--surface); color: var(--ink-800); font-size: var(--font-size-table);
+  padding: 8px 12px; border-inline-start: 3px solid var(--accent); border-radius: var(--radius-sm);
+}
+.draft-notice strong { margin-inline-end: auto; }
+.modal-confirm .danger-confirm > .modal-actions:only-child { border-top: 0; padding-top: 0; }
+.modal-confirm > header p { text-wrap: pretty; }

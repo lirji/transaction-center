@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter } from 'react-router-dom'
+import { createBrowserRouter, RouterProvider } from 'react-router-dom'
 import App from './App'
 import { AuthProvider } from './shared/auth/AuthContext'
 import { ErrorBoundary } from './components/ErrorBoundary'
@@ -22,18 +22,23 @@ const queryClient = new QueryClient({
   },
 })
 
+const router = createBrowserRouter([{
+  path: '*',
+  errorElement: <div className="auth-error" role="alert">
+    <h1>页面暂时不可用</h1>
+    <button className="button primary" type="button" onClick={() => window.location.reload()}>刷新页面</button>
+  </div>,
+  element: runtimeConfigError
+    ? <div className="auth-error" role="alert"><h1>无法启动交易中枢</h1><p>{runtimeConfigError.message}</p></div>
+    : <AuthProvider><App /></AuthProvider>,
+}])
+
 const root = document.getElementById('root')!
 createRoot(root).render(
   <StrictMode>
     <ErrorBoundary>
       <QueryClientProvider client={queryClient}>
-        <BrowserRouter>
-          {runtimeConfigError ? (
-            <div className="auth-error" role="alert"><h1>无法启动交易中枢</h1><p>{runtimeConfigError.message}</p></div>
-          ) : (
-            <AuthProvider><App /></AuthProvider>
-          )}
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </ErrorBoundary>
   </StrictMode>,

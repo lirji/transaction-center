@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { useAuth } from '../../shared/auth/useAuth'
 import { focusWorkSection } from '../../shared/ui/listScroll'
 import { WorkSections } from '../../components/WorkspaceNavigation'
@@ -78,9 +79,15 @@ export function InventoryPage() {
       : Promise.reject(new Error('请先选择仓库和 SKU')),
     enabled: Boolean(ledgerSelection),
   }, { path: 'numbered-pages/inventory-ledger', schema: ledgerEntrySchema, after: ledgerAfter, page: ledgerPage, pageSize: ledgerSize, filters: ledgerSelection }, pageItems)
+  useDraftGuard('仓库资料', Boolean(warehouseNo || warehouseName))
+  const count = useDraftGuard('盘点调整', Boolean(delta || reason))
   const createWh = useMutation({
     mutationFn: api.createWarehouse,
-    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ['warehouses'] }) },
+    onSuccess: async () => {
+      setWarehouseNo('')
+      setWarehouseName('')
+      await queryClient.invalidateQueries({ queryKey: ['warehouses'] })
+    },
   })
   const adjust = useMutation({
     mutationFn: (body: Parameters<typeof api.adjustInventory>[0]) => api.adjustInventory(body, { tenantId, subject }),
@@ -155,21 +162,22 @@ export function InventoryPage() {
     focusWorkSection('inventory-ledger')
   }
 
-  function changeTarget(warehouseId: string, skuId: string) {
-    if ((adjWarehouse && adjWarehouse !== warehouseId) || (adjSku.trim() && adjSku.trim() !== skuId.trim())) {
-      setDelta('')
-      setReason('')
-      adjust.reset()
+  function changeTarget(warehouseId: string, skuId: string, focus = false) {
+    const switching = (adjWarehouse && adjWarehouse !== warehouseId) || (adjSku.trim() && adjSku.trim() !== skuId.trim())
+    function activate() {
+      if (switching) {
+        setDelta('')
+        setReason('')
+        adjust.reset()
+      }
+      setFormError('')
+      setReasonError('')
+      setAdjWarehouse(warehouseId)
+      setAdjSku(skuId)
+      if (focus) focusWorkSection('inventory-adjustment')
     }
-    setFormError('')
-    setReasonError('')
-    setAdjWarehouse(warehouseId)
-    setAdjSku(skuId)
-  }
-
-  function prepareAdjustment(warehouseId: string, skuId: string) {
-    changeTarget(warehouseId, skuId)
-    focusWorkSection('inventory-adjustment')
+    if (switching) count.request(activate, '更换仓库或 SKU 会清空当前调整数量和原因，不会修改库存。')
+    else activate()
   }
 
   function clearFilters() {
@@ -232,7 +240,7 @@ export function InventoryPage() {
                         <td className="numeric-cell">{formatInteger(row.stockTotal)}</td>
                         <td className="row-action-cell">
                           <Button tone="ghost" onClick={() => viewLedger(row.warehouseId, row.skuId)}>查看流水</Button>
-                          <Button tone="ghost" onClick={() => prepareAdjustment(row.warehouseId, row.skuId)}>盘点调整</Button>
+                          <Button tone="ghost" onClick={() => changeTarget(row.warehouseId, row.skuId, true)}>盘点调整</Button>
                         </td>
                       </tr>
                     ))}
@@ -266,7 +274,8 @@ export function InventoryPage() {
             rows={warehouses.isSuccess ? warehouses.data : undefined} getCursor={(row) => row.id} />
         </Panel>
         <div className="registry-layout">
-          <Panel id="inventory-create" tabIndex={-1}>
+          {count.dialog}
+          <Panel id="inventory-create" inert={createWh.isPending} tabIndex={-1}>
             <h2>创建仓库</h2>
             <StackForm onSubmit={submitWarehouse} actions={<Button tone="primary" type="submit" loading={createWh.isPending}>创建</Button>}>
               <Field label="仓库编号"><input value={warehouseNo} onChange={(event) => setWarehouseNo(event.target.value)} required /></Field>

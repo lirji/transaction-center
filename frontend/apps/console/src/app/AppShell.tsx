@@ -1,3 +1,4 @@
+import { DraftBoundary } from '../components/DraftBoundary'
 import { TradeMark } from '../components/Identity'
 import { Toaster } from 'sonner'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
@@ -7,6 +8,10 @@ import { navigation, searchNavigation } from './navigation'
 import { useAuth } from '../shared/auth/useAuth'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { Button, Modal } from '../components/ui'
+
+export function GuardedAppShell() {
+  return <DraftBoundary><AppShell /></DraftBoundary>
+}
 
 export function AppShell() {
   const [collapsed, setCollapsed] = useState(() => {

@@ -6,7 +6,7 @@ import { TRADE_ADMIN, TRADE_ADMIN_JOBS_READ } from './shared/auth/auth-context'
 import { LoginPage } from './features/auth/LoginPage'
 import { AuthCallbackPage } from './features/auth/AuthCallbackPage'
 // 登录页和收银台不需要加载后台表格、浮层及导航组件。
-const AppShell = lazy(() => import('./app/AppShell').then(module => ({ default: module.AppShell })))
+const AppShell = lazy(() => import('./app/AppShell').then(module => ({ default: module.GuardedAppShell })))
 const RequireScope = lazy(() => import('./app/RequireScope').then(module => ({ default: module.RequireScope })))
 const CheckoutPage = lazy(() => import("./features/checkout/CheckoutPage"))
 const OverviewPage = lazy(() => import('./features/overview/OverviewPage').then((module) => ({ default: module.OverviewPage })))

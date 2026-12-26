@@ -84,6 +84,7 @@ export function Modal({ title, description, children, onClose, pending, variant 
     <dialog ref={card} className={`modal-card modal-${variant}`} aria-labelledby={id}
       aria-describedby={description ? `${id}-description` : undefined} aria-busy={pending || undefined}
       onCancel={(event) => {
+        event.stopPropagation()
         event.preventDefault()
         if (!pending) onClose()
       }}
@@ -423,6 +424,7 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  cancelLabel = '取消',
   tone = 'danger',
   pending,
   onConfirm,
@@ -432,6 +434,7 @@ export function ConfirmDialog({
   title: string
   description?: string
   confirmLabel: string
+  cancelLabel?: string
   tone?: 'primary' | 'danger'
   pending?: boolean
   onConfirm: () => void
@@ -443,7 +446,7 @@ export function ConfirmDialog({
       <div className="danger-confirm">
         {children}
         <div className="modal-actions">
-          <Button onClick={onClose} disabled={pending} data-initial-focus>取消</Button>
+          <Button onClick={onClose} disabled={pending} data-initial-focus>{cancelLabel}</Button>
           <Button tone={tone} onClick={onConfirm} loading={pending}>{pending ? '正在提交…' : confirmLabel}</Button>
         </div>
       </div>

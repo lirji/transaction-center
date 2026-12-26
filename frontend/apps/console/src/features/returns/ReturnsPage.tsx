@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { focusWorkSection } from '../../shared/ui/listScroll'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedPagePager } from '../../components/NumberedPager'
@@ -70,24 +71,36 @@ export function ReturnsPage() {
     enabled: Boolean(activeNo),
     retry: false,
   })
+  const [inspecting, setInspecting] = useState(false)
+  const inspection = useDraftGuard('验收信息', inspecting)
+  useDraftGuard('退货申请', canWrite && Boolean(orderItemId || warehouseId || quantity))
   const create = useMutation({
     mutationFn: api.createReturn,
     onSuccess: async (resource) => {
-      setLookup(resource.resourceNo)
-      setActiveNo(resource.resourceNo)
+      setOrderItemId('')
+      setWarehouseId('')
+      setQuantity('')
+      if (!inspecting) {
+        setLookup(resource.resourceNo)
+        setActiveNo(resource.resourceNo)
+      }
       await queryClient.invalidateQueries({ queryKey: ['return'] })
       await queryClient.invalidateQueries({ queryKey: ['admin-returns'] })
     },
   })
-  function selectReturn(returnNo: string) {
-    setLookup(returnNo)
-    setActiveNo(returnNo)
-    focusWorkSection('return-lookup')
+  function selectReturn(returnNo: string, focus = true) {
+    function activate() {
+      setLookup(returnNo)
+      setActiveNo(returnNo)
+      if (focus) focusWorkSection('return-lookup')
+    }
+    if (returnNo === activeNo) activate()
+    else inspection.request(activate, '切换退货单会清空当前验收结果、回库数量和凭证，不会提交验收。')
   }
 
   function submitLookup(event: FormEvent) {
     event.preventDefault()
-    setActiveNo(lookup.trim())
+    selectReturn(lookup.trim(), false)
   }
 
   function submitCreate(event: FormEvent) {
@@ -215,7 +228,7 @@ export function ReturnsPage() {
             </dl>
           ) : null}
         </Panel>
-        <Panel id="return-apply" tabIndex={-1}>
+        <Panel id="return-apply" inert={create.isPending} tabIndex={-1}>
           <h2>申请退货</h2>
           <StackForm onSubmit={submitCreate} actions={<Button tone="primary" type="submit" loading={create.isPending} disabled={!canWrite}>申请</Button>}>
             <Field label="订单明细 ID" error={formError}><input value={orderItemId} onChange={(event) => setOrderItemId(event.target.value)} required /></Field>
@@ -223,11 +236,12 @@ export function ReturnsPage() {
             <Field label="申请数量"><input value={quantity} onChange={(event) => setQuantity(event.target.value)} required /></Field>
           </StackForm>
         </Panel>
+        {inspection.dialog}
         <Panel id="return-inspect" tabIndex={-1}>
           <h2>验收</h2>
           {detail.data && !detail.isError
             ? <InspectionForm key={JSON.stringify([detail.data.returnNo, detail.data.version])}
-              row={detail.data} lookup={activeNo} canWrite={canWrite} />
+              row={detail.data} lookup={activeNo} canWrite={canWrite} onDirty={setInspecting} />
             : <p>选择一笔退货记录后填写验收结果。</p>}
         </Panel>
       </div>

@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { ReviewDrawer } from '../../components/ReviewDrawer'
 import { ProductImageEditor, ProductOperations, ProductThumbnail, PRODUCT_BATCH_LIMIT, type ProductSelection } from './ProductOperations'
 import { NumberedPagePager } from '../../components/NumberedPager'
@@ -58,15 +59,22 @@ export function ProductsPage() {
   const rowsOnPage = query.data ?? []
   const index = rowsOnPage.findIndex(row => row.productId === preview)
   const current = rowsOnPage[index]
+  const draft = useDraftGuard('商品草稿', createOpen && Boolean(productNo || name || skuNo || unitPrice || currency !== 'CNY'))
+  function clearDraft() {
+    setCreateOpen(false)
+    setProductNo('')
+    setName('')
+    setSkuNo('')
+    setUnitPrice('')
+    setCurrency('CNY')
+  }
+  function closeCreate() { draft.request(clearDraft) }
+
   const create = useMutation({
     mutationFn: api.createProduct,
     onSuccess: async () => {
-      setCreateOpen(false)
+      clearDraft()
       setAfter('0')
-      setProductNo('')
-      setName('')
-      setSkuNo('')
-      setUnitPrice('')
       await queryClient.invalidateQueries({ queryKey: ['products'] })
     },
   })
@@ -190,9 +198,10 @@ export function ProductsPage() {
           result={query.isSuccess ? { items: query.data, nextAfter: query.data.at(-1)?.productId ?? null, hasMore: query.data.length === pageSize } : undefined} />
       </Panel>
       {imageProduct && <ProductImageEditor product={imageProduct} close={() => setImageProduct(undefined)} />}
+      {draft.dialog}
       {createOpen && (
         <Modal title="创建商品草稿" description="填写商品信息和主 SKU。创建后可在商品详情维护规格并发布。"
-          pending={create.isPending} onClose={() => setCreateOpen(false)}>
+          pending={create.isPending} onClose={closeCreate}>
           <form className="modal-form-grid" onSubmit={submit}>
             <MutationBanner error={create.error} />
             <Field label="商品编号"><input data-initial-focus value={productNo} onChange={(event) => setProductNo(event.target.value)} maxLength={64} required /></Field>
@@ -203,7 +212,7 @@ export function ProductsPage() {
             </Field>
             <Field label="币种"><input value={currency} onChange={(event) => setCurrency(event.target.value)} maxLength={3} required /></Field>
             <footer className="modal-actions">
-              <Button onClick={() => setCreateOpen(false)} disabled={create.isPending}>取消</Button>
+              <Button onClick={closeCreate} disabled={create.isPending}>取消</Button>
               <Button tone="primary" type="submit" loading={create.isPending}>{create.isPending ? '正在创建…' : '创建'}</Button>
             </footer>
           </form>
