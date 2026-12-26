@@ -8,6 +8,8 @@
 
 [P5 第一批支付宝隔离实现与开关](ALIPAY_SANDBOX.md) 覆盖直连当面付。签约样本、真实联调和账单核对仍待完成。
 
+[P5 第二批微信 Native](WECHAT_NATIVE.md) 已接入本机回环模拟器。仅主动查退，真实商户、通知样本和财务签收仍待联调。
+
 ## 1. 通道矩阵
 
 | 能力 | ALIPAY_QR | WECHAT_NATIVE | SXF_QR |
