@@ -725,6 +725,54 @@ class FoundationTest {
         assertEquals(0,count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='admission.update'",f.actor().tenantId()));
         assertTrue(service.read(f.actor().tenantId()).orderEnabled());
     }
+    /** 停新增时保留历史收款、查单和原路退款，复开后重放冻结指令不能再次停新。 */
+    @Test void paymentRollbackDrillKeepsInFlightMoneyAndOriginalRefundRoute() throws Exception {
+        Fixture f=paymentFixture(5);
+        long tenant=f.actor().tenantId();
+        var order=factOrder(f,"drill-inflight");
+        var waiting=factOrder(f,"drill-new");
+        var payment=createPayment(f.actor(),"drill-pay",order.orderNo(),"TEST_A","return");
+        assertEquals("CREATE",paymentDispatch.prepare(tenant,payment.activeAttemptNo()).action());
+        String path="/api/v1/trade/admin/operations-reviews/CHANNEL/"+reconciliationChannel(f,"TEST_A");
+        jwt("drill-maker","trade.admin trade.channel.request",tenant);
+        jwt("drill-reviewer","trade.admin trade.channel.review",tenant);
+        String freeze=drillChannelChange(path,0,"FREEZE");
+        assertCode("CHANNEL_UNAVAILABLE",()->payments.create(f.actor(),"next",waiting.orderNo(),"TEST_A","return"));
+        assertEquals("QUERY",paymentDispatch.prepare(tenant,payment.activeAttemptNo()).action());
+        var receipt=receive(f,payment,"drill-provider",100,"CNY");
+        assertEquals(receipt,receive(f,payment,"drill-provider",100,"CNY"));
+        var refund=requestRefund(f,order,"drill-refund",40);
+        approveRefund(f,refund,true,1);
+        var original=prepareRefund(f,refund);
+        assertEquals("CREATE",original.action());
+        assertEquals("drill-provider",original.providerTransactionNo());
+        var query=prepareRefund(f,refund);
+        assertEquals("QUERY",query.action());
+        assertEquals(original.merchantRefundNo(),query.merchantRefundNo());
+        assertApplicationAmounts(f,40,0);
+        completeRefund(f,refund,"drill-refunded");
+        completeRefund(f,refund,"drill-refunded");
+        assertApplicationAmounts(f,0,40);
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+        assertEquals(60,count("SELECT SUM(IF(entry_type='RECEIPT',amount,-CAST(amount AS SIGNED))) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-paid.v1'",tenant));
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.refund-succeeded.v1'",tenant));
+        drillChannelChange(path,1,"REOPEN");
+        assertEquals(freeze,drillChannelChange(path,0,"FREEZE"));
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_operation_audit WHERE tenant_id=? AND action='operations.decide'",tenant));
+        assertNotNull(payments.create(f.actor(),"next",waiting.orderNo(),"TEST_A","return").activeAttemptNo());
+        assertConservation(f);
+    }
+
+    private String drillChannelChange(String path,long version,String action) throws Exception {
+        var submitted=reviewHttp(path,"drill-maker",version,"\"action\":\""+action+"\",\"ticket\":\"DRILL-1\"","submit-"+version);
+        assertEquals(200,submitted.statusCode(),submitted.body());
+        var number=tools.jackson.databind.json.JsonMapper.builder().build().readTree(submitted.body()).path("reviewNo").asString();
+        var confirmed=reviewHttp(path,"drill-reviewer",version,"\"action\":\"APPROVED\",\"reviewNo\":\""+number+"\"","decide-"+version);
+        assertEquals(200,confirmed.statusCode(),confirmed.body());
+        return number;
+    }
+
     @Test void operationsReviewsEnforceSeparationAndAtomicFreeze() throws Exception {
         var json=tools.jackson.databind.json.JsonMapper.builder().build();
         var f=paymentFixture(5);
