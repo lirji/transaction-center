@@ -5,6 +5,11 @@ import org.apache.ibatis.annotations.*;
 /** 固定receipt到case锁顺序，正文冲突只拒绝，不覆盖已受理证据。 */
 @Mapper
 public interface ReconciliationCaseMapper {
+    /** 同一差异系列先占唯一键，避免首报并发各自形成独立起点。 */
+    void serializeSeries(@Param("tenant") long tenant,@Param("key") String key);
+    /** 复用历史案件索引，当前读最新案件，包括升级前的旧记录。 */
+    List<String> latest(@Param("tenant") long tenant,@Param("source") String source,
+                        @Param("report") ReconciliationCaseService.Report report);
     /** 先占来源唯一键避免查空间隙锁升级。 */
     void receipt(@Param("tenant") long tenant,@Param("source") String source,@Param("event") String event,@Param("hash") String hash);
     /** 当前读核永久来源键内容。 */

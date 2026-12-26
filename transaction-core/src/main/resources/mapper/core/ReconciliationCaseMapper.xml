@@ -24,4 +24,15 @@
    SELECT id,case_no,source_id,channel_id,statement_date,external_line_key,revision,difference_type,reference_type,business_ref,evidence_hash,evidence_ref,prior_case_no,content_hash,status,version,created_at,business_no <include refid="pageScope"/>
    ORDER BY id LIMIT #{limit} OFFSET #{offset}
  </select>
+ <insert id="serializeSeries">
+   INSERT INTO tc_reconciliation_series(tenant_id,series_key) VALUES(#{tenant},#{key})
+   ON DUPLICATE KEY UPDATE series_key=tc_reconciliation_series.series_key
+ </insert>
+ <select id="latest" resultType="string" useCache="false">
+   SELECT case_no FROM tc_reconciliation_case
+   WHERE tenant_id=#{tenant} AND source_id=#{source} AND channel_id=#{report.channelId}
+     AND statement_date=#{report.statementDate} AND external_line_key=#{report.externalLineKey}
+     AND difference_type=#{report.differenceType}
+   ORDER BY revision DESC LIMIT 1 FOR UPDATE
+ </select>
 </mapper>

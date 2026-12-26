@@ -6095,6 +6095,10 @@
                 "schema": {
                   "type": "object",
                   "required": [
+                    "tenantId",
+                    "channelCode",
+                    "bindingHash",
+                    "after",
                     "coverage",
                     "channelId",
                     "upper",
@@ -6105,6 +6109,21 @@
                     "facts"
                   ],
                   "properties": {
+                    "tenantId": {
+                      "type": "string"
+                    },
+                    "channelCode": {
+                      "type": "string"
+                    },
+                    "bindingHash": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$",
+                      "description": "原渠道商户绑定摘要，冻结渠道不改变摘要"
+                    },
+                    "after": {
+                      "type": "string",
+                      "description": "本页输入游标，首轮从 0 开始"
+                    },
                     "coverage": {
                       "type": "string",
                       "const": "BOUNDED_SCAN"

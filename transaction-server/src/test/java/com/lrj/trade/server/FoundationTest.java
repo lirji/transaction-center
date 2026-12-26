@@ -890,11 +890,33 @@ class FoundationTest {
         assertCode("NOT_FOUND",()->service.accept(new Actor(tenant+10000,"https://identity.test","recon"),"recon-platform",original));
         assertEquals(1,count("SELECT COUNT(*) FROM tc_reconciliation_report_receipt WHERE tenant_id=?",tenant));
     }
+    @Test void reconciliationConcurrentCorrectionsCannotForkAndOriginalReplayStaysStable() throws Exception {
+        Fixture f=paymentFixture(1);
+        var service=application.getBean(ReconciliationCaseService.class);
+        var root=service.accept(f.actor(),"recon-platform",caseReport(f,"root",0,null,null,null));
+        var sequence=new AtomicLong();
+        var results=parallel(10,()->{
+            long revision=sequence.incrementAndGet();
+            try {
+                service.accept(f.actor(),"recon-platform",caseReport(f,"rev-"+revision,revision,root.caseNo(),null,null));
+                return true;
+            } catch(TradeException conflict) {
+                assertEquals("RECONCILIATION_CASE_CONFLICT",conflict.code());
+                return false;
+            }
+        });
+        assertEquals(1,results.stream().filter(Boolean::booleanValue).count());
+        assertEquals(root.caseNo(),service.accept(f.actor(),"recon-platform",caseReport(f,"resend",0,null,null,null)).caseNo());
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_reconciliation_case WHERE tenant_id=?",f.actor().tenantId()));
+        assertEquals(3,count("SELECT COUNT(*) FROM tc_reconciliation_report_receipt WHERE tenant_id=?",f.actor().tenantId()));
+    }
     @Test void reconciliationCaseRevisionChainAndAuditRollbackAreAtomic() {
         Fixture f=paymentFixture(1);long tenant=f.actor().tenantId();var service=application.getBean(ReconciliationCaseService.class);
         var first=service.accept(f.actor(),"recon-platform",caseReport(f,"first",0,null,null,null));
         var second=service.accept(f.actor(),"recon-platform",caseReport(f,"second",1,first.caseNo(),null,null));assertNotEquals(first.caseNo(),second.caseNo());
         assertCode("RECONCILIATION_CASE_CONFLICT",()->service.accept(f.actor(),"recon-platform",caseReport(f,"bad-prior",1,second.caseNo(),null,null)));
+        assertCode("RECONCILIATION_CASE_CONFLICT",()->service.accept(f.actor(),"recon-platform",caseReport(f,"fork",3,first.caseNo(),null,null)));
+        assertCode("RECONCILIATION_CASE_CONFLICT",()->service.accept(f.actor(),"recon-platform",caseReport(f,"missing",2,null,null,null)));
         var auditTarget=org.springframework.test.util.AopTestUtils.<AuditWriter>getUltimateTargetObject(auditWriter);
         doThrow(new IllegalStateException("audit unavailable")).when(auditTarget).append(any(),eq("reconciliation.report"),anyString(),anyString(),anyString(),anyLong(),anyLong());
         try {assertThrows(IllegalStateException.class,()->service.accept(f.actor(),"recon-platform",caseReport(f,"rollback",2,second.caseNo(),null,null)));}
@@ -939,6 +961,9 @@ class FoundationTest {
         reserveRefund(f,extra,"part2",30);confirmRefund(f,"part2","refund-part2",30,refundAt.plusSeconds(1));
         long tenant=f.actor().tenantId(),channel=reconciliationChannel(f,"TEST_A");
         var result=application.getBean(ReconciliationFactsPort.class).scan(tenant,channel,0,null,100);
+        assertEquals(Long.toString(tenant),result.tenantId());
+        assertEquals("0",result.after());assertEquals("TEST_A",result.channelCode());
+        assertEquals(Checks.hash("reconciliation-binding-v1",tenant,channel,"TEST_A","sandbox-"+tenant+"-TEST_A"),result.bindingHash());
         assertEquals(4,result.facts().size());assertFalse(result.hasMore());assertEquals(4,result.scannedCount());
         assertEquals(Set.of("NORMAL","EXCESS"),result.facts().stream().map(ReconciliationFactsPort.Fact::disposition).collect(java.util.stream.Collectors.toSet()));
         var refunds=result.facts().stream().filter(row->row.direction().equals("REFUND")).toList();

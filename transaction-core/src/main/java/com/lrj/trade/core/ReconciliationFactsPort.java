@@ -11,7 +11,8 @@ public interface ReconciliationFactsPort {
         String providerRefundNo,Instant providerOccurredAt,Instant confirmedAt) {}
     /** 游标跟随已扫描候选而非匹配结果；ID字符串避免JSON整数精度丢失。 */
     record Page(String coverage,String channelId,String upper,String nextCursor,boolean hasMore,
-        int scannedCount,Instant observedAt,List<Fact> facts) {
+        int scannedCount,Instant observedAt,List<Fact> facts,
+        String tenantId,String channelCode,String bindingHash,String after) {
         /** 防止调用者改变一次查询产生的事实集合。 */
         public Page { facts=List.copyOf(facts); }
     }

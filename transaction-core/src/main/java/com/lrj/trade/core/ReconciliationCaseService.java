@@ -28,7 +28,7 @@ public class ReconciliationCaseService {
     /** 来源凭证与差异审计共享数据库事务，无外部网络调用。 */
     public ReconciliationCaseService(ReconciliationCaseMapper mapper,ReconciliationOwnershipPort ownership,AuditWriter audit,Clock clock) {this.mapper=mapper;this.ownership=ownership;this.audit=audit;this.clock=clock;}
     /** 来源由可信入口配置传入；新传输事件可指向同一不可变业务内容。 */
-    @Transactional(timeout=10)
+    @Transactional(timeout=10,isolation=Isolation.READ_COMMITTED)
     public Result accept(Actor actor,String source,Report report) {
         Checks.text(source,64);validate(report);
         String content=Checks.hash(source,report.channelId(),report.statementDate(),report.externalLineKey(),report.revision(),report.differenceType(),report.referenceType(),report.businessRef(),report.evidenceHash(),report.evidenceRef(),report.priorCaseNo());
@@ -37,12 +37,15 @@ public class ReconciliationCaseService {
         if(!receipt.requestHash().equals(request)) throw new TradeException("IDEMPOTENCY_CONFLICT","来源事件已绑定其他差异报告");
         if(receipt.caseNo()!=null) return new Result(receipt.caseNo(),"OPEN",receipt.acceptedAt());
         ownership.require(tenant,report.channelId(),report.referenceType(),report.businessRef());
+        mapper.serializeSeries(tenant,Checks.hash(source,report.channelId(),report.statementDate(),
+            report.externalLineKey(),report.differenceType()));
         if(report.priorCaseNo()!=null) {
             var prior=mapper.find(tenant,report.priorCaseNo());
             if(prior.size()!=1 || !prior.getFirst().sourceId().equals(source) || prior.getFirst().channelId()!=report.channelId()
                 || !prior.getFirst().statementDate().equals(report.statementDate()) || !prior.getFirst().externalLineKey().equals(report.externalLineKey()) || prior.getFirst().revision()>=report.revision())
                 throw new TradeException("RECONCILIATION_CASE_CONFLICT","更正关联不属于同一账单行的较早版本");
         }
+        var latest=mapper.latest(tenant,source,report).stream().findFirst().orElse(null);
         String number=UUID.randomUUID().toString();
         Instant createdAt=clock.instant().truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
         ReconciliationCase current=null;
@@ -55,6 +58,9 @@ public class ReconciliationCaseService {
         }
         if(current==null) throw new TradeException("RECONCILIATION_CASE_CONFLICT","无法建立差异编号");
         if(!current.contentHash().equals(content)) throw new TradeException("RECONCILIATION_CASE_CONFLICT","账单差异业务键已有不同证据");
+        // 首报可来自任意文件版本。已有同类差异必须接续最新案件，原内容换传输号重放仍复用旧凭据。
+        if(number.equals(current.caseNo()) && latest!=null && !latest.equals(report.priorCaseNo()))
+            throw new TradeException("RECONCILIATION_CASE_CONFLICT","更正必须关联该账单行同类差异的最新案件");
         audit.append(actor,"reconciliation.report","RECONCILIATION_CASE",current.caseNo(),"可信差异报告受理",current.version(),current.version());
         if(mapper.finish(tenant,receipt.id(),current.caseNo())!=1) throw new TradeException("STATE_CONFLICT","来源回执已变化");
         var result=mapper.lockReceipt(tenant,source,report.eventId()).getFirst();return new Result(result.caseNo(),"OPEN",result.acceptedAt());

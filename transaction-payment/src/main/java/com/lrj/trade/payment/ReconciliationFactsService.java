@@ -26,7 +26,8 @@ public class ReconciliationFactsService implements ReconciliationFactsPort {
         if(after<0 || upper!=null && (upper<0 || after>upper) || scanLimit<1 || scanLimit>100)
             throw new TradeException("INVALID_ARGUMENT","资金导出游标或扫描容量无效");
         return tx.execute(status->{
-            if(channels.findById(tenant,channelId).size()!=1) throw new TradeException("NOT_FOUND","渠道绑定不存在");
+            var bindings=channels.findById(tenant,channelId);
+            if(bindings.size()!=1) throw new TradeException("NOT_FOUND","渠道绑定不存在");
             Long max=upper==null?mapper.upper(tenant):upper;long bound=max==null?0:max;
             if(after>bound) throw new TradeException("INVALID_ARGUMENT","资金导出游标超过上界");
             var candidates=mapper.candidates(tenant,after,bound,scanLimit+1);
@@ -34,7 +35,12 @@ public class ReconciliationFactsService implements ReconciliationFactsPort {
             var ids=more?candidates.subList(0,scanLimit):candidates;
             long cursor=ids.isEmpty()?after:ids.getLast();
             List<Fact> facts=ids.isEmpty()?List.of():mapper.facts(tenant,channelId,ids);
-            return new Page("BOUNDED_SCAN",Long.toString(channelId),Long.toString(bound),Long.toString(cursor),more,ids.size(),clock.instant(),facts);
+            // 包括空页在内都绑定租户、原收款主体与输入游标，避免离线拼页跨商户或跳页。
+            var binding=bindings.getFirst();
+            String fingerprint=Checks.hash("reconciliation-binding-v1",tenant,channelId,
+                binding.channelCode(),binding.channelMerchantNo());
+            return new Page("BOUNDED_SCAN",Long.toString(channelId),Long.toString(bound),Long.toString(cursor),
+                more,ids.size(),clock.instant(),facts,Long.toString(tenant),binding.channelCode(),fingerprint,Long.toString(after));
         });
     }
 }
