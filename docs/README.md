@@ -1,5 +1,7 @@
 # 交易中心文档导航
 
+[P3 风控网关、跨任务出站许可与健康准入](PAYMENT_RISK_WORKER.md)
+
 [P2 买家收银台、通知验签与原号恢复](PAYMENT_CHECKOUT.md)
 
 [PaymentAttempt 实施与运维](COLA_STATE_MACHINE_IMPLEMENTATION.md) · [自动生成的矩阵与状态图](COLA_STATE_MACHINE_FLOW.md) · [P0/P1 测试与复审](COLA_STATE_MACHINE_TEST.md)

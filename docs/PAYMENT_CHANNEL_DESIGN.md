@@ -1,5 +1,7 @@
 # 支付与退款渠道适配设计
 
+[P3 出站许可与接管](PAYMENT_RISK_WORKER.md) 已落地 CLOSE_RETRYABLE 双重校验。后续各渠道须分别认证安全补建和安全重关，默认均关闭。
+
 [原方案和官方资料](COLA_PAYMENT_INTEGRATION.md#4-渠道合同) · [数据与接口](PAYMENT_DATA_AND_API_DESIGN.md) · [实施计划](PAYMENT_IMPLEMENTATION_PLAN.md) · 基线 a4381c7 · 待实施
 
 首期人民币、单收款主体、用户扫码。下表是候选产品的接线方案，不代表已有签约、沙箱或生产资格。随行付未取得签约协议，禁用真实出站。
