@@ -49,11 +49,14 @@ public interface InventoryMapper {
     /** 锁定预占事实，防止确认与释放同时生效。 */
     List<Reservation> lockReservation(@Param("tenant") long tenant, @Param("reservationKey") String reservationKey);
 
+    /** 按唯一键批量锁定预占事实，防止确认与释放同时生效。 */
+    List<Reservation> lockReservations(@Param("tenant") long tenant, @Param("keys") List<String> keys);
+
     /** 原子转移预占数量，必须满足预占余额下限。 */
     int settleReservedBalance(@Param("availableDelta") long availableDelta, @Param("reservedDelta") long reservedDelta, @Param("soldDelta") long soldDelta, @Param("tenant") long tenant, @Param("warehouseId") long warehouseId, @Param("skuId") long skuId, @Param("minimumReserved") long minimumReserved);
 
     /** 持有预占锁时更新终态，不独立判断支付或关单事实。 */
-    int updateReservationStatus(@Param("status") String status, @Param("tenant") long tenant, @Param("reservationId") String reservationId);
+    int updateReservationStatus(@Param("status") String status, @Param("tenant") long tenant, @Param("ids") List<String> ids);
 
     /** 租户内有界分页库存余额。 */
     List<Balance> listBalances(@Param("tenant") long tenant, @Param("after") long after, @Param("limit") int limit);
