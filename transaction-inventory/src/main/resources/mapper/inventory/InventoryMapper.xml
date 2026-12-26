@@ -5,6 +5,7 @@
   <resultMap id="Reservation" type="com.lrj.trade.inventory.model.Reservation" autoMapping="false">
     <constructor>
       <arg column="id" javaType="java.lang.String"/>
+      <arg column="reservation_key" javaType="java.lang.String"/>
       <arg column="warehouse" javaType="_long"/>
       <arg column="sku" javaType="_long"/>
       <arg column="quantity" javaType="_long"/>
@@ -101,7 +102,7 @@
     </foreach>
   </insert>
   <select id="insertedReservations" resultMap="Reservation" useCache="false">
-    SELECT id,warehouse_id AS warehouse,sku_id AS sku,quantity,status
+    SELECT id,reservation_key,warehouse_id AS warehouse,sku_id AS sku,quantity,status
     FROM tc_inventory_reservation WHERE tenant_id=#{tenant} AND reservation_key IN
     <foreach collection="lines" item="line" open="(" separator="," close=")">#{line.key}</foreach>
     ORDER BY sku_id
@@ -117,10 +118,19 @@
   <!-- 锁定预占事实，防止确认与释放同时生效。 -->
   <select id="lockReservation" resultMap="Reservation" useCache="false">
     <![CDATA[
-      SELECT id AS id,warehouse_id AS warehouse,sku_id AS sku,quantity AS quantity,status AS status
+      SELECT id AS id,reservation_key,warehouse_id AS warehouse,sku_id AS sku,quantity AS quantity,status AS status
       FROM tc_inventory_reservation
       WHERE tenant_id=#{tenant} AND reservation_key=#{reservationKey} FOR UPDATE
     ]]>
+  </select>
+
+  <!-- 按唯一键批量锁定预占事实，防止确认与释放同时生效。 -->
+  <select id="lockReservations" resultMap="Reservation" useCache="false">
+    SELECT id,reservation_key,warehouse_id AS warehouse,sku_id AS sku,quantity,status
+    FROM tc_inventory_reservation FORCE INDEX (uk_reservation)
+    WHERE tenant_id=#{tenant} AND reservation_key IN
+    <foreach collection="keys" item="key" open="(" separator="," close=")">#{key}</foreach>
+    ORDER BY reservation_key FOR UPDATE
   </select>
 
   <!-- 原子转移预占数量，必须满足预占余额下限。 -->
@@ -133,9 +143,10 @@
 
   <!-- 持有预占锁时更新终态，不独立判断支付或关单事实。 -->
   <update id="updateReservationStatus">
-    <![CDATA[
-      UPDATE tc_inventory_reservation SET status=#{status},version=version+1 WHERE tenant_id=#{tenant} AND id=#{reservationId} AND status='RESERVED'
-    ]]>
+    UPDATE tc_inventory_reservation FORCE INDEX (PRIMARY)
+    SET status=#{status},version=version+1
+    WHERE tenant_id=#{tenant} AND status='RESERVED' AND id IN
+    <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
   </update>
 
   <!-- 租户内有界分页库存余额。 -->

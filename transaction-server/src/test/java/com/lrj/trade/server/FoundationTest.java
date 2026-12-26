@@ -10,6 +10,9 @@ import com.lrj.trade.catalog.QuoteService;
 import com.lrj.trade.catalog.model.QuoteSelection;
 import com.lrj.trade.core.*;
 import com.lrj.trade.inventory.InventoryService;
+import com.lrj.trade.inventory.InventoryTradingPort.Allocation;
+import com.lrj.trade.inventory.InventoryTradingPort.Settlement;
+import com.lrj.trade.inventory.mapper.InventoryMapper;
 import com.lrj.trade.member.MemberService;
 import com.lrj.trade.member.ConsentDocumentService;
 import java.net.URI;
@@ -6049,11 +6052,17 @@ class FoundationTest {
             numbers.add(orders.create(actor, "hot-o-" + i, Long.parseLong(quote.quoteId()),
                 f.warehouse(), shipping()).orderNo());
         }
-        // 两端共用同一数据源和业务实现，控制组只把库存子命令恢复为逐行 run。
+        // 两端共用命令批处理及流水写入，控制组逐行锁定和更新预占。
         var current = application.getBean(Commands.class);
         var previous = new Commands(application.getBean(com.lrj.trade.core.mapper.CommandsMapper.class), transactions) {
-            @Override public void runReplayableBatch(Actor owner, String operation, List<Step> steps) {
-                for (var step : steps) current.run(owner, operation, step.key(), step.hash(), step.action());
+            @Override public <T> void runReplayableBatch(Actor owner, String operation, List<T> lines,
+                    java.util.function.Function<T, Pending> describe,
+                    java.util.function.Function<List<T>, Map<String, String>> action) {
+                current.runReplayableBatch(owner, operation, lines, describe, missing -> {
+                    var results = new HashMap<String, String>();
+                    for (var line : missing) results.putAll(action.apply(List.of(line)));
+                    return results;
+                });
             }
         };
         var single = settlementService(previous);
@@ -6132,9 +6141,9 @@ class FoundationTest {
                     return true;
                 });
                 System.out.printf("SETTLE_BUDGET action=%s size=%d sql=%d%n", action, size, sample.statements());
-                // 每行保留 1 条预占锁定和 2 条条件更新，整单共用 3 条命令及 4 条流水与发布语句。
+                // 每行只单独更新余额。整单共用 3 条命令、2 条预占、4 条流水与发布语句。
                 int fixed = Map.of("cancel", 16, "paid", 12, "close", 7).get(action);
-                int budget = fixed + 3 * size + 7;
+                int budget = fixed + size + 9;
                 assertTrue(sample.statements() > 0 && sample.statements() <= budget, action + " 超出预算 " + budget);
                 boolean paid = "paid".equals(action);
                 assertEquals(size, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type=? "
@@ -6234,6 +6243,70 @@ class FoundationTest {
         assertEquals(2, order.items().size());
         assertEquals(before + 2, flow.created());
         assertEquals(10, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+    }
+
+    @Test void settlementUsesReservationKeyAndOnlyAdvancesChangedRows() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long other = publishedSku(actor, "reverse-order", 100, "CNY");
+        inventory.adjust(actor, "stock", f.warehouse(), other, 5, "补货");
+        String first = inventory.reserve(actor, "z", f.warehouse(), f.sku(), 2);
+        String second = inventory.reserve(actor, "a", f.warehouse(), other, 3);
+        var lines = List.of(new Allocation("z", f.sku(), 2), new Allocation("a", other, 3));
+        var tx = new TransactionTemplate(transactions);
+        var foreign = actor();
+        assertCode("NOT_FOUND", () -> tx.executeWithoutResult(s ->
+            inventory.settleForOrder(foreign, f.warehouse(), lines, Settlement.PAID)));
+        assertCode("STATE_CONFLICT", () -> tx.executeWithoutResult(s ->
+            inventory.settleForOrder(actor, f.warehouse(), List.of(lines.getFirst(), new Allocation("a", other, 2)),
+                Settlement.PAID)));
+        assertEquals(5, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        // 首条已由另一个键确认，仍要补回执，但不能重写版本和流水。
+        assertEquals(first, inventory.confirm(actor, "historical", "z"));
+        tx.executeWithoutResult(s -> inventory.settleForOrder(actor, f.warehouse(), lines, Settlement.PAID));
+        var replay = probe.measure(() -> {
+            tx.executeWithoutResult(s -> inventory.settleForOrder(actor, f.warehouse(), lines, Settlement.PAID));
+            return true;
+        });
+        assertEquals(2, replay.statements(), "完整重放仅占位和读取命令");
+        assertEquals(first, inventory.confirm(actor, "paid:z", "z"));
+        assertEquals(second, inventory.confirm(actor, "paid:a", "a"));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='CONFIRMED' AND version=1", tenant));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='CONFIRM'", tenant));
+        assertEquals(5, count("SELECT SUM(sold) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+    }
+
+    @Test void partialReservationUpdateRollsBackBothBalancesAndAllowsRetry() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long other = publishedSku(actor, "partial-status", 100, "CNY");
+        inventory.adjust(actor, "stock", f.warehouse(), other, 5, "补货");
+        inventory.reserve(actor, "first", f.warehouse(), f.sku(), 2);
+        inventory.reserve(actor, "second", f.warehouse(), other, 3);
+        var lines = List.of(new Allocation("first", f.sku(), 2), new Allocation("second", other, 3));
+        var actual = application.getBean(InventoryMapper.class);
+        var partial = mock(InventoryMapper.class, org.mockito.AdditionalAnswers.delegatesTo(actual));
+        // 真实写入首行后模拟末行条件不匹配，验证外层事务没有提交部分结果。
+        doAnswer(call -> {
+            List<String> ids = call.getArgument(2);
+            assertEquals(2, ids.size());
+            return actual.updateReservationStatus("RELEASED", tenant, List.of(ids.getFirst()));
+        }).when(partial).updateReservationStatus(eq("RELEASED"), eq(tenant), anyList());
+        var stock = new InventoryService(partial, application.getBean(Commands.class),
+            application.getBean(com.lrj.trade.catalog.CatalogPort.class), application.getBean(Outbox.class),
+            application.getBean(com.lrj.trade.inventory.InventoryEventWriter.class),
+            application.getBean(com.lrj.trade.inventory.HotSkuAdmission.class));
+        var tx = new TransactionTemplate(transactions);
+        assertCode("STATE_CONFLICT", () -> tx.executeWithoutResult(s ->
+            stock.settleForOrder(actor, f.warehouse(), lines, Settlement.CANCELLED)));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RESERVED' AND version=0", tenant));
+        assertEquals(5, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='inventory.RELEASED'", tenant));
+        tx.executeWithoutResult(s -> inventory.settleForOrder(actor, f.warehouse(), lines, Settlement.CANCELLED));
+        assertEquals(15, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RELEASED' AND version=1", tenant));
     }
 
     @Test void oppositeTerminalOnLastSkuRollsBackEarlierRelease() {
