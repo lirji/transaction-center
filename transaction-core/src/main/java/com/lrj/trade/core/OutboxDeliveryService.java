@@ -7,8 +7,16 @@ import org.springframework.transaction.annotation.*;
 @Service
 public class OutboxDeliveryService implements OutboxDeliveryPort {
     private final OutboxDeliveryMapper mapper;
+    private final OutboxFlow flow;
     /** 使用共享事务管理器，确保发布完成与任务fencing同生共死。 */
-    public OutboxDeliveryService(OutboxDeliveryMapper mapper) { this.mapper=mapper; }
+    @org.springframework.beans.factory.annotation.Autowired
+    public OutboxDeliveryService(OutboxDeliveryMapper mapper, OutboxFlow flow) {
+        this.mapper = mapper;
+        this.flow = flow;
+    }
+
+    /** 保留独立装配入口。 */
+    public OutboxDeliveryService(OutboxDeliveryMapper mapper) { this(mapper, new OutboxFlow()); }
     /** 当前读禁止用RR旧快照判断发送终态。 */
     @Override @Transactional(propagation=Propagation.MANDATORY)
     public Row lock(long tenant,String eventId) {
@@ -22,6 +30,7 @@ public class OutboxDeliveryService implements OutboxDeliveryPort {
         if(receipt==null || !eventId.equals(receipt.eventId())) throw new IllegalArgumentException("ACK事件不匹配");
         if(mapper.sent(tenant,eventId,receipt.topic(),receipt.partition(),receipt.offset())!=1)
             throw new TradeException("OUTBOX_STATE_CONFLICT","发布状态已变化");
+        flow.recordSent();
     }
     /** 失败登记只改变待发送事件，已确认记录不能倒退。 */
     @Override @Transactional(propagation=Propagation.MANDATORY)

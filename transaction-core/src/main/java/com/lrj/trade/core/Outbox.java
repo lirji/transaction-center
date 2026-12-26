@@ -11,8 +11,18 @@ import org.springframework.transaction.annotation.Transactional;
 public class Outbox {
     private final OutboxMapper mapper;
     private final JobSchedulerPort jobs;
+    private final OutboxFlow flow;
+
     /** 注入共享事务数据源，保证消息与业务事实同生共死。 */
-    public Outbox(OutboxMapper mapper,JobSchedulerPort jobs) { this.mapper=mapper; this.jobs=jobs; }
+    @org.springframework.beans.factory.annotation.Autowired
+    public Outbox(OutboxMapper mapper, JobSchedulerPort jobs, OutboxFlow flow) {
+        this.mapper = mapper;
+        this.jobs = jobs;
+        this.flow = flow;
+    }
+
+    /** 兼容独立装配，统计仅在本对象内生效。 */
+    public Outbox(OutboxMapper mapper, JobSchedulerPort jobs) { this(mapper, jobs, new OutboxFlow()); }
     /** 完整注册载荷必须与会员创建共事务；序列化失败同样回滚，不在发布时重建。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void memberRegistered(MemberRegisteredEvent event) {
@@ -53,6 +63,7 @@ public class Outbox {
         long tenant = Long.parseLong(event.tenantId());
         requireInserted(mapper.insertV1Event(tenant, event.eventId(), event.eventType(), event.aggregateId(), payload));
         jobs.enqueue(tenant, JobType.OUTBOX_PUBLISH, event.eventId());
+        flow.recordCreated();
     }
     /** 最小内部事件只携带引用，后续完整V1合同启用前不得投递给外部消费者。 */
     @Transactional(propagation = Propagation.MANDATORY)

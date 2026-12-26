@@ -17,4 +17,40 @@ class OutboxWriteTest {
         assertThrows(IllegalStateException.class, () -> outbox.append(1, "test.internal.v0", "2"));
         verifyNoInteractions(jobs);
     }
+
+    @Test void suspendedTransactionsKeepSeparateCounters() throws Exception {
+        var source = mock(javax.sql.DataSource.class);
+        when(source.getConnection()).thenAnswer(call -> mock(java.sql.Connection.class));
+        var tx = new org.springframework.transaction.support.TransactionTemplate(
+            new org.springframework.jdbc.datasource.DataSourceTransactionManager(source));
+        tx.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        var mapper = mock(OutboxMapper.class);
+        when(mapper.insertV1Event(anyLong(), anyString(), anyString(), anyString(), anyString())).thenReturn(1);
+        var flow = new OutboxFlow();
+        var outbox = new Outbox(mapper, mock(JobSchedulerPort.class), flow);
+        var at = Instant.parse("2026-01-01T00:00:00Z");
+        tx.executeWithoutResult(outer -> {
+            outbox.memberRegistered(MemberRegisteredEvent.create(1, 1, at));
+            tx.executeWithoutResult(inner -> {
+                outbox.memberRegistered(MemberRegisteredEvent.create(1, 2, at));
+                outbox.memberRegistered(MemberRegisteredEvent.create(1, 3, at));
+                assertEquals(0, flow.created());
+            });
+            assertEquals(2, flow.created());
+            outbox.memberRegistered(MemberRegisteredEvent.create(1, 4, at));
+            outer.setRollbackOnly();
+        });
+        assertEquals(2, flow.created());
+        assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(flow));
+        var registry = new io.micrometer.prometheusmetrics.PrometheusMeterRegistry(
+                io.micrometer.prometheusmetrics.PrometheusConfig.DEFAULT);
+        try {
+            new OutboxFlowMetrics().outboxFlowBinder(flow).bindTo(registry);
+            String metrics = registry.scrape();
+            assertTrue(metrics.contains("trade_outbox_events_enqueued_total 2"), metrics);
+            assertTrue(metrics.contains("trade_outbox_events_sent_total 0"), metrics);
+        } finally {
+            registry.close();
+        }
+    }
 }

@@ -1363,7 +1363,30 @@ class FoundationTest {
         assertEquals(0,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=?",failedActor.tenantId()));
     }
 
+    @Test void outboxFlowOnlyIncludesCommittedV1Events() {
+        var flow = application.getBean(OutboxFlow.class);
+        var outbox = application.getBean(Outbox.class);
+        var tenant = actor().tenantId();
+        var tx = new TransactionTemplate(transactions);
+        long before = flow.created();
+        tx.executeWithoutResult(s -> {
+            outbox.memberRegistered(MemberRegisteredEvent.create(tenant, 1, clock.instant()));
+            assertEquals(before, flow.created());
+            s.setRollbackOnly();
+        });
+        assertEquals(before, flow.created());
+        tx.executeWithoutResult(s -> {
+            outbox.memberRegistered(MemberRegisteredEvent.create(tenant, 1, clock.instant()));
+            outbox.memberRegistered(MemberRegisteredEvent.create(tenant, 2, clock.instant()));
+            outbox.append(tenant, "test.internal.v0", "2");
+            assertEquals(before, flow.created());
+        });
+        assertEquals(before + 2, flow.created());
+    }
+
     @Test void outboxPublishAckPersistsLocationAndSentReplaySkipsNetwork() {
+        var flow = application.getBean(OutboxFlow.class);
+        long before = flow.sent();
         Actor a=actor();members.register(a,"publish");long tenant=a.tenantId();
         String payload=jdbc.queryForObject("SELECT payload FROM tc_outbox WHERE tenant_id=?",String.class,tenant);
         EventPublisherPort network=mock(EventPublisherPort.class);when(network.enabled()).thenReturn(true);
@@ -1380,9 +1403,12 @@ class FoundationTest {
         jdbc.update("UPDATE tc_job_lease SET status='READY',next_run_at=UTC_TIMESTAMP(3) WHERE tenant_id=?",tenant);
         assertEquals(List.of(com.lrj.trade.jobs.OutboxPublishWorker.Outcome.DONE),worker.runBatch(tenant,"replay",1));
         verify(network,times(1)).publish(any());
+        assertEquals(before + 1, flow.sent());
     }
 
     @Test void outboxPublishExpiredAckCannotCommitAndReplacementUsesSamePayload() {
+        var flow = application.getBean(OutboxFlow.class);
+        long before = flow.sent();
         Actor a=actor();members.register(a,"publish");long tenant=a.tenantId();
         var old=jobLeases.claim(tenant,JobType.OUTBOX_PUBLISH,"old",1,30000).getFirst();
         var replacement=new java.util.concurrent.atomic.AtomicReference<com.lrj.trade.jobs.model.JobLease>();
@@ -1395,9 +1421,11 @@ class FoundationTest {
         });
         var worker=outboxWorker(network,application.getBean(OutboxDeliveryPort.class));
         assertEquals(com.lrj.trade.jobs.OutboxPublishWorker.Outcome.LEASE_LOST,worker.processLease(old));
+        assertEquals(before, flow.sent());
         assertEquals("PENDING",jdbc.queryForObject("SELECT status FROM tc_outbox WHERE tenant_id=?",String.class,tenant));
         assertNull(jdbc.queryForObject("SELECT published_at FROM tc_outbox WHERE tenant_id=?",String.class,tenant));
         assertEquals(com.lrj.trade.jobs.OutboxPublishWorker.Outcome.DONE,worker.processLease(replacement.get()));
+        assertEquals(before + 1, flow.sent());
         assertEquals(2,payloads.size());assertEquals(payloads.getFirst(),payloads.getLast());
     }
 
