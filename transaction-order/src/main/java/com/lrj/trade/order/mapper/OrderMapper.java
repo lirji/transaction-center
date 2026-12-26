@@ -34,11 +34,14 @@ public interface OrderMapper {
     /** 有界主键游标查询本人订单主表，不产生支付或库存副作用。 */
     List<OrderHeader> listOwn(@Param("tenant") long tenant,@Param("member") long member,@Param("after") long after,@Param("limit") int limit);
     /** 写入报价快照，不重新计算价格或从请求体复制金额。 */
-    int insertItem(@Param("tenant") long tenant,@Param("order") long order,@Param("sku") long sku,
-        @Param("revision") long revision,@Param("title") String title,@Param("specification") String specification,
-        @Param("type") String type,@Param("quantity") long quantity,@Param("price") long price,
-        @Param("gross") long gross,@Param("discount") long discount,@Param("amount") long amount,
-        @Param("reservation") String reservation,@Param("created") Instant created);
+    int insertItems(@Param("tenant") long tenant, @Param("order") long order,
+        @Param("lines") List<NewItem> lines, @Param("created") Instant created);
+
+    /** 已编码的不可变明细，同批共享租户、主单与创建时间。 */
+    record NewItem(long sku, long revision, String title, String specification,
+                   String type, long quantity, long price, long gross,
+                   long discount, long amount, String reservation) {}
+
     /** 读取明细按SKU排序，与创建预占及取消释放使用相同锁序。 */
     List<OrderItemRow> items(@Param("tenant") long tenant,@Param("order") long order);
     /** 仅写入密文，字段用途与订单已通过加密关联数据绑定。 */

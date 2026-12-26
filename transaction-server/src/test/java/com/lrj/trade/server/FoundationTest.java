@@ -5672,6 +5672,19 @@ class FoundationTest {
         assertConservation(f);
     }
 
+    @Test void batchOrderKeepsAmountsAndReservationsForDistinctSkus() {
+        Fixture f=orderFixture(10);
+        long other=publishedSku(f.actor(),"batch-other",200,"CNY");
+        inventory.adjust(f.actor(),"more",f.warehouse(),other,4,"补货");
+        var quote=quotes.create(f.actor(),"quote",List.of(
+            new QuoteSelection(Long.toString(other),3L),new QuoteSelection(Long.toString(f.sku()),2L)));
+        var order=orders.create(f.actor(),"order",Long.parseLong(quote.quoteId()),f.warehouse(),shipping());
+        assertEquals(800,order.payableAmount());
+        assertEquals(List.of(200L,600L),order.items().stream().map(line->line.payableAmount()).toList());
+        assertEquals(List.of(2L,3L),order.items().stream().map(line->line.quantity()).toList());
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RESERVED'",f.actor().tenantId()));
+    }
+
     @Test void multiSkuOrderFailureRollsBackAllReservationsAndSnapshots() {
         Fixture f=orderFixture(10);
         long other=publishedSku(f.actor(),"no-stock",200,"CNY");

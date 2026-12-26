@@ -71,11 +71,14 @@
     SELECT <include refid="headerColumns"/> FROM tc_order
     WHERE tenant_id=#{tenant} AND member_id=#{member} AND id &gt; #{after} ORDER BY id LIMIT #{limit}
   </select>
-  <insert id="insertItem">
+  <insert id="insertItems">
     INSERT INTO tc_order_item(tenant_id,order_id,sku_id,sku_revision,title,specification,stock_type,quantity,
       unit_price,gross_amount,discount_amount,payable_amount,reservation_key,created_at,updated_at)
-    VALUES (#{tenant},#{order},#{sku},#{revision},#{title},#{specification},#{type},#{quantity},
-      #{price},#{gross},#{discount},#{amount},#{reservation},#{created},#{created})
+    VALUES
+    <foreach collection="lines" item="line" separator=",">
+      (#{tenant},#{order},#{line.sku},#{line.revision},#{line.title},#{line.specification},#{line.type},#{line.quantity},
+      #{line.price},#{line.gross},#{line.discount},#{line.amount},#{line.reservation},#{created},#{created})
+    </foreach>
   </insert>
   <select id="items" resultMap="item" useCache="false">
     SELECT id,sku_id,sku_revision,title,specification,stock_type,quantity,unit_price,payable_amount,reservation_key FROM tc_order_item
