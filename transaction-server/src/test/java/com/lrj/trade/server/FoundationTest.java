@@ -4657,6 +4657,32 @@ class FoundationTest {
             lease.tenantId(),lease.jobId());
     }
 
+    @Test void competingDispatchPermitsAndDistinctReceiptsConserveFunds() throws Exception {
+        var f=paymentFixture(3);
+        long tenant=f.actor().tenantId();
+        var order=factOrder(f,"permits");
+        var payment=createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+        var ready=new CyclicBarrier(2);
+        var actions=parallel(2,()->{
+            ready.await(10,TimeUnit.SECONDS);
+            return paymentDispatch.prepare(tenant,payment.activeAttemptNo()).action();
+        });
+        assertEquals(List.of("CREATE","QUERY"),actions.stream().sorted().toList());
+        var sequence=new AtomicLong();
+        var receipts=parallel(2,()->{
+            String transaction="race-"+sequence.incrementAndGet();
+            ready.await(10,TimeUnit.SECONDS);
+            return receive(f,payment,transaction,100,"CNY").disposition();
+        });
+        assertEquals(List.of("EXCESS","NORMAL"),receipts.stream().sorted().toList());
+        for(String transaction:List.of("race-1","race-2")) receive(f,payment,transaction,100,"CNY");
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=? AND job_type='REFUND_COMPENSATE'",tenant));
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-paid.v1'",tenant));
+        assertEquals(1,balance(f).sold());
+        assertConservation(f);
+    }
+
     @Test void paymentCreationIsAtomicAndKeepsOneIntentAndAttempt() throws Exception {
         Fixture f=paymentFixture(5); var order=factOrder(f,"payment");
         var results=parallel(40,()->createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return"));
