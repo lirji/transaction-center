@@ -25,6 +25,10 @@ public interface InventoryMapper {
     /** 条件扣减可售并增加预占，防止并发超卖。 */
     int reserveBalance(@Param("availableDelta") long availableDelta, @Param("reservedDelta") long reservedDelta, @Param("tenant") long tenant, @Param("warehouseId") long warehouseId, @Param("skuId") long skuId, @Param("minimumAvailable") long minimumAvailable);
 
+    /** 同仓预占或结转，按 SKU 绑定各项增量，调用方须核验所有余额均已更新。 */
+    int moveOrderBalances(@Param("tenant") long tenant, @Param("warehouse") long warehouse,
+                          @Param("lines") List<InventoryMovement> lines);
+
     /** 追加预占事实，与余额及流水在同一事务提交。 */
     int insertReservation(@Param("tenant") long tenant, @Param("reservationKey") String reservationKey, @Param("warehouseId") long warehouseId, @Param("skuId") long skuId, @Param("quantity") long quantity);
 

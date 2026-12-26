@@ -13,6 +13,7 @@ import com.lrj.trade.inventory.InventoryService;
 import com.lrj.trade.inventory.InventoryTradingPort.Allocation;
 import com.lrj.trade.inventory.InventoryTradingPort.Settlement;
 import com.lrj.trade.inventory.mapper.InventoryMapper;
+import com.lrj.trade.inventory.model.InventoryMovement;
 import com.lrj.trade.member.MemberService;
 import com.lrj.trade.member.ConsentDocumentService;
 import java.net.URI;
@@ -6050,7 +6051,7 @@ class FoundationTest {
     }
 
     @Test void concurrentSettlementTiming() throws Exception {
-        var f = orderFixture(402);
+        var f = orderFixture(450);
         var actor = f.actor();
         long tenant = actor.tenantId();
         var selections = new ArrayList<QuoteSelection>();
@@ -6058,30 +6059,18 @@ class FoundationTest {
         for (int i = 1; i < 5; i++) {
             String number = "hot-close-" + i;
             long sku = publishedSku(actor, number, 100, "CNY");
-            inventory.adjust(actor, number, f.warehouse(), sku, 402, "竞争造数");
+            inventory.adjust(actor, number, f.warehouse(), sku, 450, "竞争造数");
             selections.add(new QuoteSelection(Long.toString(sku), 1L));
         }
         var numbers = new ArrayList<String>();
-        for (int i = 0; i < 402; i++) {
+        for (int i = 0; i < 450; i++) {
             var quote = quotes.create(actor, "hot-q-" + i, selections);
             numbers.add(orders.create(actor, "hot-o-" + i, Long.parseLong(quote.quoteId()),
                 f.warehouse(), shipping()).orderNo());
         }
-        // 两端共用命令批处理及流水写入，控制组逐行锁定和更新预占。
-        var current = application.getBean(Commands.class);
-        var previous = new Commands(application.getBean(com.lrj.trade.core.mapper.CommandsMapper.class), transactions) {
-            @Override public <T> void runReplayableBatch(Actor owner, String operation, List<T> lines,
-                    java.util.function.Function<T, Pending> describe,
-                    java.util.function.Function<List<T>, Map<String, String>> action) {
-                current.runReplayableBatch(owner, operation, lines, describe, missing -> {
-                    var results = new HashMap<String, String>();
-                    for (var line : missing) results.putAll(action.apply(List.of(line)));
-                    return results;
-                });
-            }
-        };
-        var single = settlementService(previous);
-        var batch = settlementService(current);
+        // 仅切换余额写法，预占、命令、事件链路一致。
+        var single = settlementService(true);
+        var batch = settlementService(false);
         single.cancel(actor, "warm-0", numbers.get(0), "预热");
         batch.cancel(actor, "warm-1", numbers.get(1), "预热");
         var index = new AtomicLong(1);
@@ -6098,15 +6087,42 @@ class FoundationTest {
             System.out.printf("SETTLE_CONTENTION mode=%s n=100 threads=12 sku=5 p95Us=%d p99Us=%d window95Us=%d window99Us=%d waitMs=%d%n",
                 service == single ? "single" : "batch", elapsed[94], elapsed[98], window[94], window[98], waited);
         }
-        assertEquals(2010, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
-        assertEquals(2010, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RELEASED'", tenant));
-        assertEquals(2010, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
+        // 模拟滚动升级时两种写法同时竞争同一组余额，不重试死锁。
+        parallel(48, () -> {
+            int i = Math.toIntExact(index.incrementAndGet());
+            var service = i % 2 == 0 ? single : batch;
+            assertEquals("CANCELLED", service.cancel(actor, "hot-c-" + i, numbers.get(i), "撤销").status());
+            return true;
+        });
+        assertEquals(5, count("SELECT COUNT(*) FROM tc_inventory_balance WHERE tenant_id=? AND version=901 AND reserved=0 AND sold=0", tenant));
+        assertEquals(2250, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(2250, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RELEASED'", tenant));
+        assertEquals(2250, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
     }
 
-    private com.lrj.trade.order.OrderService settlementService(Commands strategy) {
+    private com.lrj.trade.order.OrderService settlementService(boolean perSku) {
         var outbox = application.getBean(Outbox.class);
-        var stock = new InventoryService(application.getBean(com.lrj.trade.inventory.mapper.InventoryMapper.class),
-            strategy, application.getBean(com.lrj.trade.catalog.CatalogPort.class), outbox,
+        var actual = application.getBean(InventoryMapper.class);
+        var mapper = (InventoryMapper) java.lang.reflect.Proxy.newProxyInstance(InventoryMapper.class.getClassLoader(),
+            new Class<?>[]{InventoryMapper.class}, (proxy, method, args) -> {
+                if (perSku && method.getName().equals("moveOrderBalances")) {
+                    int updated = 0;
+                    for (var value : (List<?>) args[2]) {
+                        var line = (InventoryMovement) value;
+                        long quantity = -line.reservedDelta();
+                        updated += actual.settleReservedBalance(line.availableDelta(), quantity, line.soldDelta(),
+                            (long) args[0], (long) args[1], line.sku(), quantity);
+                    }
+                    return updated;
+                }
+                try {
+                    return method.invoke(actual, args);
+                } catch (java.lang.reflect.InvocationTargetException error) {
+                    throw error.getCause();
+                }
+            });
+        var stock = new InventoryService(mapper, application.getBean(Commands.class),
+            application.getBean(com.lrj.trade.catalog.CatalogPort.class), outbox,
             application.getBean(com.lrj.trade.inventory.InventoryEventWriter.class),
             application.getBean(com.lrj.trade.inventory.HotSkuAdmission.class));
         return new com.lrj.trade.order.OrderService(application.getBean(com.lrj.trade.order.mapper.OrderMapper.class),
@@ -6156,9 +6172,9 @@ class FoundationTest {
                     return true;
                 });
                 System.out.printf("SETTLE_BUDGET action=%s size=%d sql=%d%n", action, size, sample.statements());
-                // 每行只单独更新余额。整单共用 3 条命令、2 条预占、4 条流水与发布语句。
+                // 整单共用 3 条命令、2 条预占、1 条余额更新、4 条流水与发布语句。
                 int fixed = Map.of("cancel", 16, "paid", 12, "close", 7).get(action);
-                int budget = fixed + size + 9;
+                int budget = fixed + 10;
                 assertTrue(sample.statements() > 0 && sample.statements() <= budget, action + " 超出预算 " + budget);
                 boolean paid = "paid".equals(action);
                 assertEquals(size, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type=? "
@@ -6169,7 +6185,28 @@ class FoundationTest {
         }
     }
 
-    @Test void skuStatementBudget() {
+    private void checkBalancePlan(Fixture f, List<QuoteSelection> selections) throws Exception {
+        var lines = selections.stream().map(line -> InventoryMovement.reserve(
+            Long.parseLong(line.skuId()), line.quantity(), line.skuId())).toList();
+        var statement = sqlSessions.getConfiguration().getMappedStatement(
+            "com.lrj.trade.inventory.mapper.InventoryMapper.moveOrderBalances");
+        var params = Map.of("tenant", f.actor().tenantId(), "warehouse", f.warehouse(), "lines", lines);
+        var bound = statement.getBoundSql(params);
+        try (var connection = application.getBean(javax.sql.DataSource.class).getConnection();
+             var sql = connection.prepareStatement("EXPLAIN " + bound.getSql())) {
+            new org.apache.ibatis.scripting.defaults.DefaultParameterHandler(statement, params, bound).setParameters(sql);
+            try (var rows = sql.executeQuery()) {
+                assertTrue(rows.next());
+                System.out.printf("BALANCE_PLAN n=%d type=%s key=%s rows=%d extra=%s%n",
+                    lines.size(), rows.getString("type"), rows.getString("key"), rows.getLong("rows"), rows.getString("Extra"));
+                assertEquals("uk_balance", rows.getString("key"));
+                assertEquals("range", rows.getString("type"));
+                assertFalse(rows.getString("Extra").contains("filesort"));
+            }
+        }
+    }
+
+    @Test void skuStatementBudget() throws Exception {
         var f = orderFixture(10);
         var selections = new ArrayList<QuoteSelection>();
         selections.add(new QuoteSelection(Long.toString(f.sku()), 1L));
@@ -6180,15 +6217,15 @@ class FoundationTest {
                 inventory.adjust(f.actor(), number, f.warehouse(), sku, 10, "容量造数");
                 selections.add(new QuoteSelection(Long.toString(sku), 1L));
             }
+            if (size > 1) checkBalancePlan(f, selections);
             var quoted = probe.measure(() -> quotes.create(f.actor(), "quote-" + size, selections));
             var placed = probe.measure(() -> orders.create(f.actor(), "order-" + size,
                 Long.parseLong(quoted.value().quoteId()), f.warehouse(), shipping()));
             System.out.printf("SKU_BUDGET n=%d quote=%d order=%d%n", size, quoted.statements(), placed.statements());
             assertTrue(quoted.statements() > 0 && placed.statements() > 0);
-            // 沿用同口径 27f199f 基线。单行不变，多行可售校验、流水、快照、事件和入队各一条。
+            // 单行沿用原预占路径，多行的余额更新不再随 SKU 数增加。
             assertTrue(quoted.statements() <= 14, "报价查询不应随 SKU 数线性增长");
-            int baseline = Map.of(1, 36, 5, 63, 10, 98, 50, 378).get(size);
-            int budget = size == 1 ? baseline : baseline - 6 * size + 5;
+            int budget = size == 1 ? 36 : 34;
             assertTrue(placed.statements() <= budget, "订单 SQL 超出预算 " + budget);
             assertEquals(size, placed.value().items().size());
             assertEquals(100L * size, placed.value().payableAmount());
@@ -6290,6 +6327,37 @@ class FoundationTest {
         assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='CONFIRMED' AND version=1", tenant));
         assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='CONFIRM'", tenant));
         assertEquals(5, count("SELECT SUM(sold) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+    }
+
+    @Test void multiSkuBalanceGuardRollsBackPartialUpdatesAndAllowsRetry() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long other = publishedSku(actor, "guard-other", 100, "CNY");
+        inventory.adjust(actor, "initial-other", f.warehouse(), other, 2, "备货");
+        var quote = quotes.create(actor, "guard-quote", List.of(new QuoteSelection(Long.toString(other), 3L),
+            new QuoteSelection(Long.toString(f.sku()), 2L)));
+        long quoteId = Long.parseLong(quote.quoteId());
+        assertCode("INSUFFICIENT_STOCK", () -> orders.create(actor, "guard-order", quoteId, f.warehouse(), shipping()));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_balance WHERE tenant_id=? AND reserved=0 AND version=1", tenant));
+        inventory.adjust(actor, "fill", f.warehouse(), other, 1, "补齐");
+        var order = orders.create(actor, "guard-order", quoteId, f.warehouse(), shipping());
+        assertEquals(5, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        // 隔离库中模拟末行余额与预占事实不符，仍满足余额表自身守恒约束。
+        assertEquals(1, jdbc.update("UPDATE tc_inventory_balance SET reserved=2,available=1 WHERE tenant_id=? AND sku_id=?", tenant, other));
+        var tx = new TransactionTemplate(transactions);
+        Runnable confirm = () -> tx.executeWithoutResult(s -> orders.confirmPayment(tenant,
+            Long.parseLong(order.orderId()), order.payableAmount(), order.currency()));
+        assertThrows(IllegalStateException.class, confirm::run);
+        assertEquals("PENDING_PAYMENT", orders.read(actor, order.orderNo()).status());
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_balance WHERE tenant_id=? AND reserved=2 AND sold=0", tenant));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RESERVED'", tenant));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='CONFIRM'", tenant));
+        assertEquals(1, jdbc.update("UPDATE tc_inventory_balance SET reserved=3,available=0 WHERE tenant_id=? AND sku_id=?", tenant, other));
+        confirm.run();
+        assertEquals(2, count("SELECT sold FROM tc_inventory_balance WHERE tenant_id=? AND sku_id=?", tenant, f.sku()));
+        assertEquals(3, count("SELECT sold FROM tc_inventory_balance WHERE tenant_id=? AND sku_id=?", tenant, other));
+        assertEquals(0, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
     }
 
     @Test void partialReservationUpdateRollsBackBothBalancesAndAllowsRetry() {

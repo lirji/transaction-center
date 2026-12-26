@@ -42,9 +42,9 @@ final class StatementProbe implements Interceptor {
         var result = invocation.proceed();
         if ("update".equals(invocation.getMethod().getName())) {
             var lock = window.get();
-            if (lock != null && lock.start == 0 && Integer.valueOf(1).equals(result)
+            if (lock != null && lock.start == 0 && result instanceof Integer rows && rows > 0
                     && ((StatementHandler) invocation.getTarget()).getBoundSql().getSql().stripLeading()
-                        .startsWith("UPDATE tc_inventory_balance SET")) {
+                        .startsWith("UPDATE tc_inventory_balance ")) {
                 lock.start = System.nanoTime();
                 TransactionSynchronizationManager.registerSynchronization(lock);
             }

@@ -88,6 +88,26 @@
     ]]>
   </update>
 
+  <!-- 单表按唯一索引升序更新，避免与逐行预占的锁序相反。所有增量来自同一批流水。 -->
+  <update id="moveOrderBalances">
+    UPDATE tc_inventory_balance FORCE INDEX (uk_balance)
+    SET available=available + CASE sku_id
+          <foreach collection="lines" item="a">WHEN #{a.sku} THEN #{a.availableDelta}</foreach> END,
+        reserved=reserved + CASE sku_id
+          <foreach collection="lines" item="r">WHEN #{r.sku} THEN #{r.reservedDelta}</foreach> END,
+        sold=sold + CASE sku_id
+          <foreach collection="lines" item="s">WHEN #{s.sku} THEN #{s.soldDelta}</foreach> END,
+        version=version+1
+    WHERE tenant_id=#{tenant} AND warehouse_id=#{warehouse} AND sku_id IN
+      <foreach collection="lines" item="key" open="(" separator="," close=")">#{key.sku}</foreach>
+      AND CASE sku_id
+        <foreach collection="lines" item="guard">
+          WHEN #{guard.sku} THEN available >= (0 - #{guard.availableDelta}) AND reserved >= (0 - #{guard.reservedDelta})
+        </foreach>
+      END
+    ORDER BY sku_id
+  </update>
+
   <!-- 追加预占事实，与余额及流水在同一事务提交。 -->
   <insert id="insertReservation">
     <![CDATA[

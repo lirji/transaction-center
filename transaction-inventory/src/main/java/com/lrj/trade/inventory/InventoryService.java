@@ -112,13 +112,15 @@ public class InventoryService implements InventoryTradingPort {
         commands.runNewBatch(actor, "inventory.reserve", pending, () -> {
             for (var line : lines) admission.acquire(tenant, warehouse, line.sku());
             catalog.requirePublishedSkus(tenant, lines.stream().map(Allocation::sku).toList());
-            for (var line : lines) deductAvailable(tenant, warehouse, line.sku(), line.quantity());
+            var ledgers = lines.stream().map(line ->
+                InventoryMovement.reserve(line.sku(), line.quantity(), line.key())).toList();
+            if (mapper.moveOrderBalances(tenant, warehouse, ledgers) != ledgers.size())
+                throw new TradeException("INSUFFICIENT_STOCK", "可售库存不足");
             if (mapper.insertReservations(tenant, warehouse, lines) != lines.size())
                 throw new TradeException("STATE_CONFLICT", "预占记录写入不完整");
             var rows = mapper.insertedReservations(tenant, lines);
             if (rows.size() != lines.size()) throw new TradeException("STATE_CONFLICT", "预占记录读取不完整");
             var results = new HashMap<String, String>();
-            var ledgers = new ArrayList<InventoryMovement>(lines.size());
             // 必须使用实际回读的编号。每个预占生成独立操作号，流水与事件共用。
             for (int i = 0; i < lines.size(); i++) {
                 var line = lines.get(i);
@@ -126,7 +128,6 @@ public class InventoryService implements InventoryTradingPort {
                 if (!row.key().equals(line.key()) || row.warehouse() != warehouse || row.sku() != line.sku() || row.quantity() != line.quantity()
                     || !"RESERVED".equals(row.status()))
                     throw new TradeException("STATE_CONFLICT", "预占记录与订单明细不符");
-                ledgers.add(InventoryMovement.reserve(line.sku(), line.quantity(), line.key()));
                 results.put(line.key(), row.id());
             }
             appendLedgers(actor, warehouse, ledgers);
@@ -199,12 +200,16 @@ public class InventoryService implements InventoryTradingPort {
             if (row.warehouse() != warehouse || row.sku() != line.sku() || row.quantity() != line.quantity())
                 throw new TradeException("STATE_CONFLICT", "预占记录与订单明细不符");
             if (!targetStatus(confirm).equals(row.status())) {
-                ledgers.add(moveBalance(tenant, row, confirm));
+                ledgers.add(settlementMovement(row, confirm));
                 changed.add(row.id());
             }
             results.put(settlement.prefix + line.key(), row.id());
         }
-        finishReservations(tenant, confirm, changed);
+        // 只结转真实变化的行。同向重放没有余额变化，不能生成空 IN 或重复增加版本。
+        if (!ledgers.isEmpty()) {
+            settleBalances(tenant, warehouse, ledgers);
+            finishReservations(tenant, confirm, changed);
+        }
         return results;
     }
 
@@ -221,21 +226,32 @@ public class InventoryService implements InventoryTradingPort {
             if (rows.isEmpty()) throw new TradeException("NOT_FOUND", "库存预占不存在");
             var row = rows.getFirst();
             if (target.equals(row.status())) return row.id();
-            var change = moveBalance(tenant, row, confirm);
+            var change = settlementMovement(row, confirm);
+            settleBalances(tenant, row.warehouse(), List.of(change));
             finishReservations(tenant, confirm, List.of(row.id()));
             ledger(actor, row.warehouse(), change);
             return row.id();
         });
     }
 
-    private InventoryMovement moveBalance(long tenant, Reservation row, boolean confirm) {
+    private InventoryMovement settlementMovement(Reservation row, boolean confirm) {
         // 相反终态不可互转，否则同一份库存可能既售出又重新可售。
         if (!"RESERVED".equals(row.status())) throw new TradeException("STATE_CONFLICT", "库存预占已进入相反终态");
-        var change = InventoryMovement.settle(row, row.key(), confirm);
-        if (mapper.settleReservedBalance(change.availableDelta(), row.quantity(), change.soldDelta(),
-                tenant, row.warehouse(), row.sku(), row.quantity()) != 1)
-            throw new IllegalStateException("库存预占余额与事实不一致");
-        return change;
+        return InventoryMovement.settle(row, row.key(), confirm);
+    }
+
+    private void settleBalances(long tenant, long warehouse, List<InventoryMovement> movements) {
+        int updated;
+        if (movements.size() == 1) {
+            var line = movements.getFirst();
+            long quantity = -line.reservedDelta();
+            updated = mapper.settleReservedBalance(line.availableDelta(), quantity, line.soldDelta(),
+                tenant, warehouse, line.sku(), quantity);
+        } else {
+            updated = mapper.moveOrderBalances(tenant, warehouse, movements);
+        }
+        // 条件不符时 MySQL 可能已写入其他行，抛错使整个事务回滚。
+        if (updated != movements.size()) throw new IllegalStateException("库存预占余额与事实不一致");
     }
 
     private void finishReservations(long tenant, boolean confirm, List<String> changed) {
