@@ -57,7 +57,7 @@ export function ReconciliationPage() {
       />
       <WorkSections sections={[{ id: 'reconciliation-queue', label: '差异队列' }, { id: 'reconciliation-history', label: '查单作业' }]} />
       {!canQuery ? <StateBanner tone="warn" title="当前令牌不能只查单" detail="仍可浏览差异列表。写入需要 trade.reconciliation.query。" /> : null}
-      <MutationBanner error={queryCase.error} success={queryCase.data ? `查询已排队，操作编号 ${queryCase.data.businessNo ?? queryCase.data.operationNo}` : undefined} />
+      <MutationBanner accepted error={queryCase.error} success={queryCase.data ? `查询已排队，操作编号 ${queryCase.data.businessNo ?? queryCase.data.operationNo}` : undefined} />
       <Panel className="table-panel queue-results" id="reconciliation-queue" tabIndex={-1}>
         <div className="queue-heading"><h2 className="table-title">差异队列</h2><p>按差异状态查看待处置记录，或使用编号精确定位。</p></div>
         <div className="queue-filter queue-filter-inline">

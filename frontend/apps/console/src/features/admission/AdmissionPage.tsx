@@ -5,7 +5,7 @@ import { Badge, Button, ConfirmDialog, Field, PageHeader, Panel, StackForm, Stat
 import { api } from '../../shared/api/client'
 import { MutationBanner } from '../../shared/ui/QueryGate'
 import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
-import { describeProblem } from '../../shared/api/client'
+import { describeProblem, isVersionConflict } from '../../shared/api/client'
 import { useAuth } from '../../shared/auth/useAuth'
 import { TRADE_ADMISSION_WRITE } from '../../shared/auth/auth-context'
 
@@ -15,20 +15,25 @@ export function AdmissionPage() {
   const [orderEnabled, setOrderEnabled] = useState<boolean>()
   const [paymentEnabled, setPaymentEnabled] = useState<boolean>()
   const [reason, setReason] = useState('')
-  const [confirmDisable, setConfirmDisable] = useState(false)
+  const [confirmation, setConfirmation] = useState<ReturnType<typeof payload>>()
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['admission'], queryFn: api.admissionPolicy })
   const update = useMutation({
     mutationFn: (payload: { version: number; orderEnabled: boolean; paymentEnabled: boolean; reason: string }) =>
       api.updateAdmissionPolicy(payload.version, { orderEnabled: payload.orderEnabled, paymentEnabled: payload.paymentEnabled, reason: payload.reason }),
     onSuccess: async () => {
-      setConfirmDisable(false)
+      setConfirmation(undefined)
       setOrderEnabled(undefined)
       setPaymentEnabled(undefined)
       setReason('')
       await queryClient.invalidateQueries({ queryKey: ['admission'] })
     },
-    onError: (error) => void invalidateIfVersionConflict(queryClient, error, ['admission']),
+    onError: async error => {
+      if (isVersionConflict(error)) {
+        setConfirmation(undefined)
+        await invalidateIfVersionConflict(queryClient, error, ['admission'])
+      }
+    },
   })
 
   const nextOrder = orderEnabled ?? query.data?.orderEnabled ?? true
@@ -41,7 +46,7 @@ export function AdmissionPage() {
   ].filter(Boolean) : []
 
   function payload() {
-    if (!query.data || !canWrite || !changes.length) return undefined
+    if (!query.data || !canWrite || query.isError || query.isFetching || update.isPending || !reason.trim() || !changes.length) return undefined
     return {
       version: query.data.version,
       orderEnabled: nextOrder,
@@ -54,13 +59,15 @@ export function AdmissionPage() {
     event.preventDefault()
     const body = payload()
     if (!body) return
-    if (disabling) {
-      setConfirmDisable(true)
+    const conflict = isVersionConflict(update.error)
+    if (disabling || conflict) {
+      setConfirmation(body)
       return
     }
     update.mutate(body)
   }
 
+  const outdated = confirmation && (confirmation.version !== query.data?.version || query.isError || !canWrite)
   return (
     <div className="workspace configuration-workspace">
       <PageHeader
@@ -74,6 +81,7 @@ export function AdmissionPage() {
           <h2>订单与支付受理</h2>
           {query.isLoading ? <StateBanner tone="loading" title="正在读取" detail="正在获取生效策略。" /> : null}
           {query.isError ? <StateBanner tone="error" title={describeProblem(query.error).title} detail={describeProblem(query.error).detail} /> : null}
+          {query.isError && <Button loading={query.isFetching} onClick={() => void query.refetch()}>重新读取策略</Button>}
           {query.data ? <dl className="summary-fields">
             <div><dt>当前新订单受理</dt><dd><Badge tone={query.data.orderEnabled ? 'good' : 'warn'}>{query.data.orderEnabled ? '开放' : '暂停'}</Badge></dd></div>
             <div><dt>当前新支付受理</dt><dd><Badge tone={query.data.paymentEnabled ? 'good' : 'warn'}>{query.data.paymentEnabled ? '开放' : '暂停'}</Badge></dd></div>
@@ -85,7 +93,7 @@ export function AdmissionPage() {
             <h2>调整新增受理</h2>
             <p>暂停后，既有恢复任务仍会继续处理。</p>
             {changes.length > 0 && <StateBanner tone={disabling ? 'warn' : 'info'} title="保存后生效" detail={changes.join('、')} />}
-            <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" disabled={!canWrite || !changes.length || update.isPending || !reason.trim()}>保存</Button>}>
+            <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" disabled={query.isError || query.isFetching || !canWrite || !changes.length || update.isPending || !reason.trim()}>保存</Button>}>
               <Field label="新订单受理">
                 <Select value={String(orderEnabled ?? query.data.orderEnabled)} onChange={(value) => setOrderEnabled(value === 'true')}>
                   <option value="true">允许新订单</option>
@@ -103,20 +111,22 @@ export function AdmissionPage() {
           </Panel>
         ) : null}
       </div>
-      {confirmDisable ? (
+      {confirmation ? (
         <ConfirmDialog
-          title="关闭新增受理"
+          title={disabling ? '关闭新增受理' : '核对准入变更'}
           description="关闭只影响新订单或新支付，不会取消既有恢复任务。"
-          confirmLabel="确认关闭"
+          confirmLabel={outdated ? '返回核对' : disabling ? '确认关闭' : '确认保存'}
           pending={update.isPending}
-          onClose={() => setConfirmDisable(false)}
+          onClose={() => setConfirmation(undefined)}
           onConfirm={() => {
-            const body = payload()
-            if (body) update.mutate(body)
+            if (outdated) setConfirmation(undefined)
+            else update.mutate(confirmation)
           }}
         >
-          <MutationBanner error={update.error} />
-          <p>下单 {nextOrder ? '允许' : '关闭'} · 支付 {nextPayment ? '允许' : '关闭'}</p>
+          {outdated ? <StateBanner tone="warn" title="策略信息已变化或无法核实" detail="请返回页面重新核对生效策略。" />
+            : !isVersionConflict(update.error) && <MutationBanner error={update.error} />}
+          <p>版本 {confirmation.version} · 下单 {confirmation.orderEnabled ? '允许' : '关闭'} · 支付 {confirmation.paymentEnabled ? '允许' : '关闭'}</p>
+          <p>原因 · {confirmation.reason}</p>
         </ConfirmDialog>
       ) : null}
     </div>

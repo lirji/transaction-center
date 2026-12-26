@@ -58,11 +58,18 @@ function QuerySkeleton() {
   </div>
 }
 
-export function MutationBanner({ error, success }: { error: unknown; success?: string }) {
+export function MutationBanner({ error, success, accepted, readOnly }: {
+  error: unknown; success?: string; accepted?: boolean; readOnly?: boolean
+}) {
   if (error) {
     const problem = describeProblem(error)
+    if (!readOnly && error instanceof ApiProblem && [0, 502, 504].includes(error.status)) {
+      return <StateBanner tone="warn" title="提交结果待核对"
+        detail={`${problem.title}。请先查询原记录，确认未生效后再提交。${error.traceId ? '追踪编号 ' + error.traceId : ''}`} />
+    }
     return <StateBanner tone={isVersionConflict(error) ? 'warn' : 'error'} title={problem.title} detail={problem.detail} />
   }
+  if (success && accepted) return <StateBanner tone="info" title="已受理，等待处理" detail={success} />
   if (success) return <StateBanner tone="success" title="已写入" detail={success} />
   return null
 }

@@ -53,7 +53,7 @@ export function OutboxPage() {
       />
       <WorkSections sections={[{ id: 'outbox-queue', label: '发布事件' }, { id: 'outbox-history', label: '维护任务' }]} />
       {!canReplay ? <StateBanner tone="warn" title="当前令牌不能重放" detail="缺少 trade.events.replay。仍可查看队列。" /> : null}
-      <MutationBanner error={replay.error} success={replay.data ? `已受理重放，事件编号 ${replay.data.eventId}，累计重放 ${replay.data.replayCount}` : undefined} />
+      <MutationBanner accepted error={replay.error} success={replay.data ? `已受理重放，事件编号 ${replay.data.eventId}，累计重放 ${replay.data.replayCount}` : undefined} />
       <Panel className="table-panel queue-results" id="outbox-queue" tabIndex={-1}>
         <div className="queue-heading"><h2 className="table-title">发布事件</h2><p>按发布状态筛选后核对事件与业务对象。</p></div>
         <div className="queue-filter queue-filter-inline">

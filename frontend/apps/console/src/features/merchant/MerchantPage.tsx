@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, ConfirmDialog, Field, PageHeader, Panel, StackForm, StateBanner, CopyValue } from '../../components/ui'
-import { api, ApiProblem } from '../../shared/api/client'
+import { api, ApiProblem, isVersionConflict } from '../../shared/api/client'
 import { MutationBanner } from '../../shared/ui/QueryGate'
 import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
 
@@ -9,7 +9,7 @@ export function MerchantPage() {
   const [merchantNo, setMerchantNo] = useState('')
   const [name, setName] = useState('')
   const [reason, setReason] = useState('')
-  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [confirmation, setConfirmation] = useState<Parameters<typeof api.changeMerchantStatus>[0]>()
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['merchant'], queryFn: api.merchant, retry: false })
   const missing = query.error instanceof ApiProblem && query.error.status === 404
@@ -20,11 +20,16 @@ export function MerchantPage() {
   const change = useMutation({
     mutationFn: api.changeMerchantStatus,
     onSuccess: async () => {
-      setConfirmOpen(false)
+      setConfirmation(undefined)
       setReason('')
       await queryClient.invalidateQueries({ queryKey: ['merchant'] })
     },
-    onError: (error) => void invalidateIfVersionConflict(queryClient, error, ['merchant']),
+    onError: async error => {
+      if (isVersionConflict(error)) {
+        setConfirmation(undefined)
+        await invalidateIfVersionConflict(queryClient, error, ['merchant'])
+      }
+    },
   })
 
   function submitCreate(event: FormEvent) {
@@ -32,6 +37,7 @@ export function MerchantPage() {
     create.mutate({ merchantNo: merchantNo.trim(), name: name.trim() })
   }
 
+  const outdated = confirmation && confirmation.expectedVersion !== query.data?.version
   const nextStatus = query.data?.status === 'FROZEN' ? 'ACTIVE' : 'FROZEN'
 
   return (
@@ -40,6 +46,7 @@ export function MerchantPage() {
         title="逻辑商户"
         description="管理当前租户的商户资料和接单状态，按需冻结或恢复新订单受理。"
       />
+      {query.isError && !missing && <Button loading={query.isFetching} onClick={() => void query.refetch()}>重新读取商户</Button>}
       <MutationBanner error={create.error ?? change.error} success={create.data ? `已创建，记录编号 ${create.data.resourceId}` : change.data ? `已变更，记录编号 ${change.data.resourceId}` : undefined} />
       {query.isLoading ? <StateBanner tone="loading" title="正在读取" detail="正在获取当前租户的商户资料。" /> : null}
       {query.isError && !missing ? <StateBanner tone="error" title="无法读取商户" detail={query.error instanceof Error ? query.error.message : '读取失败'} /> : null}
@@ -61,10 +68,11 @@ export function MerchantPage() {
             <StackForm
               onSubmit={(event) => {
                 event.preventDefault()
-                if (!reason.trim()) return
-                setConfirmOpen(true)
+                if (!query.data || query.isError || query.isFetching || !reason.trim() || change.isPending) return
+                change.reset()
+                setConfirmation({ expectedVersion: query.data.version, targetStatus: nextStatus, reason: reason.trim() })
               }}
-              actions={<Button tone={nextStatus === 'FROZEN' ? 'danger' : 'primary'} type="submit" aria-haspopup="dialog" loading={change.isPending} disabled={!reason.trim()}>{query.data.status === 'FROZEN' ? '恢复接单' : '冻结新订单'}</Button>}
+              actions={<Button tone={nextStatus === 'FROZEN' ? 'danger' : 'primary'} type="submit" aria-haspopup="dialog" loading={change.isPending} disabled={query.isFetching || query.isError || !reason.trim()}>{query.data.status === 'FROZEN' ? '恢复接单' : '冻结新订单'}</Button>}
             >
               <Field label="原因"><input required value={reason} onChange={(event) => setReason(event.target.value)} maxLength={255} /></Field>
             </StackForm>
@@ -80,20 +88,23 @@ export function MerchantPage() {
           </StackForm>
         </Panel>
       ) : null}
-      {confirmOpen && query.data ? (
+      {confirmation && query.data ? (
         <ConfirmDialog
-          title={nextStatus === 'FROZEN' ? '冻结新订单' : '恢复接单'}
-          description={`商户 ${query.data.name}（${query.data.merchantNo}），当前版本 ${query.data.version}。状态变更影响新订单受理。`}
-          confirmLabel={nextStatus === 'FROZEN' ? '确认冻结' : '确认恢复'}
-          tone={nextStatus === 'FROZEN' ? 'danger' : 'primary'}
+          title={confirmation.targetStatus === 'FROZEN' ? '冻结新订单' : '恢复接单'}
+          description={`商户 ${query.data.name}（${query.data.merchantNo}），当前版本 ${confirmation.expectedVersion}。状态变更影响新订单受理。`}
+          confirmLabel={outdated || query.isError ? '返回核对' : confirmation.targetStatus === 'FROZEN' ? '确认冻结' : '确认恢复'}
+          tone={confirmation.targetStatus === 'FROZEN' ? 'danger' : 'primary'}
           pending={change.isPending}
-          onClose={() => setConfirmOpen(false)}
-          onConfirm={() => change.mutate({
-            expectedVersion: query.data.version,
-            targetStatus: nextStatus,
-            reason: reason.trim(),
-          })}
-        ><MutationBanner error={change.error} /></ConfirmDialog>
+          onClose={() => setConfirmation(undefined)}
+          onConfirm={() => {
+            if (outdated || query.isError) setConfirmation(undefined)
+            else change.mutate(confirmation)
+          }}
+        >
+          <MutationBanner error={change.error} />
+          <p>原因 · {confirmation.reason}</p>
+          {(outdated || query.isError) && <StateBanner tone="warn" title="商户信息已变化或无法核实" detail="请返回页面重新核对接单状态。" />}
+        </ConfirmDialog>
       ) : null}
     </div>
   )
