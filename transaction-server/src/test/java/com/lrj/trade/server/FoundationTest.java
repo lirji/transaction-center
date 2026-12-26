@@ -36,7 +36,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 使用与dev_infra同版本的隔离MySQL，测试不得清空或中断公共实例。 */
-@org.springframework.context.annotation.Import({CheckoutSimulator.class,com.lrj.trade.server.alipay.AlipayFixture.class,com.lrj.trade.server.wechat.WechatFixture.class,com.lrj.trade.server.sxf.SxfSimulator.class})
+@org.springframework.context.annotation.Import({StatementProbe.class,CheckoutSimulator.class,com.lrj.trade.server.alipay.AlipayFixture.class,com.lrj.trade.server.wechat.WechatFixture.class,com.lrj.trade.server.sxf.SxfSimulator.class})
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
     "trade.security.issuer=https://identity.test", "trade.security.jwk-set-uri=https://identity.test/keys",
@@ -5670,6 +5670,29 @@ class FoundationTest {
         assertEquals("测试收件人",new String(decrypt.doFinal(Arrays.copyOfRange(cipher,12,cipher.length)),java.nio.charset.StandardCharsets.UTF_8));
         assertNull(order.paidAt()); assertFalse(members.me(f.actor()).everPaid());
         assertConservation(f);
+    }
+
+    @Autowired StatementProbe probe;
+
+    @Test void skuStatementBudget() {
+        var f = orderFixture(10);
+        var selections = new ArrayList<QuoteSelection>();
+        selections.add(new QuoteSelection(Long.toString(f.sku()), 1L));
+        for (int size : List.of(1, 5, 10, 50)) {
+            while (selections.size() < size) {
+                String number = "budget-" + selections.size();
+                long sku = publishedSku(f.actor(), number, 100, "CNY");
+                inventory.adjust(f.actor(), number, f.warehouse(), sku, 10, "容量造数");
+                selections.add(new QuoteSelection(Long.toString(sku), 1L));
+            }
+            var quoted = probe.measure(() -> quotes.create(f.actor(), "quote-" + size, selections));
+            var placed = probe.measure(() -> orders.create(f.actor(), "order-" + size,
+                Long.parseLong(quoted.value().quoteId()), f.warehouse(), shipping()));
+            System.out.printf("SKU_BUDGET n=%d quote=%d order=%d%n", size, quoted.statements(), placed.statements());
+            assertTrue(quoted.statements() > 0 && placed.statements() > 0);
+            assertEquals(size, placed.value().items().size());
+            assertEquals(100L * size, placed.value().payableAmount());
+        }
     }
 
     @Test void batchOrderKeepsAmountsAndReservationsForDistinctSkus() {
