@@ -35,7 +35,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 使用与dev_infra同版本的隔离MySQL，测试不得清空或中断公共实例。 */
-@org.springframework.context.annotation.Import(CheckoutSimulator.class)
+@org.springframework.context.annotation.Import({CheckoutSimulator.class,com.lrj.trade.server.alipay.AlipayFixture.class})
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
     "trade.security.issuer=https://identity.test", "trade.security.jwk-set-uri=https://identity.test/keys",
@@ -6112,6 +6112,55 @@ class FoundationTest {
     private record Fixture(Actor actor,long warehouse,long sku) {}
     @Autowired CheckoutSimulator simulator;
     @Autowired com.lrj.trade.payment.PaymentCheckoutService checkout;
+
+    @Autowired com.lrj.trade.server.alipay.AlipayFixture alipay;
+
+    @Test void alipaySandboxOnlyAcknowledgesDurableSignedReceipt() throws Exception {
+        long tenant=TENANTS.incrementAndGet();
+        var f=paymentFixture(5,new Actor(tenant,"https://identity.test","ali-buyer"));
+        paymentChannels.create(f.actor(),"ali-channel","ALIPAY_QR",com.lrj.trade.server.alipay.AlipayFixture.SELLER,
+            "CNY","vault:ali/1","return","https://shop.test/return");
+        var order=factOrder(f,"ali");
+        String ref=UUID.randomUUID().toString();
+        long channel=jdbc.queryForObject("SELECT id FROM tc_merchant_channel WHERE tenant_id=? AND channel_code='ALIPAY_QR'",Long.class,tenant);
+        jdbc.update("""
+            INSERT INTO tc_channel_profile_version(tenant_id,channel_id,binding_version,binding_ref,environment,
+              app_ref,credential_version_ref,product_code,created_at)
+            VALUES(?,?,1,?,'SANDBOX','app','vault:ali/1','ALIPAY_QR',UTC_TIMESTAMP(3))
+            """,tenant,channel,ref);
+        assertEquals("CHANNEL_UNAVAILABLE",assertThrows(TradeException.class,
+            ()->payments.create(f.actor(),"ali",order.orderNo(),"ALIPAY_QR","return")).code());
+        alipay.install(tenant,channel,ref);
+        var pay=payments.create(f.actor(),"ali",order.orderNo(),"ALIPAY_QR","return");
+        approveRisk(tenant,pay.activeAttemptNo());
+        try(var server=alipay.server(clock.instant())) {
+            var portAdapter=new com.lrj.trade.payment.PaymentChannelService(List.of(server.adapter),callbackInbox,paymentObservations,checkout);
+            var worker=new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,portAdapter,coordinator,transactions,paymentRisks);
+            var result=worker.runBatch(tenant,"ali",1);
+            assertEquals(List.of("/v3/alipay/trade/precreate"),server.paths,result.toString());
+            assertEquals("https://qr.alipay.com/test",checkout.read(f.actor(),pay.paymentNo()).value());
+            long amount=new java.math.BigDecimal(server.amount).movePointRight(2).longValueExact();
+            String body=alipay.form(server.external,amount,clock.instant(),Map.of());
+            var uri=URI.create("http://127.0.0.1:"+port+"/callbacks/v1/ALIPAY_QR/"+ref+"/payment");
+            try(var http=HttpClient.newHttpClient()) {
+                for(String message:List.of(body+"1",body,body)) {
+                    var response=http.send(HttpRequest.newBuilder(uri).header("Content-Type","application/x-www-form-urlencoded;charset=UTF-8")
+                        .POST(HttpRequest.BodyPublishers.ofString(message)).build(),HttpResponse.BodyHandlers.ofString());
+                    if(!body.equals(message)) assertEquals(403,response.statusCode());
+                    else {
+                        assertEquals(200,response.statusCode(),response.body());
+                        assertEquals("success",response.body());
+                    }
+                }
+            }
+            assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM tc_payment_callback WHERE tenant_id=?",Integer.class,tenant));
+            assertEquals(0,jdbc.queryForObject("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",Integer.class,tenant));
+            assertEquals(1,callbackWorker.runBatch(tenant,"notify",10).size());
+            assertEquals("SUCCEEDED",checkout.read(f.actor(),pay.paymentNo()).displayStatus());
+            for(String table:List.of("tc_payment_receipt","tc_money_ledger"))
+                assertEquals(1,jdbc.queryForObject("SELECT COUNT(*) FROM "+table+" WHERE tenant_id=?",Integer.class,tenant));
+        }
+    }
 
     private String installProfile(long tenant,int version) {
         String binding=UUID.randomUUID().toString();
