@@ -60,11 +60,17 @@ function OidcAuthProvider({ children }: { children: ReactNode }) {
   const [error, setError] = useState<string>()
   const signingOut = useRef(false)
 
+  const currentUser = useRef<User | null>(null)
   const applyUser = useCallback((next: User | null) => {
+    // 过期和切换账号都可能跳过显式登出。重复的登录回调不应清掉刚加载的列表。
+    if (currentUser.current && currentUser.current.access_token !== next?.access_token) {
+      queryClient.clear()
+    }
+    currentUser.current = next
     setUser(next)
     setAccessTokenProvider(() => next?.access_token)
     setReady(true)
-  }, [])
+  }, [queryClient])
 
   useEffect(() => {
     let active = true
@@ -91,7 +97,6 @@ function OidcAuthProvider({ children }: { children: ReactNode }) {
       if (signingOut.current) return
       signingOut.current = true
       applyUser(null)
-      queryClient.clear()
       void manager.removeUser()
       const path = window.location.pathname
       if (path === '/login' || path === '/auth/callback') return
@@ -105,7 +110,7 @@ function OidcAuthProvider({ children }: { children: ReactNode }) {
       manager.events.removeAccessTokenExpired(onExpired)
       setUnauthorizedHandler(() => undefined)
     }
-  }, [manager, applyUser, queryClient])
+  }, [manager, applyUser])
 
   const login = useCallback(async (returnTo = '/') => {
     signingOut.current = false

@@ -57,4 +57,11 @@ describe('PaymentChannelsPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '上一页' }))
     expect(await screen.findByText('CHANNEL_1')).toBeInTheDocument()
   })
+
+  it('restores a long cursor from the URL without rounding', async () => {
+    const fetcher = vi.mocked(fetch).mockImplementation(async () => json([]))
+    renderWithApp(<PaymentChannelsPage />, { route: '/channels?after=9007199254740993' })
+    await screen.findByText('没有渠道')
+    expect(String(fetcher.mock.calls[0][0])).toContain('after=9007199254740993&')
+  })
 })

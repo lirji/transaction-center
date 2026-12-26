@@ -1,3 +1,4 @@
+import userEvent from '@testing-library/user-event'
 import { screen } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ProductDetailPage } from './ProductDetailPage'
@@ -62,5 +63,23 @@ describe('ProductDetailPage', () => {
     expect(await screen.findByText('已发布快照不可改商品正文')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: '追加 SKU' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: '编辑' })).not.toBeInTheDocument()
+  })
+
+  it('loads SKU 21 when the server only supports cursor pagination', async () => {
+    const sku = (id: number) => ({
+      skuId: String(id), skuNo: `SKU-${id}`, productId: '9', title: '演示茶', unitPrice: 199,
+      currency: 'CNY', stockType: 'PHYSICAL', specification: {}, revision: 1,
+    })
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const url = String(input)
+      if (url.includes('/numbered-pages/')) return new Response(null, { status: 404 })
+      if (!url.includes('/skus?')) return json(published)
+      return json(url.includes('after=20&') ? [sku(21)] : Array.from({ length: 20 }, (_, i) => sku(i + 1)))
+    })
+    renderWithApp(<ProductDetailPage />, { route: '/products/9', path: '/products/:id' })
+    await screen.findByText('SKU-20')
+    await userEvent.click(screen.getByRole('button', { name: '下一页' }))
+    expect(await screen.findByText('SKU-21')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
   })
 })

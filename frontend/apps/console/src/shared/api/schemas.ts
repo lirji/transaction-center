@@ -1,9 +1,8 @@
 import { z } from 'zod'
-
-export const idString = z.string().regex(/^[1-9][0-9]{0,18}$/)
-export const memberIdString = z.string().regex(/^[1-9][0-9]*$/)
-export const currencyCode = z.string().regex(/^[A-Z]{3}$/)
-export const isoDateTime = z.string().min(1)
+import { idString, memberIdString, currencyCode, isoDateTime } from './primitives'
+export * from './primitives'
+export * from './outboxSchemas'
+export * from './reconciliationSchemas'
 
 export const failureSchema = z.object({
   code: z.string(),
@@ -198,77 +197,6 @@ export const commandResourceSchema = z.object({
   version: z.number().int().min(0),
 })
 export type CommandResource = z.infer<typeof commandResourceSchema>
-
-export const outboxPublicationSchema = z.object({
-  id: z.string(),
-  eventId: z.string(),
-  eventType: z.string(),
-  aggregateId: z.string(),
-  status: z.string(),
-  lastError: z.string().nullable(),
-  firstFailureAt: isoDateTime.nullable(),
-  lastFailureAt: isoDateTime.nullable(),
-  publishedAt: isoDateTime.nullable(),
-  publishedTopic: z.string().nullable(),
-  version: z.number().int(),
-  attemptBase: z.number().int(),
-  replayCount: z.number().int(),
-  failureCount: z.number().int(),
-  publishedPartition: z.number().int().nullable(),
-  publishedOffset: z.number().int().nullable(),
-})
-export type OutboxPublication = z.infer<typeof outboxPublicationSchema>
-
-export const outboxReplayResultSchema = z.object({
-  eventId: z.string(),
-  version: z.number().int(),
-  replayCount: z.number().int(),
-})
-
-export const outboxTaskSchema = z.object({
-  id: z.string(),
-  eventId: z.string().nullable(),
-  referenceHash: z.string(),
-  status: z.enum(['READY', 'RUNNING', 'DONE', 'REVIEW']),
-  attempts: z.number().int(),
-  nextRunAt: isoDateTime,
-  lastError: z.string().nullable(),
-})
-export type OutboxTask = z.infer<typeof outboxTaskSchema>
-
-export const reconciliationCaseSchema = z.object({
-  businessNo: z.string().nullish(),
-  id: z.string(),
-  caseNo: z.string(),
-  channelId: z.string(),
-  statementDate: z.string(),
-  differenceType: z.string(),
-  status: z.string(),
-  version: z.number().int().min(0),
-})
-export type ReconciliationCase = z.infer<typeof reconciliationCaseSchema>
-
-export const reconciliationQueryResultSchema = z.object({
-  businessNo: z.string().nullish(),
-  operationNo: z.string(),
-  caseNo: z.string(),
-  caseVersion: z.number().int().min(1),
-  initialStatus: z.literal('QUEUED'),
-  acceptedAt: isoDateTime,
-})
-
-export const reconciliationOperationSchema = z.object({
-  businessNo: z.string().nullish(),
-  id: z.string(),
-  operationNo: z.string(),
-  caseNo: z.string(),
-  action: z.enum(['QUERY_PAYMENT', 'QUERY_REFUND']),
-  status: z.enum(['QUEUED', 'RUNNING', 'RESULT_ACCEPTED', 'REVIEW']),
-  lastCode: z.string().nullable(),
-  version: z.number().int().min(0),
-  acceptedAt: isoDateTime,
-})
-export type ReconciliationOperation = z.infer<typeof reconciliationOperationSchema>
 
 export const admissionPolicySchema = z.object({
   orderEnabled: z.boolean(),

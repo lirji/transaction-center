@@ -1,7 +1,11 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { api } from './client'
+import { api, setAccessTokenProvider, setUnauthorizedHandler } from './client'
 
-afterEach(() => { vi.unstubAllGlobals() })
+afterEach(() => {
+  vi.unstubAllGlobals()
+  setAccessTokenProvider(() => undefined)
+  setUnauthorizedHandler(() => undefined)
+})
 
 it('propagates navigation cancellation without reporting a gateway timeout', async () => {
   const parent = new AbortController()
@@ -19,6 +23,29 @@ it('skips the network when the observer immediately unsubscribes', async () => {
   vi.stubGlobal('fetch', fetcher)
   const parent = new AbortController()
   const pending = api.order('ORD-1', parent.signal)
+  parent.abort()
+  await expect(pending).rejects.toBe(parent.signal.reason)
+  expect(fetcher).not.toHaveBeenCalled()
+})
+
+it('does not end a new session when an old request returns 401', async () => {
+  const unauthorized = vi.fn()
+  setUnauthorizedHandler(unauthorized)
+  setAccessTokenProvider(() => 'previous')
+  vi.stubGlobal('fetch', async () => new Response(null, { status: 401 }))
+  const pending = api.paymentChannels()
+  setAccessTokenProvider(() => 'current')
+  await expect(pending).rejects.toMatchObject({ status: 401 })
+  expect(unauthorized).not.toHaveBeenCalled()
+  await expect(api.paymentChannels()).rejects.toMatchObject({ status: 401 })
+  expect(unauthorized).toHaveBeenCalledOnce()
+})
+
+it('cancels legacy cursor queries before sending them', async () => {
+  const fetcher = vi.fn()
+  vi.stubGlobal('fetch', fetcher)
+  const parent = new AbortController()
+  const pending = api.productSkus('1', '9007199254740993', 20, parent.signal)
   parent.abort()
   await expect(pending).rejects.toBe(parent.signal.reason)
   expect(fetcher).not.toHaveBeenCalled()
