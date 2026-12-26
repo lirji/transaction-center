@@ -13,3 +13,4 @@ else
   python3 -m unittest discover -s scripts/contracts -p 'test_*.py'
 fi
 python3 -m unittest discover -s scripts/reconciliation -p "test_*.py"
+python3 -m unittest discover -s scripts/readiness -p "test_*.py"

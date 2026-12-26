@@ -15,6 +15,10 @@ concurrency:
 
 jobs:
   verify:
+    outputs:
+      passed: ${{ steps.evidence.outputs.passed }}
+      revision: ${{ steps.evidence.outputs.revision }}
+      run: ${{ steps.evidence.outputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -36,6 +40,10 @@ jobs:
       - name: Verify with isolated MySQL, Kafka and versioned storage
         # Testcontainers启动隔离数据库；不读取共享基础设施或生产凭据。
         run: bash scripts/verify-payment-integration.sh > build-ci.log 2>&1
+      - name: Check required payment evidence
+        id: evidence
+        working-directory: .
+        run: python3 scripts/readiness/payment.py verify
       - name: Preserve verification evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -48,6 +56,10 @@ jobs:
             **/target/failsafe-reports/*.xml
 
   frontend:
+    outputs:
+      passed: ${{ steps.evidence.outputs.passed }}
+      revision: ${{ steps.evidence.outputs.revision }}
+      run: ${{ steps.evidence.outputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
@@ -78,6 +90,10 @@ jobs:
       - name: Real backend, MySQL and OIDC browser integration
         working-directory: .
         run: bash scripts/verify-console-integration.sh > build-console-integration.log 2>&1
+      - name: Check required payment evidence
+        id: evidence
+        working-directory: .
+        run: python3 scripts/readiness/payment.py frontend
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -91,6 +107,10 @@ jobs:
             build-console-integration.log
 
   multi-instance:
+    outputs:
+      passed: ${{ steps.evidence.outputs.passed }}
+      revision: ${{ steps.evidence.outputs.revision }}
+      run: ${{ steps.evidence.outputs.run }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -102,6 +122,10 @@ jobs:
           cache: maven
       - name: Isolated API and worker process fault verification
         run: bash scripts/verify-multi-instance.sh > build-multi-instance.log 2>&1
+      - name: Check required payment evidence
+        id: evidence
+        working-directory: .
+        run: python3 scripts/readiness/payment.py multi-instance
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -111,3 +135,22 @@ jobs:
             build-multi-instance.log
             transaction-server/target/multi-instance/
             transaction-server/target/surefire-reports/
+
+  payment-readiness:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: always()
+    needs: [verify, frontend, multi-instance]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Summarize this revision and block incomplete verification
+        env:
+          PAYMENT_JOBS: ${{ toJSON(needs) }}
+        run: python3 scripts/readiness/payment.py report
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: payment-readiness
+          path: payment-readiness.json
+          if-no-files-found: error
+          retention-days: 7
