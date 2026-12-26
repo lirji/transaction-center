@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ArrowRight, CircleDot, ClipboardList, ShieldCheck } from 'lucide-react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
@@ -25,7 +26,7 @@ function QueueRow<T>({ label, href, query, sampleDetails }: {
   const row = query.data?.[0]
   const sample = row ? sampleDetails(row) : undefined
   return (
-    <tr>
+    <tr data-empty={query.isSuccess && !sample}>
       <th scope="row">{label}</th>
       <td>{sample ? <span className="mono">{sample.reference}</span> : '—'}</td>
       <td>{query.isPending ? '读取中' : query.isError ? <>
@@ -38,6 +39,7 @@ function QueueRow<T>({ label, href, query, sampleDetails }: {
 }
 
 export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
+  const [onlyActive, setOnlyActive] = useState(false)
   const layout = preview ?? 'modern'
   const orderPath = preview ? previewPath(preview, 'orders') : '/orders'
   // 待办按优先顺序读取，避免首屏同时拉取多张队列占满租户并发额度。
@@ -100,8 +102,16 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
 
     {layout === 'analytics' && summary}
     <div className="workbench-top">
-      <Panel className="table-panel">
-        <h2 className="table-title">当前待处理</h2>
+      <Panel className={onlyActive ? 'table-panel active-queues' : 'table-panel'}>
+        <div className="queue-heading">
+          <h2 className="table-title">当前待处理</h2>
+          <label className="queue-toggle">
+            <input type="checkbox" checked={onlyActive} onChange={event => setOnlyActive(event.target.checked)} />
+            隐藏空队列
+          </label>
+        </div>
+        {onlyActive && [refunds, receipts, reconciliation, publications].every(query => query.isSuccess && !query.data?.length) &&
+          <p className="queue-clear" role="status">四个队列均无待处理事项</p>}
         <DataTable tools={false} label="当前待处理事项" className="queue-table overview-queue-table">
           <thead><tr><th scope="col">事项</th><th scope="col">样本编号</th><th scope="col">说明</th><th scope="col">处理入口</th></tr></thead>
           <tbody>
@@ -121,7 +131,7 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
           </tbody>
         </DataTable>
       </Panel>
-      <Panel>
+      <Panel className="merchant-overview">
         <h2>{layout === 'modern' ? '商户信息' : '交易受理'}</h2>
         <dl className="summary-fields admission-summary">
           <div><dt>逻辑商户</dt><dd><Link to="/merchant">{merchantName}</Link></dd></div>

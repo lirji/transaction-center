@@ -11,13 +11,13 @@
 .orders-workspace[data-density="compact"] .data-table-compact tbody :is(th, td) { padding-block: 3px; }
 
 .workbench-banner {
-  min-height: 158px;
+  min-height: 128px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 20px;
-  padding: 25px clamp(16px, 2.2vw, 32px);
+  padding: 18px clamp(16px, 2vw, 28px);
   border-radius: var(--radius-md);
   color: #fff;
   background: radial-gradient(ellipse at 90% -5%, #4659b4 0%, #252e68 45%, #1d264f 78%);
@@ -34,7 +34,7 @@
 .workbench-intake span { color: #d5ddfa; font-size: var(--font-size-caption); }
 .workbench-intake strong { margin-top: 3px; font-size: 16px; }
 .workbench-intake button { background: transparent; color: inherit; border: 1px solid #b3bff569; border-radius: var(--radius-sm); padding: 4px 8px; }
-.workbench-top { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(225px, 1fr); gap: var(--space-4); align-items: start; }
+.workbench-top { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .admission-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .admission-summary > div { padding: 5px 0; }
 .workbench-workspace .overview-queue-table { min-width: 490px; }
@@ -220,3 +220,15 @@
 @media (max-width: 360px) {
   .queue-filter .filter-fields { grid-template-columns: minmax(0, 1fr); }
 }
+
+.active-queues tr[data-empty="true"] { display: none; }
+.queue-toggle { display: flex; align-items: center; gap: 6px; margin-inline-start: auto; min-height: 36px; cursor: pointer; color: var(--ink-600); }
+.queue-toggle input { width: 16px; height: 16px; accent-color: var(--accent); }
+.queue-clear { padding-inline: var(--panel-inset); color: var(--ink-600); }
+.merchant-overview { display: flex; flex-wrap: wrap; gap: 12px 28px; align-items: center; }
+.merchant-overview :is(h2, .admission-summary) { margin: 0; }
+.merchant-overview .admission-summary { flex: 1 1 240px; }
+.overview-queue-table td:last-child a { display: inline-flex; align-items: center; min-height: 32px; white-space: nowrap; }
+.overview-queue-table tbody tr:focus-within { background: var(--accent-soft); }
+
+.workbench-top .queue-heading { --queue-inset: var(--panel-inset); align-items: center; }
