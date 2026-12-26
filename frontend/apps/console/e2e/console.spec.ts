@@ -89,6 +89,144 @@ test.describe('transaction console', () => {
     })
   })
 
+  test('冻结遇到并发变更时关闭旧确认，保留原因且不自动恢复接单', async ({ page }) => {
+    const writes: string[] = []
+    await page.route('**/admin/merchant**', route => {
+      if (route.request().method() === 'POST') {
+        writes.push(route.request().postDataJSON().targetStatus)
+        return route.fulfill({ status: 412, json: { code: 'STALE', message: '版本过期', traceId: 'test', retryable: false } })
+      }
+      return route.fulfill({ json: { merchantId: '1', merchantNo: 'M-1', name: '演示商户',
+        status: writes.length ? 'FROZEN' : 'ACTIVE', version: writes.length + 1 } })
+    })
+    await page.goto('/merchant')
+    await page.getByLabel('原因').fill('核对暂停原因')
+    await page.getByRole('button', { name: '冻结新订单' }).click()
+    await page.getByRole('button', { name: '确认冻结' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: '恢复接单' })).toBeVisible()
+    await expect(page.getByLabel('原因')).toHaveValue('核对暂停原因')
+    expect(writes).toEqual(['FROZEN'])
+  })
+
+  test('准入冲突刷新后重新核对版本，超时保留待核对提示', async ({ page }) => {
+    const versions: string[] = []
+    await page.route('**/admin/admission-policy', route => {
+      if (route.request().method() === 'PATCH') {
+        versions.push(route.request().headers()['if-match'])
+        return route.fulfill({ status: versions.length === 1 ? 412 : 504,
+          json: { code: 'TEST', message: '请核对', traceId: 'test', retryable: false } })
+      }
+      return route.fulfill({ json: { orderEnabled: true, paymentEnabled: !versions.length, version: versions.length + 1 } })
+    })
+    await page.goto('/admission')
+    await choose(page.getByRole('combobox', { name: '新订单受理' }), '关闭新订单')
+    await page.getByLabel('原因').fill('暂停')
+    const save = page.getByRole('button', { name: '保存', exact: true })
+    await save.click()
+    await page.getByRole('button', { name: '确认关闭' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(page.getByLabel('原因')).toHaveValue('暂停')
+    await save.click()
+    await expect(page.getByRole('dialog')).toContainText('版本 2')
+    await page.getByRole('button', { name: '确认关闭' }).click()
+    await expect(page.getByRole('dialog')).toContainText('提交结果待核对')
+    expect(versions).toEqual(['"1"', '"2"'])
+  })
+
+  test('常用筛选只保存枚举与币种，应用时保留当前编号并重置页码', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/orders?orderNo=PRIVATE-A&status=PAID&financialStatus=PAID&currency=CNY')
+    const toggle = page.getByRole('button', { name: '常用筛选', exact: true })
+    await toggle.click()
+    await page.getByRole('button', { name: '保存当前组合' }).click()
+    await expect(page.getByText('当前组合已保存')).toBeVisible()
+    const values = await page.evaluate(() => Object.keys(localStorage)
+      .filter(key => key.startsWith('trade.console.saved:')).map(key => localStorage.getItem(key)))
+    expect(values).toEqual([JSON.stringify([{ status: 'PAID', financialStatus: 'PAID', currency: 'CNY' }])])
+    await page.goto('/orders?orderNo=ORD-1&after=10&size=10')
+    await toggle.click()
+    await page.screenshot({ path: test.info().outputPath('saved.png') })
+    await page.getByRole('button', { name: '待履约 · 已付款 · CNY', exact: true }).click()
+    await expect(page).toHaveURL(/currency=CNY/)
+    const params = new URL(page.url()).searchParams
+    expect(params.get('orderNo')).toBe('ORD-1')
+    expect(params.get('status')).toBe('PAID')
+    expect(params.get('size')).toBe('10')
+    expect(params.has('after')).toBe(false)
+    await toggle.click()
+    await page.getByRole('button', { name: /移除筛选/ }).click()
+    await expect(page.getByRole('button', { name: '保存当前组合' })).toBeEnabled()
+  })
+
+  test('最小列宽与固定选项刷新后仍生效', async ({ page }) => {
+    await page.goto('/orders')
+    const table = page.getByRole('table').first()
+    await page.getByRole('button', { name: '显示设置' }).click()
+    await page.getByRole('checkbox', { name: '固定首列' }).uncheck()
+    await page.getByText('调整最小列宽').click()
+    await page.getByRole('slider', { name: '应付金额最小列宽' }).press('End')
+    await page.reload()
+    await expect(table.getByRole('columnheader', { name: '应付金额' })).toHaveCSS('min-width', '420px')
+    await expect(table).not.toHaveClass(/pin-key/)
+    await page.getByRole('button', { name: '显示设置' }).click()
+    await page.getByText('调整最小列宽').click()
+    await page.getByRole('button', { name: '恢复自动列宽' }).click()
+    await expect(table.getByRole('columnheader', { name: '应付金额' })).not.toHaveCSS('min-width', '420px')
+  })
+
+  test('支付速览同页切换时金额与详情指向同一单', async ({ page }) => {
+    await page.route('**/admin/payments?**', route => route.fulfill({ json: {
+      items: [1, 2].map(i => ({
+        paymentNo: 'PAY-' + i, orderNo: 'ORD-' + i, orderId: String(i), memberId: '11',
+        status: 'PENDING', currency: 'CNY', expectedAmount: i * 1234, activeAttemptNo: null,
+        succeededReceiptNo: null, createdAt: order.createdAt, updatedAt: order.updatedAt, version: 1, closeFenceAt: null,
+      })), nextAfter: null, hasMore: false, observedAt: order.updatedAt,
+    } }))
+    await page.goto('/payments?status=PENDING')
+    const trigger = page.getByRole('button', { name: '支付速览' }).first()
+    await trigger.click()
+    const drawer = page.getByRole('dialog')
+    await expect(drawer).toContainText('CNY 12.34')
+    await drawer.getByRole('button', { name: '下一笔' }).click()
+    await expect(drawer).toContainText('CNY 24.68')
+    await expect(drawer.getByRole('link', { name: '查看完整支付详情' })).toHaveAttribute('href', '/payments/PAY-2')
+    await page.screenshot({ path: test.info().outputPath('payments.png') })
+    await page.keyboard.press('Escape')
+    await expect(trigger).toBeFocused()
+    await expect(page).toHaveURL(/status=PENDING/)
+  })
+
+  test('工作台趋势按需加载，区分缺数和零笔，日链接带北京时区', async ({ page }) => {
+    let reads = 0
+    await page.route('**/admin/operations/analysis?**', route => {
+      reads++
+      const params = new URL(route.request().url()).searchParams
+      const from = params.get('createdFrom')!
+      const to = params.get('createdTo')!
+      const daily = [0, 1, 3, 4, 5, 6].map(i => ({
+        day: new Date(Date.parse(from) + i * 86400000 + 28800000).toISOString().slice(0, 10),
+        orderCount: i * 8, paidOrderCount: i, normalReceipt: '0', normalRefund: '0', netReceipt: '0',
+      }))
+      return route.fulfill({ json: { from, to, currency: 'CNY', observedAt: to, daily,
+        orderStates: [], payableCount: 0, convertedCount: 0 } })
+    })
+    await page.goto('/')
+    const open = page.getByRole('button', { name: '近 7 天趋势' })
+    await expect(open).toBeVisible()
+    expect(reads).toBe(0)
+    await open.click()
+    const trend = page.getByRole('region', { name: '近七个完整日订单趋势' })
+    await expect(trend.getByText('缺数')).toHaveCount(1)
+    await expect(trend.getByRole('link', { name: /^0\s+\d{2}\/\d{2}$/ })).toBeVisible()
+    await trend.screenshot({ path: test.info().outputPath('trend.png') })
+    await trend.getByRole('link', { name: /^8\s+\d{2}\/\d{2}$/ }).click()
+    await expect(page).toHaveURL(/orders\?/)
+    const range = new URL(page.url()).searchParams
+    expect(range.get('createdFrom')).toMatch(/T16:00:00\.000Z$/)
+    expect(Date.parse(range.get('createdTo')!) - Date.parse(range.get('createdFrom')!)).toBe(86400000)
+  })
+
   test('逐条核对保留链接、速览和视图偏好', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/orders?status=PAID')
