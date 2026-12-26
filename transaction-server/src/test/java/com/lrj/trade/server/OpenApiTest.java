@@ -29,6 +29,6 @@ class OpenApiTest {
         for(var path:paths.properties()) for(var operation:path.getValue().properties())
             documented.add(operation.getKey()+" "+path.getKey());
         assertEquals(actual,documented);
-        assertEquals(107,actual.size());
+        assertEquals(108,actual.size());
     }
 }
