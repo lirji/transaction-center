@@ -55,3 +55,11 @@ mvn -Dtest=PaymentAttemptPolicyTest -Dsurefire.failIfNoSpecifiedTests=false -Dtr
 - verify-multi-instance.sh 11 项通过，包含两个 API、两个 Worker 的同键竞争、租约独占、陈旧写回滚、进程退出接管、恢复任务消费及 API 重启。它验证同版多进程，不覆盖生产老包执行新规则。
 - Flyway 在 MySQL 8.4.11 提示其已验证范围至 8.1。实际隔离迁移和回归已执行，生产数据量下的 DDL 时间及锁等待仍需预演。
 - 控制台提交 `0bb47d6`，verify-console-integration.sh 真实 Spring API、OIDC、MySQL 和 Chromium 共 13 项通过。从订单资金明细进入支付，筛选已收款，断言 LEGACY 和已核实新收款，检查北京时间及独立列。
+
+## P0/P1 最终交付与 P2 起点
+
+2026-12-26，任务分支 `feat/cola-payment-attempt-state-machine` 已集成到 [main 的 2313e6a](https://github.com/lirji/transaction-center/commit/2313e6a1238426e516834bb036c69b52822c5c96)。特征测试 4efafb9、支付核心 01731a1、只读控制台 0bb47d6、实施记录 4d87bd1 和 50dbd66，最终合并保留 a4347f2 的共享表格更新。合并后再次通过前端 lint、构建、53 项单测、20 项浏览器合同和 13 项真实联调。[GitHub Actions 51888582110](https://github.com/lirji/transaction-center/actions/runs/51888582110) 对应此提交，verify、frontend、multi-instance 三项均成功。本任务独立工作树已清理。
+
+保留 LEGACY 默认值。没有生产部署、生产迁移或真实扣款授权。R06 仅通过仓内验收，E10、E17、E20 的剩余条件见上表。正式放量前仍需审批、日切、容量、真实渠道幂等与可靠关闭验证，R18 的跨 Worker 协调仍需单独验收。
+
+[P2 数据与接口设计](PAYMENT_DATA_AND_API_DESIGN.md) 沿用当前提交许可、原号恢复与 Inbox 事务。先冻结产品、环境、凭据引用和外部号，再交付买家收银材料、通知、SDK 与模拟闭环。渠道展示材料不构成资金事实，不能借新页面绕过风控或重建支付号。
