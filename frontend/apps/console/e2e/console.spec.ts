@@ -701,3 +701,44 @@ test('商品批次更改筛选后失效，预览与提交使用同一版本', as
   await dialog.getByText('取消').click()
   expect(requests).toHaveLength(1)
 })
+
+test('新版经营分析按日联动，金额精确排序且经典版仍可用', async ({ page }, testInfo) => {
+  await page.route('**/api/v1/trade/**', route => route.fulfill({
+    status: 404, json: { code: 'NOT_FOUND', message: '无测试记录', retryable: false },
+  }))
+  const daily = [42, 67, 56, 89, 72, 104, 96].map((orderCount, index) => ({
+    day: `2026-09-0${index + 1}`, orderCount, paidOrderCount: [26, 51, 38, 63, 58, 80, 67][index],
+    normalReceipt: '12500', normalRefund: '200', netReceipt: ['9007199254740992', '9007199254740993', '-99'][index] ?? '12300',
+  }))
+  await page.route('**/api/v1/trade/admin/operations/analysis?**', route => route.fulfill({ json: {
+    from: '2026-09-01T00:00:00Z', to: '2026-09-08T00:00:00Z', observedAt: '2026-09-08T12:00:00Z',
+    currency: 'CNY', payableCount: 500, convertedCount: 370, orderStates: [], daily,
+  } }))
+  await page.goto('/analytics')
+  await page.getByRole('button', { name: '体验新版分析' }).click()
+  await expect(page).toHaveURL(/view=explore/)
+  const card = page.getByRole('complementary', { name: '单日核对' })
+  await expect(card).toContainText('2026-09-07')
+  await page.getByRole('button', { name: '前一天' }).click()
+  await expect(card).toContainText('2026-09-06')
+  const explorer = page.locator('.daily-explorer')
+  await expect(explorer.locator('.recharts-bar-rectangle').first()).toBeVisible()
+  await explorer.screenshot({ path: testInfo.outputPath('daily.png') })
+  await explorer.locator('.recharts-bar-rectangle').first().click()
+  await expect(card).toContainText('2026-09-01')
+  await page.getByRole('tab', { name: '每日明细' }).click()
+  const table = page.getByRole('table', { name: '每日订单与资金明细' })
+  const sort = table.getByRole('button', { name: '净收款' })
+  await sort.click()
+  await expect(table.locator('tbody tr').first()).toContainText('9,007,199,254,740,993')
+  await sort.click()
+  await expect(table.locator('tbody tr').first()).toContainText('-99')
+  await table.getByRole('button', { name: /2026-09-03/ }).click()
+  await expect(card).toContainText('2026-09-03')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('tab', { name: '每日明细' }).click()
+  await expect(table.locator('tbody tr').first()).toContainText('-99')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.getByRole('button', { name: '返回经典版' }).click()
+  await expect(page.getByRole('button', { name: '查看数据表' })).toBeVisible()
+})

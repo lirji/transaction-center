@@ -148,7 +148,7 @@ function initialPeriod(params: URLSearchParams) {
   }
 }
 
-export function OperationsSummary({ preview }: { preview?: DesignVariant } = {}) {
+export function OperationsSummary({ preview, enhanced = false }: { preview?: DesignVariant; enhanced?: boolean } = {}) {
   const [params, setParams] = useSearchParams()
   const [initial] = useState(() => initialPeriod(params))
   const [from, setFrom] = useState(initial.from)
@@ -189,7 +189,7 @@ export function OperationsSummary({ preview }: { preview?: DesignVariant } = {})
         void summary.refetch()
       } else {
         setRange(next)
-        setParams(next, { replace: true, preventScrollReset: true })
+        setParams(enhanced ? { ...next, view: 'explore' } : next, { replace: true, preventScrollReset: true })
       }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '筛选无效')
@@ -257,7 +257,7 @@ export function OperationsSummary({ preview }: { preview?: DesignVariant } = {})
           }}
         </QueryGate>
       </Panel>
-      <OperationsAnalysis range={range} orderPath={orderPath} showTrend={showTrend} periodReady={summary.isFetched} />
+      <OperationsAnalysis enhanced={enhanced} range={range} orderPath={orderPath} showTrend={showTrend} periodReady={summary.isFetched} />
       {scope && <section ref={factSection} id="financial-facts"><FinancialFacts key={scope} range={range} scope={scope} /></section>}
       <SourceWorkspaces range={range} />
     </div>

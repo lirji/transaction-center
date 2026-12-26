@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { Button, DataTable, Panel } from '../../components/ui'
@@ -7,11 +7,12 @@ import { QueryGate } from '../../shared/ui/QueryGate'
 import { formatInteger } from '../../shared/ui/display'
 import { orderLabels } from '../orders/orderStatus'
 
+const DailyExplorer = lazy(() => import('./DailyExplorer'))
 const percent = new Intl.NumberFormat('zh-CN', { style: 'percent', maximumFractionDigits: 1 })
 const wholeNumber = new Intl.NumberFormat('zh-CN')
 
-export function OperationsAnalysis({ range, orderPath, showTrend, periodReady }: {
-  range: OperationsRange; orderPath: string; showTrend: boolean; periodReady: boolean
+export function OperationsAnalysis({ range, orderPath, showTrend, periodReady, enhanced }: {
+  range: OperationsRange; orderPath: string; showTrend: boolean; periodReady: boolean; enhanced: boolean
 }) {
   const [expanded, setExpanded] = useState(false)
   const [selectedDate, setSelectedDate] = useState<string>()
@@ -27,9 +28,9 @@ export function OperationsAnalysis({ range, orderPath, showTrend, periodReady }:
   return <Panel className="period-summary">
     <div className="panel-head">
       <h2>订单状态与日趋势</h2>
-      {dataView
+      {!enhanced && (dataView
         ? <Button aria-pressed={showTable} onClick={() => setShowTable(!showTable)}>{showTable ? '查看图表' : '查看数据表'}</Button>
-        : <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起分析' : '查看经营分析'}</Button>}
+        : <Button aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>{expanded ? '收起分析' : '查看经营分析'}</Button>)}
     </div>
     {visible && !periodReady && <p className="panel-note" role="status">正在读取统计期间…</p>}
     {visible && periodReady && <QueryGate query={query} emptyTitle="暂无经营分析" emptyDetail="请选择交易期间。">
@@ -51,7 +52,10 @@ export function OperationsAnalysis({ range, orderPath, showTrend, periodReady }:
         </>
         return <>
           {!dataView && statusContext}
-          {dataView && !showTable && <div className="order-trend">
+          {enhanced && <Suspense fallback={<p role="status">正在加载每日分析…</p>}>
+            <DailyExplorer key={JSON.stringify(range)} analysis={analysis} />
+          </Suspense>}
+          {!enhanced && dataView && !showTable && <div className="order-trend">
             <div className="trend-heading">
               <div className="chart-legend"><span>创建订单</span><span>确认付费</span></div>
               <div role="status">{selected ? `${selected.day} · 创建 ${formatInteger(selected.orderCount)} 单 · 确认付费 ${formatInteger(selected.paidOrderCount)} 单` : '暂无日趋势'}</div>
@@ -70,7 +74,7 @@ export function OperationsAnalysis({ range, orderPath, showTrend, periodReady }:
               </div>
             </div>
           </div>}
-          {(!dataView || showTable) && <DataTable label="每日订单与资金" tools={false}>
+          {!enhanced && (!dataView || showTable) && <DataTable label="每日订单与资金" tools={false}>
             <thead><tr><th>日期（北京时间）</th><th className="numeric-cell">创建订单</th>
               <th className="numeric-cell">确认付费订单</th><th className="numeric-cell">净收款（{analysis.currency} 最小单位）</th></tr></thead>
             <tbody>{analysis.daily.map((day) => <tr key={day.day}>
