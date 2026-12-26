@@ -612,12 +612,61 @@ test.describe('transaction console', () => {
     await expect(expand).toBeFocused()
   })
 
+  test('逐条核对在本页翻屏，表格和放大视图保留当前记录', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 740 })
+    let reads = 0
+    await page.route('**/admin/orders?**', route => {
+      reads++
+      return route.fulfill({ json: {
+        items: Array.from({ length: 20 }, (_, i) => ({ ...order, orderId: String(i + 1), orderNo: 'ORD-' + (i + 1) })),
+        nextAfter: null, hasMore: false, observedAt: order.updatedAt,
+      } })
+    })
+    await page.goto('/orders?status=PAID')
+    const region = page.getByRole('region', { name: '订单列表' })
+    const nav = page.getByRole('group', { name: '订单列表本页浏览' })
+    const next = nav.getByRole('button', { name: '下一屏' })
+    const prev = nav.getByRole('button', { name: '上一屏' })
+    await page.getByRole('button', { name: '逐条核对' }).click()
+    await expect(prev).toBeDisabled()
+    await expect(nav).toContainText('/ 20 条')
+    await next.press('Enter')
+    await expect(prev).toBeEnabled()
+    await expect(nav.getByRole('status')).toContainText('本页 2')
+    await nav.scrollIntoViewIfNeeded()
+    await page.screenshot({ path: test.info().outputPath('record-navigation.png') })
+    await page.getByRole('button', { name: '表格视图' }).click()
+    await expect(nav).toHaveCount(0)
+    const aligned = () => region.evaluate(el => {
+      const row = el.querySelector('#order-row-ORD-2')!
+      return Math.abs(row.getBoundingClientRect().top - el.querySelector('thead th')!.getBoundingClientRect().bottom)
+    })
+    await expect.poll(aligned).toBeLessThan(2)
+    await page.getByRole('button', { name: '放大表格' }).click()
+    await expect.poll(aligned).toBeLessThan(2)
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '逐条核对' }).click()
+    await expect(nav.getByRole('status')).toContainText('本页 2')
+    await prev.click()
+    await expect(prev).toBeDisabled()
+    await region.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await expect(next).toBeDisabled()
+    await expect(nav.getByRole('status')).toContainText('20 / 20 条')
+    await page.getByRole('button', { name: '放大表格' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(nav.getByRole('status')).toContainText('19–20 / 20 条')
+    expect(reads).toBe(1)
+    await expect(page).toHaveURL(/status=PAID$/)
+  })
+
   test('逐条核对保留链接、速览和视图偏好', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/orders?status=PAID')
     const list = page.getByRole('region', { name: '订单列表' })
     await page.getByRole('button', { name: '逐条核对' }).click()
     await expect(list.getByRole('listitem')).toContainText('1.99')
+    await expect(page.getByRole('group', { name: '订单列表本页浏览' })).toHaveCount(0)
     await expect(list.getByRole('link', { name: 'ORD-1' })).toBeVisible()
     expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
     await page.screenshot({ path: test.info().outputPath('mobile-record.png'), fullPage: true })
