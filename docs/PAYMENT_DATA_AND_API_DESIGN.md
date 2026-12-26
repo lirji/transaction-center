@@ -1,5 +1,7 @@
 # 支付数据模型、API 与运营端改造
 
+P4 更新。第 5 节的 GET /internal/v1/refunds/{refundNo}/allocations 已按[逐行分摊合同](CHECKOUT_PILOT.md#退款分摊合同)落地，见 [OpenAPI](openapi.json)。其他提案继续按各阶段进度判断。
+
 > 2026-12-26 实施增补见 [P2 收银台](PAYMENT_CHECKOUT.md)。V056、扫码展示、支付通知接收与 SDK 已有仓内实现。以下是原评审稿，示例中的 action 以当前 OpenAPI 的 nextAction 为准。
 
 [原方案](COLA_PAYMENT_INTEGRATION.md) · [渠道](PAYMENT_CHANNEL_DESIGN.md) · [实施计划](PAYMENT_IMPLEMENTATION_PLAN.md) · 基线 a4381c7

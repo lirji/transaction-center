@@ -1,5 +1,7 @@
 # 交易支付跨系统对接合同
 
+P4 更新。第 2 节试点下单新增支付权威登记与规则签收，第 5 节逐行分摊已落地[交易侧查询和同事务凭据](CHECKOUT_PILOT.md#p4-支付归属与退款冲正)。原 V1 事件继续复用，商城封锁旧支付和营销账本尚待联合验证。
+
 [原方案](COLA_PAYMENT_INTEGRATION.md) · [问题清单](PAYMENT_IMPLEMENTATION_PLAN.md) · [接口与数据](PAYMENT_DATA_AND_API_DESIGN.md) · 基线 a4381c7
 
 “已有”仅指静态代码或合同存在。“待接”需要新增适配、配置或生产验收。本文不声明任何外部系统已在线联调。
