@@ -14,11 +14,13 @@ import org.springframework.transaction.support.TransactionTemplate;
 public class PaymentDispatchCoordinator implements PaymentChannelPort.Coordinator {
     private final DispatchGuardMapper guards;
 
+    private final PaymentRecoveryPort payments;
     private final TransactionTemplate tx;
 
     /** 只读写支付尝试的调度字段。 */
-    public PaymentDispatchCoordinator(DispatchGuardMapper guards,PlatformTransactionManager transactions) {
+    public PaymentDispatchCoordinator(DispatchGuardMapper guards,PaymentRecoveryPort payments,PlatformTransactionManager transactions) {
         this.guards=guards;
+        this.payments=payments;
         tx=new TransactionTemplate(transactions);
         tx.setTimeout(5);
     }
@@ -43,7 +45,11 @@ public class PaymentDispatchCoordinator implements PaymentChannelPort.Coordinato
     @Override @Transactional(propagation=Propagation.NEVER)
     public PaymentChannelPort.Outcome invoke(long tenant,PaymentDispatch plan,PaymentChannelPort channels) {
         // NEVER 仍可能存在 Spring 同步上下文，短事务确保网络前归还连接。
-        if(!Boolean.TRUE.equals(tx.execute(status->guards.valid(tenant,plan)))) throw busy();
+        tx.executeWithoutResult(status->{
+            // 许可提交后进程也可能暂停。按订单、意图、尝试锁序复核，避免携带过期授权出站。
+            if("CREATE".equals(plan.action())) payments.assertCreateAllowedInTransaction(tenant,plan);
+            if(guards.start(tenant,plan)!=1) throw busy();
+        });
         var result=channels.invoke(tenant,plan);
         boolean safe="QUERY".equals(plan.action()) && result==PaymentChannelPort.Outcome.CLOSE_RETRYABLE;
         if(!Integer.valueOf(1).equals(tx.execute(status->guards.finish(tenant,plan,safe)))) throw busy();

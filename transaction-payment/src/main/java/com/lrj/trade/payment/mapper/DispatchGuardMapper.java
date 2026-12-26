@@ -12,7 +12,9 @@ public interface DispatchGuardMapper {
     DispatchGuard lock(@Param("tenant") long tenant,@Param("request") String request);
     /** 与支付许可和任务令牌同一事务占用。 */
     int reserve(@Param("tenant") long tenant,@Param("plan") PaymentDispatch plan);
-    /** 网络前及持久化展示材料前复核。 */
+    /** 原子领取当前代次的唯一网络执行权。 */
+    int start(@Param("tenant") long tenant,@Param("plan") PaymentDispatch plan);
+    /** 持久化展示材料前复核。 */
     boolean valid(@Param("tenant") long tenant,@Param("plan") PaymentDispatch plan);
     /** 旧响应不得释放已接管的代次。 */
     int finish(@Param("tenant") long tenant,@Param("plan") PaymentDispatch plan,@Param("safeClose") boolean safeClose);

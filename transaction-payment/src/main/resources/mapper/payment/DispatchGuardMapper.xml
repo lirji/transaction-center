@@ -16,7 +16,7 @@
   </select>
   <update id="reserve">
     UPDATE tc_payment_attempt
-    SET dispatch_epoch=#{plan.epoch},dispatch_operation=#{plan.action},
+    SET dispatch_started=FALSE,dispatch_epoch=#{plan.epoch},dispatch_operation=#{plan.action},
         dispatch_until=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 20 SECOND),
         close_uncertain=IF(#{plan.action}='CLOSE',TRUE,close_uncertain)
     WHERE tenant_id=#{tenant} AND merchant_request_no=#{plan.requestNo}
@@ -28,6 +28,11 @@
     tenant_id=#{tenant} AND merchant_request_no=#{plan.requestNo}
       AND dispatch_epoch=#{plan.epoch} AND dispatch_operation=#{plan.action} AND dispatch_until>UTC_TIMESTAMP(3)
   </sql>
+  <update id="start">
+    UPDATE tc_payment_attempt SET dispatch_started=TRUE
+    WHERE <include refid="owner"/> AND dispatch_started=FALSE
+      AND version=#{plan.attemptVersion} AND status IN ('PREPARED','UNKNOWN')
+  </update>
   <select id="valid" resultType="_boolean" useCache="false">
     SELECT EXISTS(SELECT 1 FROM tc_payment_attempt WHERE <include refid="owner"/>
       AND version=#{plan.attemptVersion} AND status IN ('PREPARED','UNKNOWN'))

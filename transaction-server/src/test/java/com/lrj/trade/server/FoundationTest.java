@@ -6327,6 +6327,19 @@ class FoundationTest {
         }
     }
 
+    @Test void dispatchGuardExpiredRiskAfterCommitCannotReachChannel() {
+        Fixture f=paymentFixture(3); long tenant=f.actor().tenantId();
+        var pay=createPayment(f.actor(),"pay",factOrder(f,"pause").orderNo(),"TEST_A","return");
+        var plan=new TransactionTemplate(transactions).execute(s->
+            coordinator.reserve(tenant,paymentDispatch.prepareInTransaction(tenant,pay.activeAttemptNo()),0));
+        Instant expired=clock.instant().plusSeconds(61);
+        when(clock.instant()).thenReturn(expired);
+        assertCode("PAYMENT_PERMISSION_CHANGED",()->coordinator.invoke(tenant,plan,(owner,duplicate)->{
+            throw new AssertionError("已失效风控许可不能出站");
+        }));
+        assertEquals("QUERY",paymentDispatch.prepare(tenant,pay.activeAttemptNo()).action());
+    }
+
     @Test void dispatchGuardExpiredOwnerCannotOverwriteQrButLateEvidenceIsDurable() {
         Fixture f=paymentFixture(3); long tenant=f.actor().tenantId();
         installProfile(tenant,1);
@@ -6341,6 +6354,10 @@ class FoundationTest {
             @Override public boolean supportsRoute(com.lrj.trade.payment.model.PaymentRoute route) { return true; }
             @Override public Reply execute(com.lrj.trade.payment.model.PaymentDispatch plan,java.time.Duration timeout) {
                 actions.add(plan.action());
+                // 同一许可在有效期内也不能被第二次执行。
+                assertCode("PAYMENT_PERMISSION_CHANGED",()->coordinator.invoke(tenant,old,(owner,duplicate)->{
+                    throw new AssertionError("同一代次重复出站");
+                }));
                 jdbc.update("UPDATE tc_payment_attempt SET dispatch_until=UTC_TIMESTAMP(3) WHERE tenant_id=?",tenant);
                 var next=tx.execute(s->coordinator.reserve(tenant,paymentDispatch.prepareInTransaction(tenant,pay.activeAttemptNo()),0));
                 assertEquals("QUERY",next.action());
@@ -6359,6 +6376,7 @@ class FoundationTest {
         assertEquals("PAID",orders.read(f.actor(),order.orderNo()).status());
         assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
     }
+
     @Test void riskGatewayRealHttpAndMysqlReviewCannotBeOverwrittenOrAutoRenewed() throws Exception {
         try(var gateway=new RiskPlatformPaymentRiskProviderTest.Gateway()) {
             for(String mode:List.of("REVIEW","REJECT","ALLOW","MISMATCH","FORBIDDEN")) {
