@@ -94,6 +94,19 @@
     ]]>
   </insert>
 
+  <insert id="insertReservations">
+    INSERT INTO tc_inventory_reservation(tenant_id,reservation_key,warehouse_id,sku_id,quantity) VALUES
+    <foreach collection="lines" item="line" separator=",">
+      (#{tenant},#{line.key},#{warehouse},#{line.sku},#{line.quantity})
+    </foreach>
+  </insert>
+  <select id="insertedReservations" resultMap="Reservation" useCache="false">
+    SELECT id,warehouse_id AS warehouse,sku_id AS sku,quantity,status
+    FROM tc_inventory_reservation WHERE tenant_id=#{tenant} AND reservation_key IN
+    <foreach collection="lines" item="line" open="(" separator="," close=")">#{line.key}</foreach>
+    ORDER BY sku_id
+  </select>
+
   <!-- 按租户稳定键读取预占编号。 -->
   <select id="findReservationId" resultType="java.lang.String" useCache="false">
     <![CDATA[

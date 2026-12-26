@@ -37,4 +37,21 @@
       WHERE result_ref IS NULL AND tenant_id=#{tenant} AND actor_key=#{actorKey} AND operation=#{operation} AND request_key=#{requestKey}
     ]]>
   </update>
+  <insert id="insertNewBatch">
+    INSERT INTO tc_command(tenant_id, actor_key, operation, request_key, request_hash) VALUES
+    <foreach collection="entries" item="entry" separator=",">
+      (#{tenant}, #{actorKey}, #{operation}, #{entry.key}, #{entry.hash})
+    </foreach>
+  </insert>
+
+  <update id="saveBatch">
+    UPDATE tc_command SET version=version+1, result_ref=CASE request_key
+    <foreach collection="receipts" item="receipt">
+      WHEN #{receipt.key} THEN #{receipt.ref}
+    </foreach>
+    END
+    WHERE tenant_id=#{tenant} AND actor_key=#{actorKey} AND operation=#{operation}
+      AND result_ref IS NULL AND request_key IN
+    <foreach collection="receipts" item="target" open="(" separator="," close=")">#{target.key}</foreach>
+  </update>
 </mapper>

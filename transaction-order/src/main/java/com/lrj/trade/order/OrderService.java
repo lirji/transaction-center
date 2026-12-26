@@ -165,12 +165,15 @@ public class OrderService implements OrderPaymentPort {
         }
         if (mapper.insertItems(actor.tenantId(), order, lines, now) != lines.size())
             throw new TradeException("STATE_CONFLICT", "订单明细写入不完整");
-        for (var line : lines) {
-            String reservation = line.reservation();
-            if (reservation != null) {
-                inventory.reserve(actor, reservation, warehouse, line.sku(), line.quantity());
-                // 零元订单没有渠道收款，也不设置paidAt或消费首单；仅确认履约库存。
-                if(free) inventory.confirm(actor,"zero:"+reservation,reservation);
+        var allocations = lines.stream().filter(line -> line.reservation() != null)
+            .map(line -> new InventoryTradingPort.Allocation(line.reservation(), line.sku(), line.quantity())).toList();
+        if (allocations.size() > 1 && !free) {
+            inventory.reserveForOrder(actor, warehouse, allocations);
+        } else {
+            // 单行不增加批处理开销。零元订单继续逐行预占后立即确认，保持历史事件次序。
+            for (var line : allocations) {
+                inventory.reserve(actor, line.key(), warehouse, line.sku(), line.quantity());
+                if (free) inventory.confirm(actor, "zero:" + line.key(), line.key());
             }
         }
         if(encrypted!=null) mapper.insertAddress(actor.tenantId(),order,encrypted.recipient(),encrypted.phone(),

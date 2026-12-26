@@ -5738,6 +5738,11 @@ class FoundationTest {
                 Long.parseLong(quoted.value().quoteId()), f.warehouse(), shipping()));
             System.out.printf("SKU_BUDGET n=%d quote=%d order=%d%n", size, quoted.statements(), placed.statements());
             assertTrue(quoted.statements() > 0 && placed.statements() > 0);
+            // fe68646 隔离 MySQL 基线。单行不退化，十行和五十行下单至少减少四成。
+            assertTrue(quoted.statements() <= 14, "报价查询不应随 SKU 数线性增长");
+            int baseline = Map.of(1, 36, 5, 96, 10, 171, 50, 771).get(size);
+            int budget = size >= 10 ? baseline * 6 / 10 : baseline;
+            assertTrue(placed.statements() <= budget, "订单 SQL 超出预算 " + budget);
             assertEquals(size, placed.value().items().size());
             assertEquals(100L * size, placed.value().payableAmount());
         }
@@ -5754,6 +5759,48 @@ class FoundationTest {
         assertEquals(List.of(200L,600L),order.items().stream().map(line->line.payableAmount()).toList());
         assertEquals(List.of(2L,3L),order.items().stream().map(line->line.quantity()).toList());
         assertEquals(2,count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RESERVED'",f.actor().tenantId()));
+    }
+
+    @Test void batchReservesOnceAndSupportsSingleLineReplayAndCancellation() throws Exception {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long other = publishedSku(actor, "replay-other", 200, "CNY");
+        inventory.adjust(actor, "stock", f.warehouse(), other, 4, "补货");
+        var quote = quotes.create(actor, "quote", List.of(new QuoteSelection(Long.toString(other), 3L),
+            new QuoteSelection(Long.toString(f.sku()), 2L)));
+        var ordersCreated = parallel(8, () -> orders.create(actor, "batch", Long.parseLong(quote.quoteId()),
+            f.warehouse(), shipping()).orderNo());
+        assertEquals(1, new HashSet<>(ordersCreated).size());
+        String no = ordersCreated.getFirst();
+        for (var item : quote.items()) {
+            String key = no + ":" + item.skuId();
+            String id = jdbc.queryForObject("SELECT id FROM tc_inventory_reservation WHERE tenant_id=? AND reservation_key=?",
+                String.class, tenant, key);
+            long sku = Long.parseLong(item.skuId());
+            assertEquals(id, inventory.reserve(actor, key, f.warehouse(), sku, item.quantity()));
+            assertCode("IDEMPOTENCY_CONFLICT", () -> inventory.reserve(actor, key, f.warehouse(), sku, 1));
+        }
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RESERVE'", tenant));
+        assertEquals(4, count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.inventory-changed.v1'", tenant));
+        orders.cancel(actor, "cancel", no, "撤销");
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RELEASED'", tenant));
+        assertEquals(14, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+    }
+
+    @Test void batchRejectsOldCommandBeforeAnyBalanceChange() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long other = publishedSku(actor, "bound-other", 200, "CNY");
+        inventory.adjust(actor, "stock", f.warehouse(), other, 4, "补货");
+        String prior = inventory.reserve(actor, "existing", f.warehouse(), other, 1);
+        var lines = List.of(new com.lrj.trade.inventory.InventoryTradingPort.Allocation("new", f.sku(), 1),
+            new com.lrj.trade.inventory.InventoryTradingPort.Allocation("existing", other, 1));
+        assertCode("IDEMPOTENCY_CONFLICT", () -> new TransactionTemplate(transactions)
+            .executeWithoutResult(tx -> inventory.reserveForOrder(actor, f.warehouse(), lines)));
+        assertEquals(prior, inventory.reserve(actor, "existing", f.warehouse(), other, 1));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND request_key='new'", actor.tenantId()));
+        assertEquals(1, count("SELECT SUM(reserved) FROM tc_inventory_balance WHERE tenant_id=?", actor.tenantId()));
     }
 
     @Test void multiSkuOrderFailureRollsBackAllReservationsAndSnapshots() {
