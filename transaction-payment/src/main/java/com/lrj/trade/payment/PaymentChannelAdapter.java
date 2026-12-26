@@ -12,6 +12,9 @@ public interface PaymentChannelAdapter {
     /** 历史适配器默认不能消费新增扫码映射，产品和环境必须显式匹配。 */
     default boolean supportsRoute(com.lrj.trade.payment.model.PaymentRoute route) { return false; }
 
+    /** 只允许合同证明原号可重复关闭的适配器显式启用。 */
+    default boolean supportsSafeCloseReplay() { return false; }
+
     /** 默认禁止补建；启用需认证原号永久去重、同参数重放及关闭后不可复活合同。 */
     default boolean supportsSafeCreateReplay() { return false; }
 
@@ -24,7 +27,7 @@ public interface PaymentChannelAdapter {
     Reply execute(PaymentDispatch plan,Duration timeout);
 
     /** 非终态没有资金结论；证据在耐久接收前不能代表本地已经入账。 */
-    enum State { UNKNOWN, PENDING, EVIDENCE, REPLAYABLE_ABSENCE }
+    enum State { UNKNOWN, PENDING, EVIDENCE, REPLAYABLE_ABSENCE, CLOSE_RETRYABLE }
 
     /** 扫码动作只有展示含义，不能据此认定支付成功。 */
     record Qr(String value,java.time.Instant expiresAt) {

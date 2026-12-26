@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lrj.trade.payment.mapper.DispatchGuardMapper">
+  <resultMap id="guard" type="com.lrj.trade.payment.model.DispatchGuard">
+    <constructor>
+      <arg column="dispatch_epoch" javaType="_long"/>
+      <arg column="busy" javaType="_boolean"/>
+      <arg column="abandoned" javaType="_boolean"/>
+      <arg column="close_uncertain" javaType="_boolean"/>
+    </constructor>
+  </resultMap>
+  <select id="lock" resultMap="guard" useCache="false">
+    SELECT dispatch_epoch,COALESCE(dispatch_until>UTC_TIMESTAMP(3),0) AS busy,
+      dispatch_until IS NOT NULL AS abandoned,close_uncertain
+    FROM tc_payment_attempt WHERE tenant_id=#{tenant} AND merchant_request_no=#{request} FOR UPDATE
+  </select>
+  <update id="reserve">
+    UPDATE tc_payment_attempt
+    SET dispatch_epoch=#{plan.epoch},dispatch_operation=#{plan.action},
+        dispatch_until=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 20 SECOND),
+        close_uncertain=IF(#{plan.action}='CLOSE',TRUE,close_uncertain)
+    WHERE tenant_id=#{tenant} AND merchant_request_no=#{plan.requestNo}
+      AND version=#{plan.attemptVersion} AND dispatch_epoch+1=#{plan.epoch}
+      AND (dispatch_until IS NULL OR dispatch_until &lt;= UTC_TIMESTAMP(3))
+      AND status IN ('PREPARED','UNKNOWN')
+  </update>
+  <sql id="owner">
+    tenant_id=#{tenant} AND merchant_request_no=#{plan.requestNo}
+      AND dispatch_epoch=#{plan.epoch} AND dispatch_operation=#{plan.action} AND dispatch_until>UTC_TIMESTAMP(3)
+  </sql>
+  <select id="valid" resultType="_boolean" useCache="false">
+    SELECT EXISTS(SELECT 1 FROM tc_payment_attempt WHERE <include refid="owner"/>
+      AND version=#{plan.attemptVersion} AND status IN ('PREPARED','UNKNOWN'))
+  </select>
+  <update id="finish">
+    UPDATE tc_payment_attempt SET dispatch_until=NULL,dispatch_operation=NULL,
+      close_uncertain=IF(#{safeClose},FALSE,close_uncertain)
+    WHERE <include refid="owner"/>
+  </update>
+</mapper>

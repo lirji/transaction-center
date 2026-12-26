@@ -19,6 +19,7 @@ public class PaymentCheckoutService {
     private final PaymentService payments;
     private final OrderPaymentPort orders;
     private final PaymentMapper mapper;
+    private final DispatchGuardMapper guards;
     private final ChannelMapper channels;
     private final PaymentRiskMapper risks;
     private final PaymentAttemptPolicyRouter policies;
@@ -26,10 +27,10 @@ public class PaymentCheckoutService {
     private final Clock clock;
 
     /** 复用原订单锁、会员授权与托管密钥环。 */
-    public PaymentCheckoutService(PaymentService payments,OrderPaymentPort orders,PaymentMapper mapper,
+    public PaymentCheckoutService(PaymentService payments,OrderPaymentPort orders,PaymentMapper mapper,DispatchGuardMapper guards,
             ChannelMapper channels,PaymentRiskMapper risks,PaymentAttemptPolicyRouter policies,
             CallbackPayloadProtector protector,Clock clock) {
-        this.payments=payments; this.orders=orders; this.mapper=mapper; this.channels=channels;
+        this.payments=payments; this.orders=orders; this.mapper=mapper; this.guards=guards; this.channels=channels;
         this.risks=risks; this.policies=policies; this.protector=protector; this.clock=clock;
     }
 
@@ -43,7 +44,7 @@ public class PaymentCheckoutService {
         if(!plan.requestNo().equals(intent.activeAttemptNo()) || intent.closeFenceAt()!=null
             || !"PENDING_PAYMENT".equals(order.status()) || !"PENDING".equals(intent.status())) return;
         var attempt=mapper.lockAttempt(tenant,plan.requestNo()).getFirst();
-        if(attempt.version()!=plan.attemptVersion() || !"UNKNOWN".equals(attempt.status()) || attempt.submittedAt()==null
+        if((plan.epoch()>0 && !guards.valid(tenant,plan)) || attempt.version()!=plan.attemptVersion() || !"UNKNOWN".equals(attempt.status()) || attempt.submittedAt()==null
             || !route.equals(mapper.route(tenant,plan.requestNo()).stream().findFirst().orElse(null))
             || !mapper.checkoutAction(tenant,route.attemptId()).isEmpty()) return;
         Instant now=clock.instant().truncatedTo(ChronoUnit.MILLIS);

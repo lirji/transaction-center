@@ -399,6 +399,7 @@ class FoundationTest {
     @Autowired com.lrj.trade.payment.ChannelConfigurationService paymentChannels;
     @Autowired com.lrj.trade.payment.PaymentService payments;
     @Autowired com.lrj.trade.payment.PaymentDispatchService paymentDispatch;
+    @Autowired com.lrj.trade.payment.PaymentChannelPort.Coordinator coordinator;
     @Autowired com.lrj.trade.payment.statemachine.PaymentAttemptPolicyRouter attemptPolicies;
     @Autowired com.lrj.trade.payment.PaymentObservationPort paymentObservations;
     @Autowired com.lrj.trade.payment.PaymentRiskPort paymentRisks;
@@ -3625,7 +3626,7 @@ class FoundationTest {
         var calls=new java.util.concurrent.atomic.AtomicInteger();
         var worker=new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,(tenant,plan)->{
             assertEquals("CREATE",plan.action()); calls.incrementAndGet(); return com.lrj.trade.payment.PaymentChannelPort.Outcome.PENDING;
-        },transactions,custom);
+        },coordinator,transactions,custom);
         for(int i=0;i<8;i++) {
             var prior=jobLeases.claim(f.actor().tenantId(),JobType.PAYMENT_RECOVER,"prior",1,30000).getFirst();
             new TransactionTemplate(transactions).executeWithoutResult(s->jobLeases.retry(prior,100,"RISK_WAIT"));
@@ -3646,7 +3647,7 @@ class FoundationTest {
         List<String> calls=new ArrayList<>();
         var worker=new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,(tenant,plan)->{
             calls.add(plan.action()); return com.lrj.trade.payment.PaymentChannelPort.Outcome.PENDING;
-        },transactions,custom);
+        },coordinator,transactions,custom);
         worker.runBatch(f.actor().tenantId(),"risk",1); makeRecoveryDue(f.actor().tenantId()); worker.runBatch(f.actor().tenantId(),"risk",1);
         assertFalse(calls.contains("CREATE"));
         assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_attempt WHERE tenant_id=? AND submitted_at IS NOT NULL",f.actor().tenantId()));
@@ -3675,7 +3676,7 @@ class FoundationTest {
         });
         var worker=new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,(tenant,plan)->{
             fail("失效风险工作者不得调用渠道"); return null;
-        },transactions,custom);
+        },coordinator,transactions,custom);
         assertEquals(com.lrj.trade.jobs.PaymentRecoveryWorker.Outcome.LEASE_LOST,worker.processLease(lease));
         assertEquals("PENDING",riskEvaluation(f.actor().tenantId(),p.activeAttemptNo()).state());
         assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_attempt WHERE tenant_id=? AND submitted_at IS NOT NULL",f.actor().tenantId()));
@@ -3857,7 +3858,7 @@ class FoundationTest {
             }
         };
         var worker=new com.lrj.trade.jobs.OrderResolutionWorker(jobLeases,orderResolution,
-            new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations),transactions);
+            new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations),coordinator,transactions);
         assertEquals(List.of(com.lrj.trade.jobs.OrderResolutionWorker.Outcome.RETRY),worker.runBatch(f.actor().tenantId(),"worker",1));
         assertEquals("CLOSING",orders.read(f.actor(),order.orderNo()).status());
         assertEquals(1,inventory.balances(f.actor().tenantId(),0,100).getFirst().reserved());
@@ -3980,7 +3981,7 @@ class FoundationTest {
             }
         };
         var worker=new com.lrj.trade.jobs.OrderResolutionWorker(jobLeases,orderResolution,
-            new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations),transactions);
+            new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations),coordinator,transactions);
         assertEquals(List.of(com.lrj.trade.jobs.OrderResolutionWorker.Outcome.RETRY),worker.runBatch(f.actor().tenantId(),"worker",1));
         assertEquals("CLOSING",orders.read(f.actor(),order.orderNo()).status());
         assertEquals(1,inventory.balances(f.actor().tenantId(),0,100).getFirst().reserved());
@@ -4122,7 +4123,8 @@ class FoundationTest {
         orders.cancel(f.actor(),"cancel",order.orderNo(),"用户取消");
         AtomicLong calls=new AtomicLong();
         var worker=recoveryWith(plan->{
-            assertEquals("CLOSE",plan.action());
+            // 首次关单返回未定，第二次必须查询原号取得可靠关单证明。
+            assertEquals(calls.get()==0?"CLOSE":"QUERY",plan.action());
             if(calls.incrementAndGet()==1)
                 return new com.lrj.trade.payment.PaymentChannelAdapter.Reply(com.lrj.trade.payment.PaymentChannelAdapter.State.PENDING,null);
             return new com.lrj.trade.payment.PaymentChannelAdapter.Reply(com.lrj.trade.payment.PaymentChannelAdapter.State.EVIDENCE,
@@ -4212,7 +4214,7 @@ class FoundationTest {
             }
         };
         var channel=new com.lrj.trade.payment.PaymentChannelService(List.of(adapter),callbackInbox,paymentObservations,checkout);
-        return new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,channel,transactions,paymentRisks);
+        return new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,channel,coordinator,transactions,paymentRisks);
     }
 
     private void makeRecoveryDue(long tenant) {
@@ -6280,5 +6282,81 @@ class FoundationTest {
             assertEquals("REVIEW",worker.get(5,TimeUnit.SECONDS).action());
             assertEquals("PREPARED",payments.read(f.actor(),pay.paymentNo()).attemptStatus());
         }
+    }
+
+    @Test void dispatchGuardSerializesWorkersAndRequiresFreshCloseProof() throws Exception {
+        for(boolean orderFirst:List.of(true,false)) {
+            Fixture f=paymentFixture(3); long tenant=f.actor().tenantId();
+            var order=factOrder(f,"race");
+            var pay=createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+            paymentDispatch.prepare(tenant,pay.activeAttemptNo());
+            orders.cancel(f.actor(),"cancel",order.orderNo(),"取消");
+            var entered=new CountDownLatch(1); var release=new CountDownLatch(1);
+            var actions=new CopyOnWriteArrayList<String>();
+            com.lrj.trade.payment.PaymentChannelPort channel=(owner,plan)->{
+                assertEquals(tenant,owner); assertEquals(pay.activeAttemptNo(),plan.requestNo());
+                assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(jdbc.getDataSource()));
+                actions.add(plan.action());
+                if(actions.size()==1) {
+                    entered.countDown();
+                    try { assertTrue(release.await(10,TimeUnit.SECONDS)); }
+                    catch(InterruptedException ex) { throw new AssertionError(ex); }
+                    return com.lrj.trade.payment.PaymentChannelPort.Outcome.UNKNOWN;
+                }
+                return "QUERY".equals(plan.action())?com.lrj.trade.payment.PaymentChannelPort.Outcome.CLOSE_RETRYABLE:
+                    com.lrj.trade.payment.PaymentChannelPort.Outcome.PENDING;
+            };
+            var payment=new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,channel,coordinator,transactions,paymentRisks);
+            var resolution=new com.lrj.trade.jobs.OrderResolutionWorker(jobLeases,orderResolution,channel,coordinator,transactions);
+            Runnable recover=()->assertEquals(List.of(com.lrj.trade.jobs.PaymentRecoveryWorker.Outcome.RETRY),payment.runBatch(tenant,"pay",1));
+            Runnable resolve=()->assertEquals(List.of(com.lrj.trade.jobs.OrderResolutionWorker.Outcome.RETRY),resolution.runBatch(tenant,"order",1));
+            try(var pool=Executors.newSingleThreadExecutor()) {
+                var first=pool.submit(orderFirst?resolve:recover);
+                try {
+                    assertTrue(entered.await(6,TimeUnit.SECONDS));
+                    (orderFirst?recover:resolve).run();
+                    assertEquals(List.of("CLOSE"),actions);
+                    assertEquals("CLOSING",orders.read(f.actor(),order.orderNo()).status());
+                } finally { release.countDown(); }
+                first.get(5,TimeUnit.SECONDS);
+            }
+            makeRecoveryDue(tenant);recover.run();
+            makeRecoveryDue(tenant);recover.run();
+            assertEquals(List.of("CLOSE","QUERY","CLOSE"),actions);
+            assertEquals(1,inventory.balances(tenant,0,100).getFirst().reserved());
+        }
+    }
+
+    @Test void dispatchGuardExpiredOwnerCannotOverwriteQrButLateEvidenceIsDurable() {
+        Fixture f=paymentFixture(3); long tenant=f.actor().tenantId();
+        installProfile(tenant,1);
+        var order=factOrder(f,"stale");
+        var pay=createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+        var tx=new TransactionTemplate(transactions);
+        var old=tx.execute(s->coordinator.reserve(tenant,paymentDispatch.prepareInTransaction(tenant,pay.activeAttemptNo()),0));
+        assertEquals("CREATE",old.action());
+        var actions=new ArrayList<String>();
+        var late=new com.lrj.trade.payment.PaymentChannelAdapter() {
+            @Override public String channelCode() { return "TEST_A"; }
+            @Override public boolean supportsRoute(com.lrj.trade.payment.model.PaymentRoute route) { return true; }
+            @Override public Reply execute(com.lrj.trade.payment.model.PaymentDispatch plan,java.time.Duration timeout) {
+                actions.add(plan.action());
+                jdbc.update("UPDATE tc_payment_attempt SET dispatch_until=UTC_TIMESTAMP(3) WHERE tenant_id=?",tenant);
+                var next=tx.execute(s->coordinator.reserve(tenant,paymentDispatch.prepareInTransaction(tenant,pay.activeAttemptNo()),0));
+                assertEquals("QUERY",next.action());
+                assertTrue(next.epoch()>plan.epoch());
+                checkout.save(plan,new Qr("stale",clock.instant().plusSeconds(20)));
+                assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_checkout_action WHERE tenant_id=?",tenant));
+                return new Reply(State.EVIDENCE,verifiedCallback(f,pay,"late","late-money",plan.amount()));
+            }
+        };
+        var channel=new com.lrj.trade.payment.PaymentChannelService(List.of(late),callbackInbox,paymentObservations,checkout);
+        assertEquals("PAYMENT_PERMISSION_CHANGED",assertThrows(TradeException.class,()->coordinator.invoke(tenant,old,channel)).code());
+        assertThrows(TradeException.class,()->coordinator.invoke(tenant,old,channel));
+        assertEquals(List.of("CREATE"),actions);
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_payment_attempt WHERE tenant_id=? AND dispatch_epoch=2 AND dispatch_operation='QUERY'",tenant));
+        callbackWorker.runBatch(tenant,"late",1);
+        assertEquals("PAID",orders.read(f.actor(),order.orderNo()).status());
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
     }
 }

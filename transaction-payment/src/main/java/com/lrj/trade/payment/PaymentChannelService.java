@@ -75,6 +75,11 @@ public class PaymentChannelService implements PaymentChannelPort {
                 throw new TradeException("CHANNEL_PROTOCOL_INVALID","渠道不具备安全补建合同");
             return Outcome.REPLAYABLE_ABSENCE;
         }
+        if(reply.state()==PaymentChannelAdapter.State.CLOSE_RETRYABLE) {
+            if(!"QUERY".equals(plan.action()) || !adapter.supportsSafeCloseReplay())
+                throw new TradeException("CHANNEL_PROTOCOL_INVALID","缺少可重复关闭的查单证明");
+            return plan.epoch()==0?Outcome.PENDING:Outcome.CLOSE_RETRYABLE;
+        }
         var evidence=reply.evidence();
         if(!Objects.equals(plan.requestNo(),evidence.requestNo())
             || !Objects.equals(plan.channelCode(),evidence.channelCode())

@@ -19,13 +19,14 @@ public class PaymentRecoveryWorker {
     private final JobLeaseService jobs;
     private final PaymentRecoveryPort payments;
     private final PaymentChannelPort channels;
+    private final PaymentChannelPort.Coordinator coordinator;
     private final PaymentRiskPort risks;
     private final TransactionTemplate tx;
 
     /** 所有本地事务有界；不在事务回调内执行渠道或等待网络。 */
     public PaymentRecoveryWorker(JobLeaseService jobs,PaymentRecoveryPort payments,PaymentChannelPort channels,
-        PlatformTransactionManager transactions,PaymentRiskPort risks) {
-        this.jobs=jobs; this.payments=payments; this.channels=channels;
+        PaymentChannelPort.Coordinator coordinator,PlatformTransactionManager transactions,PaymentRiskPort risks) {
+        this.coordinator=coordinator; this.jobs=jobs; this.payments=payments; this.channels=channels;
         this.risks=risks;
         this.tx=new TransactionTemplate(transactions); this.tx.setTimeout(10);
     }
@@ -55,36 +56,40 @@ public class PaymentRecoveryWorker {
             throw new TradeException("INVALID_ARGUMENT","支付恢复工作者拒绝其他任务类型");
         try {
             var plan=tx.execute(status->{
-                var prepared=payments.prepareInTransaction(lease.tenantId(),lease.businessKey());
+                var prepared=coordinator.reserve(lease.tenantId(),payments.prepareInTransaction(lease.tenantId(),lease.businessKey()),0);
                 if("DONE".equals(prepared.action())) jobs.complete(lease);
                 else if("REVIEW".equals(prepared.action())) jobs.review(lease,"PAYMENT_REVIEW_REQUIRED");
+                else if("BUSY".equals(prepared.action())) jobs.retry(lease,2000,"PAYMENT_DISPATCH_BUSY");
                 else jobs.fenceAndRenew(lease,30000);
                 payments.assertCreateAllowedInTransaction(lease.tenantId(),prepared);
                 return prepared;
             });
+            if("BUSY".equals(plan.action())) return Outcome.RETRY;
             if("DONE".equals(plan.action())) return Outcome.DONE;
             if("REVIEW".equals(plan.action())) return Outcome.REVIEW;
             if("RISK".equals(plan.action())) return evaluateRisk(lease);
             // 许可事务已提交；网络期间不持数据库锁，原请求号不会随重试生成。
-            var result=channels.invoke(lease.tenantId(),plan);
+            var result=coordinator.invoke(lease.tenantId(),plan,channels);
             if(result==PaymentChannelPort.Outcome.REPLAYABLE_ABSENCE) {
                 // 每次租约最多一次同号补建；网络查询之后重新锁订单，不能使用取消前的旧计划。
                 var replay=tx.execute(status->{
-                    var prepared=payments.prepareReplayInTransaction(lease.tenantId(),lease.businessKey());
+                    var prepared=coordinator.reserve(lease.tenantId(),payments.prepareReplayInTransaction(lease.tenantId(),lease.businessKey()),plan.epoch());
                     if("DONE".equals(prepared.action())) jobs.complete(lease);
                     else if("REVIEW".equals(prepared.action())) jobs.review(lease,"PAYMENT_REVIEW_REQUIRED");
+                    else if("BUSY".equals(prepared.action())) jobs.retry(lease,2000,"PAYMENT_DISPATCH_BUSY");
                     else jobs.fenceAndRenew(lease,30000);
                     payments.assertCreateAllowedInTransaction(lease.tenantId(),prepared);
                     return prepared;
                 });
+                if("BUSY".equals(replay.action())) return Outcome.RETRY;
                 if("DONE".equals(replay.action())) return Outcome.DONE;
                 if("REVIEW".equals(replay.action())) return Outcome.REVIEW;
                 if("RISK".equals(replay.action())) return evaluateRisk(lease);
-                result=channels.invoke(lease.tenantId(),replay);
+                result=coordinator.invoke(lease.tenantId(),replay,channels);
             }
             String code=switch(result) {
                 case UNKNOWN -> "CHANNEL_UNKNOWN";
-                case PENDING -> "CHANNEL_PENDING";
+                case PENDING,CLOSE_RETRYABLE -> "CHANNEL_PENDING";
                 case EVIDENCE_ACCEPTED -> "EVIDENCE_PENDING";
                 case UNAVAILABLE -> "CHANNEL_UNAVAILABLE";
                 case REPLAYABLE_ABSENCE -> "CHANNEL_PROTOCOL_RETRY";

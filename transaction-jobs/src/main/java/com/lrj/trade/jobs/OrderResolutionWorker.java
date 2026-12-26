@@ -18,11 +18,12 @@ public class OrderResolutionWorker {
     private final JobLeaseService jobs;
     private final OrderResolutionPort orders;
     private final PaymentChannelPort channels;
+    private final PaymentChannelPort.Coordinator coordinator;
     private final TransactionTemplate tx;
 
     /** 任务业务处理十秒事务，网络只在提交后的阶段执行。 */
-    public OrderResolutionWorker(JobLeaseService jobs,OrderResolutionPort orders,PaymentChannelPort channels,PlatformTransactionManager transactions) {
-        this.jobs=jobs; this.orders=orders; this.channels=channels;
+    public OrderResolutionWorker(JobLeaseService jobs,OrderResolutionPort orders,PaymentChannelPort channels,PaymentChannelPort.Coordinator coordinator,PlatformTransactionManager transactions) {
+        this.coordinator=coordinator; this.jobs=jobs; this.orders=orders; this.channels=channels;
         this.tx=new TransactionTemplate(transactions); this.tx.setTimeout(10);
     }
 
@@ -56,7 +57,15 @@ public class OrderResolutionWorker {
                     case DONE -> jobs.complete(lease);
                     case REVIEW -> jobs.review(lease,"ORDER_REVIEW_REQUIRED");
                     case WAIT -> jobs.retry(lease,prepared.delayMillis(),"ORDER_NOT_DUE");
-                    case NETWORK -> jobs.fenceAndRenew(lease,30000);
+                    case NETWORK -> {
+                        var granted=coordinator.reserve(lease.tenantId(),prepared.dispatch(),0);
+                        if("BUSY".equals(granted.action())) {
+                            jobs.retry(lease,2000,"PAYMENT_DISPATCH_BUSY");
+                            return new OrderResolutionPort.Plan(OrderResolutionPort.State.WAIT,2000,null);
+                        }
+                        jobs.fenceAndRenew(lease,30000);
+                        return new OrderResolutionPort.Plan(prepared.state(),0,granted);
+                    }
                 }
                 return prepared;
             });
@@ -65,7 +74,7 @@ public class OrderResolutionWorker {
                 case REVIEW: return Outcome.REVIEW;
                 case WAIT: return Outcome.RETRY;
                 case NETWORK:
-                    channels.invoke(lease.tenantId(),plan.dispatch());
+                    coordinator.invoke(lease.tenantId(),plan.dispatch(),channels);
                     // 接收成功仅意味证据已入库，必须等回调处理后的本地订单终态再完成任务。
                     return retry(lease,"ORDER_CLOSE_PENDING");
                 default: throw new IllegalStateException("订单解析状态无效");
@@ -74,7 +83,7 @@ public class OrderResolutionWorker {
             return retry(lease,"DATABASE_RETRY");
         } catch(TradeException error) {
             if("JOB_LEASE_LOST".equals(error.code())) return Outcome.LEASE_LOST;
-            if(Set.of("CALLBACK_ENCRYPTION_UNAVAILABLE","CHANNEL_PROTOCOL_INVALID","CHANNEL_BINDING_CONFLICT",
+            if(Set.of("PAYMENT_PERMISSION_CHANGED","CALLBACK_ENCRYPTION_UNAVAILABLE","CHANNEL_PROTOCOL_INVALID","CHANNEL_BINDING_CONFLICT",
                 "CALLBACK_BINDING_CONFLICT","CALLBACK_FACT_CONFLICT","INVALID_ARGUMENT").contains(error.code()))
                 return retry(lease,"ORDER_EVIDENCE_RETRY");
             throw error;
