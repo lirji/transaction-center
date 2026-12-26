@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { OperationsReview } from '../OperationsReview'
 import { operationLabel } from '../../shared/ui/operationLabels'
 import { WorkSections } from '../../components/WorkspaceNavigation'
@@ -10,9 +11,8 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Field, Modal, PageHeader, Panel, StateBanner, DataTable } from '../../components/ui'
-import { api, type ReconciliationCase } from '../../shared/api/client'
+import { api, isVersionConflict, isUncertainWrite, type ReconciliationCase } from '../../shared/api/client'
 import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
-import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
 import { useAuth } from '../../shared/auth/useAuth'
 import { TRADE_RECONCILIATION_QUERY } from '../../shared/auth/auth-context'
 import { formatBeijingTime } from '../../shared/ui/display'
@@ -45,11 +45,31 @@ export function ReconciliationPage() {
       api.queryReconciliationCase(payload.caseNo, { expectedVersion: payload.expectedVersion, action: payload.action, reason: payload.reason, ticketRef: payload.ticketRef }),
     onSuccess: async () => {
       setSelected(undefined)
+      setReason('')
+      setTicketRef('')
       await queryClient.invalidateQueries({ queryKey: ['recon-ops'] })
       await queryClient.invalidateQueries({ queryKey: ['recon-cases'] })
     },
-    onError: (error) => void invalidateIfVersionConflict(queryClient, error, ['recon-cases']),
+    onError: async error => {
+      if (isVersionConflict(error) || isUncertainWrite(error)) {
+        await Promise.all(['recon-cases', 'recon-ops'].map(key => queryClient.invalidateQueries({ queryKey: [key] })))
+      }
+    },
   })
+
+  const live = cases.data?.find(row => row.caseNo === selected?.caseNo)
+  const stale = !live || live.version !== selected?.version || live.status !== selected?.status || live.status === 'CLOSED'
+  const checkFirst = stale || isVersionConflict(queryCase.error) || isUncertainWrite(queryCase.error)
+  const blocked = !canQuery || checkFirst || cases.isError || cases.isFetching || queryCase.isPending || !reason.trim() || !ticketRef.trim()
+  const guard = useDraftGuard('查单申请', Boolean(selected && (reason || ticketRef || action !== 'QUERY_PAYMENT')))
+  function closeAction() {
+    if (queryCase.isPending) return
+    guard.request(() => {
+      setSelected(undefined)
+      setReason('')
+      setTicketRef('')
+    })
+  }
 
   return (
     <div className="workspace queue-workspace">
@@ -155,10 +175,12 @@ export function ReconciliationPage() {
         <NumberedCursorPager numbered={operations.numbered} onNumber={setOperationPage} scope={['recon-operations', opState, operationNumber]} after={opAfter} onPage={setOpAfter} pageSize={operationSize} onPageSize={setOperationSize}
           rows={operations.isSuccess ? operations.data : undefined} getCursor={(row) => row.id} />
       </Panel>
+      {guard.dialog}
       {selected && (
-        <Modal title="原渠道只查单" description={`差异单号 ${selected.caseNo} · 版本 ${selected.version}。202 只表示排队。`} pending={queryCase.isPending} onClose={() => setSelected(undefined)}>
+        <Modal title="原渠道只查单" description={`差异单号 ${selected.caseNo} · 版本 ${selected.version}。202 只表示排队。`} pending={queryCase.isPending} onClose={closeAction}>
           <form onSubmit={(event) => {
             event.preventDefault()
+            if (blocked) return
             queryCase.mutate({
               caseNo: selected.caseNo,
               expectedVersion: selected.version,
@@ -167,18 +189,20 @@ export function ReconciliationPage() {
               ticketRef: ticketRef.trim(),
             })
           }}>
-            <MutationBanner error={queryCase.error} />
+            {checkFirst && !isUncertainWrite(queryCase.error)
+              ? <StateBanner tone="warn" title="请重新核对差异单" detail="原记录已变化，请关闭弹窗并从最新队列重新选择。" />
+              : <MutationBanner error={queryCase.error} />}
             <Field label="查单动作">
-              <Select value={action} onChange={(value) => setAction(value as typeof action)}>
+              <Select disabled={checkFirst || queryCase.isPending} value={action} onChange={(value) => setAction(value as typeof action)}>
                 <option value="QUERY_PAYMENT">{operationLabel('QUERY_PAYMENT')}</option>
                 <option value="QUERY_REFUND">{operationLabel('QUERY_REFUND')}</option>
               </Select>
             </Field>
-            <Field label="原因"><textarea value={reason} onChange={(event) => setReason(event.target.value)} required /></Field>
-            <Field label="工单引用"><input value={ticketRef} onChange={(event) => setTicketRef(event.target.value)} required /></Field>
+            <Field label="原因"><textarea maxLength={255} readOnly={checkFirst || queryCase.isPending} value={reason} onChange={(event) => setReason(event.target.value)} required /></Field>
+            <Field label="工单引用"><input maxLength={128} readOnly={checkFirst || queryCase.isPending} value={ticketRef} onChange={(event) => setTicketRef(event.target.value)} required /></Field>
             <div className="modal-actions">
-              <Button onClick={() => setSelected(undefined)} disabled={queryCase.isPending}>取消</Button>
-              <Button tone="primary" type="submit" loading={queryCase.isPending}>排队查单</Button>
+              <Button onClick={closeAction} disabled={queryCase.isPending}>取消</Button>
+              <Button tone="primary" type="submit" disabled={blocked} loading={queryCase.isPending}>排队查单</Button>
             </div>
           </form>
         </Modal>

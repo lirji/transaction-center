@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { Link } from 'react-router-dom'
 import { ReviewDrawer } from '../../components/ReviewDrawer'
 import { NumberedPagePager } from '../../components/NumberedPager'
@@ -9,10 +10,8 @@ import { Select } from '../../components/Select'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Field, Modal, PageHeader, Panel, StackForm, StateBanner, DataTable } from '../../components/ui'
-import { api, type Member } from '../../shared/api/client'
+import { api, isVersionConflict, isUncertainWrite, type Member } from '../../shared/api/client'
 import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
-import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
-import { isVersionConflict } from '../../shared/api/client'
 import { useAuth } from '../../shared/auth/useAuth'
 import { TRADE_ADMIN_EVIDENCE_READ } from '../../shared/auth/auth-context'
 import { parseBeijingInput } from '../../shared/api/businessTime'
@@ -63,8 +62,25 @@ export function MembersPage() {
       setReason('')
       await queryClient.invalidateQueries({ queryKey: ['members'] })
     },
-    onError: (error) => void invalidateIfVersionConflict(queryClient, error, ['members']),
+    onError: async error => {
+      if (isVersionConflict(error) || isUncertainWrite(error)) {
+        await queryClient.invalidateQueries({ queryKey: ['members'] })
+      }
+    },
   })
+
+  const live = rowsOnPage.find(row => row.memberId === selected?.memberId)
+  const stale = !live || live.version !== selected?.version || live.status !== selected?.status
+  const checkFirst = stale || isVersionConflict(change.error) || isUncertainWrite(change.error)
+  const blocked = checkFirst || query.isError || query.isFetching || change.isPending
+  const guard = useDraftGuard('会员状态修改', Boolean(selected && reason))
+  function closeAction() {
+    if (change.isPending) return
+    guard.request(() => {
+      setSelected(undefined)
+      setReason('')
+    })
+  }
 
   function clearFilters() {
     setMemberFilter('')
@@ -159,15 +175,17 @@ export function MembersPage() {
         <NumberedPagePager numbered={query.numbered} onNumber={setPage} scope={['members', filters]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
           result={query.isSuccess ? { items: query.data, nextAfter: query.data.at(-1)?.memberId ?? null, hasMore: query.data.length === pageSize } : undefined} />
       </Panel>
+      {guard.dialog}
       {selected && (
         <Modal
           title={selected.status === MEMBER_FROZEN ? '解冻会员' : '冻结会员'}
-          description={`${selected.displayName || selected.memberId} · 会员 ID ${selected.memberId}。请填写状态变更原因。`}
+          description={`${selected.displayName || selected.memberId} · 会员 ID ${selected.memberId} · 版本 ${selected.version}。请填写状态变更原因。`}
           pending={change.isPending}
-          onClose={() => setSelected(undefined)}
+          onClose={closeAction}
         >
           <form onSubmit={(event) => {
             event.preventDefault()
+            if (blocked) return
             setFormError('')
             if (!reason.trim()) {
               setFormError('必须填写原因')
@@ -176,13 +194,13 @@ export function MembersPage() {
             const targetStatus = selected.status === MEMBER_FROZEN ? 'ACTIVE' : 'FROZEN'
             change.mutate({ member: selected, targetStatus, reason: reason.trim() })
           }}>
-            {isVersionConflict(change.error) ? <StateBanner tone="warn" title="请重新读取" detail="版本已变化。关闭对话框并刷新列表后再提交新动作。" /> : <MutationBanner error={change.error} />}
+            {!isUncertainWrite(change.error) && checkFirst ? <StateBanner tone="warn" title="请重新读取" detail="版本已变化。关闭对话框并刷新列表后再提交新动作。" /> : <MutationBanner error={change.error} />}
             <Field label="原因" error={formError}>
-              <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={255} required />
+              <textarea readOnly={checkFirst || change.isPending} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={255} required />
             </Field>
             <div className="modal-actions">
-              <Button onClick={() => setSelected(undefined)} disabled={change.isPending}>取消</Button>
-              <Button tone="primary" type="submit" loading={change.isPending}>提交</Button>
+              <Button onClick={closeAction} disabled={change.isPending}>取消</Button>
+              <Button tone="primary" type="submit" disabled={blocked} loading={change.isPending}>提交</Button>
             </div>
           </form>
         </Modal>

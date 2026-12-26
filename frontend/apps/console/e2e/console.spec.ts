@@ -317,6 +317,9 @@ test.describe('transaction console', () => {
       await page.getByRole('button', { name: '重放', exact: true }).click()
       const dialog = page.getByRole('dialog')
       await dialog.getByLabel('原因').fill('核对后重放')
+      await page.keyboard.press('Escape')
+      await page.getByRole('button', { name: '继续编辑' }).click()
+      await expect(dialog.getByLabel('原因')).toHaveValue('核对后重放')
       await dialog.getByLabel('工单引用').fill('OPS-42')
       await dialog.getByRole('button', { name: '确认重放' }).click()
       await expect(dialog.getByText(failureStatus === 412 ? '请重新核对发布记录' : '重放结果待核对')).toBeVisible()
@@ -810,6 +813,134 @@ test.describe('transaction console', () => {
     await expect(page.getByText('CNY 1.99')).toBeVisible()
     await page.getByRole('textbox', { name: '订单号' }).fill('ORD-2')
     await expect(page.getByText('CNY 1.99')).toHaveCount(0)
+  })
+
+  test('退款政策按原版本保存，冲突后重新读取再编辑', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const writes: string[] = []
+    await page.route('**/admin/refund-policy', route => {
+      const req = route.request()
+      if (req.method() === 'PATCH') {
+        writes.push(req.headers()['if-match'])
+        if (writes.length === 1) return route.fulfill({ status: 412, json: { code: 'STALE', message: '版本过期', retryable: false } })
+      }
+      return route.fulfill({ json: { currency: writes.length ? 'USD' : 'CNY', version: 7 + writes.length,
+        autoApproveLimit: [10000, 300, 0][writes.length] } })
+    })
+    await page.goto('/refunds')
+    await page.getByRole('button', { name: '退款政策' }).click()
+    const modal = page.getByRole('dialog', { name: '退款政策' })
+    const amount = modal.getByLabel('免审额度（最小单位）')
+    const save = modal.getByRole('button', { name: '保存政策' })
+    await expect(amount).toHaveValue('10000')
+    await expect(save).toBeDisabled()
+    await amount.fill('12.5')
+    await expect(save).toBeDisabled()
+    await expect(modal).toContainText('必须是整数')
+    await amount.fill('12550')
+    await expect(modal).toContainText('CNY 125.50')
+    const discard = page.getByRole('dialog', { name: '放弃退款政策修改？' })
+    for (let attempt = 0; attempt < 4; attempt++) {
+      await page.keyboard.press('Escape')
+      await expect(discard.getByRole('button', { name: '继续编辑' })).toBeFocused()
+      await page.keyboard.press('Escape')
+      await expect(discard).toBeHidden()
+      await expect(amount).toBeFocused()
+      await expect(amount).toHaveValue('12550')
+    }
+    await modal.screenshot({ animations: 'disabled', path: test.info().outputPath('policy-mobile.png') })
+    await save.click()
+    await expect(modal).toContainText('当前版本 8')
+    await expect(modal).toContainText('USD 3.00')
+    await expect(modal).toContainText('CNY 125.50')
+    await expect(amount).toHaveValue('12550')
+    await expect(save).toHaveCount(0)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await modal.screenshot({ animations: 'disabled', path: test.info().outputPath('policy-conflict.png') })
+    await modal.getByRole('button', { name: '重新读取政策' }).click()
+    await discard.getByRole('button', { name: '放弃修改' }).click()
+    await expect(amount).toHaveValue('300')
+    await expect(modal.getByLabel('币种')).toBeFocused()
+    await amount.fill('0')
+    await expect(modal).toContainText('所有退款都需审批')
+    await save.click()
+    await expect(modal).toContainText('政策已更新，版本 9')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect(writes).toEqual(['"7"', '"8"'])
+  })
+
+  test('退款政策超时后只允许核对，读取失败保留原输入', async ({ page }) => {
+    let writes = 0
+    await page.route('**/admin/refund-policy', route => {
+      if (route.request().method() === 'PATCH') writes++
+      if (writes) return route.fulfill({ status: 504, json: { code: 'TIMEOUT', message: '请核对', traceId: 'pending', retryable: false } })
+      return route.fulfill({ json: { currency: 'CNY', autoApproveLimit: 100, version: 1 } })
+    })
+    await page.goto('/refunds')
+    await page.getByRole('button', { name: '退款政策' }).click()
+    const modal = page.getByRole('dialog', { name: '退款政策' })
+    const amount = modal.getByLabel('免审额度（最小单位）')
+    await amount.fill('888')
+    await modal.getByRole('button', { name: '保存政策' }).click()
+    await expect(modal).toContainText('提交结果待核对')
+    await modal.getByRole('button', { name: '重新读取政策' }).click()
+    await page.getByRole('button', { name: '放弃修改' }).click()
+    await expect(modal).toContainText('上次读取版本 1')
+    await expect(amount).toHaveValue('888')
+    await expect(amount).not.toBeEditable()
+    await expect(modal.getByRole('button', { name: '保存政策' })).toHaveCount(0)
+    expect(writes).toBe(1)
+  })
+
+  test('会员冻结撤销后不残留原因，超时后不能重复提交', async ({ page }) => {
+    let writes = 0
+    await page.route('**/admin/members/**', route => {
+      writes++
+      return route.fulfill({ status: 504, json: { code: 'TIMEOUT', message: '请核对', retryable: false } })
+    })
+    await page.goto('/members')
+    const freeze = page.getByRole('button', { name: '冻结', exact: true })
+    await freeze.click()
+    const modal = page.getByRole('dialog', { name: '冻结会员' })
+    await modal.getByLabel('原因').fill('待核对')
+    await modal.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '放弃修改' }).click()
+    await freeze.click()
+    await expect(modal.getByLabel('原因')).toHaveValue('')
+    await modal.getByLabel('原因').fill('新原因')
+    const submit = modal.getByRole('button', { name: '提交' })
+    await submit.click()
+    await expect(modal).toContainText('提交结果待核对')
+    await expect(submit).toBeDisabled()
+    expect(writes).toBe(1)
+  })
+
+  test('只查单保护未提交工单，空白和旧版本不再排队', async ({ page }) => {
+    let writes = 0
+    await page.route('**/admin/reconciliation-cases**', route => {
+      if (route.request().method() === 'POST') {
+        writes++
+        return route.fulfill({ status: 412, json: { code: 'STALE', message: '版本过期', retryable: false } })
+      }
+      return route.fulfill({ json: [{ id: '1', caseNo: 'CASE-1', channelId: '1', statementDate: '2026-01-01',
+        differenceType: 'AMOUNT', status: 'OPEN', version: 1 + writes }] })
+    })
+    await page.goto('/reconciliation')
+    await page.getByRole('button', { name: '只查单', exact: true }).click()
+    const modal = page.getByRole('dialog', { name: '原渠道只查单' })
+    const submit = modal.getByRole('button', { name: '排队查单' })
+    await modal.getByLabel('工单引用').fill('OPS-1')
+    await modal.getByLabel('原因').fill('  ')
+    await expect(submit).toBeDisabled()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '继续编辑' }).click()
+    await expect(modal.getByLabel('工单引用')).toHaveValue('OPS-1')
+    await modal.getByLabel('原因').fill('复核')
+    await submit.click()
+    await expect(modal).toContainText('请重新核对差异单')
+    await expect(submit).toBeDisabled()
+    expect(writes).toBe(1)
   })
 
   test('渠道草稿离开提醒隐藏凭据，登记成功清空表单', async ({ page }) => {
