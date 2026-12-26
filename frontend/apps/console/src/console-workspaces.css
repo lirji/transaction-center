@@ -207,16 +207,17 @@
 .queue-results .data-table .currency-cell { white-space: nowrap; }
 .queue-filter .queue-actions .button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-soft); }
 .queue-filter-inline { grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), max-content)); align-items: end; }
-.queue-filter-inline .action-bar { margin: 0; align-items: end; }
+.queue-filter-inline .action-bar { margin: 0; align-items: end; grid-template-columns: minmax(0, 1fr) auto; }
+.queue-filter-inline .action-bar > .button { grid-column: auto; }
 .queue-results > .query-skeleton, .queue-results > .state-banner, .queue-results > .empty-state, .queue-results > .state-actions { margin-inline: var(--queue-inset); }
 
 .record-summary { border-top: 3px solid var(--accent); }
 .record-summary .summary-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: var(--space-2); }
 .record-summary .summary-fields > div { min-width: 0; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface); }
 .record-summary .summary-amount { color: var(--accent); font-size: clamp(18px, 2vw, 25px); overflow-wrap: anywhere; }
-.record-summary .detail-meta { grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), max-content) minmax(min(100%, 120px), 1fr)); }
+.record-summary .detail-meta { grid-template-columns: repeat(2, fit-content(145px) minmax(0, 1fr)); }
 .record-summary .kv a { overflow-wrap: anywhere; }
-.work-sections { display: flex; flex-wrap: wrap; gap: 6px; }
+.work-sections { display: flex; align-items: center; color: var(--accent); flex-wrap: wrap; gap: 6px; }
 .work-sections a {
   display: inline-flex; align-items: center; gap: 6px;
   min-height: var(--control-height); padding: 0 10px;
@@ -233,7 +234,6 @@
   .queue-heading .table-title { padding-bottom: 0; }
   .queue-heading { padding-block-end: 9px; }
   .queue-filter .filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .record-summary .detail-meta { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 360px) {
   .queue-filter .filter-fields { grid-template-columns: minmax(0, 1fr); }
@@ -254,3 +254,49 @@
 /* 尝试编号可换行，状态和来源保持完整，窄屏只滚动表格。 */
 .data-table.payment-attempts .attempt-number { min-width: 22ch; max-width: 28ch; }
 .data-table.payment-attempts td:not(.attempt-number) { white-space: nowrap; }
+
+/* 同一条记录应能在窄屏完整阅读，长编号和摘要允许换行。 */
+.table-tools .button.view-toggle:not(:hover) { background: var(--accent-soft); color: var(--accent); }
+.record-list {
+  list-style: none; margin: 0; padding: 12px; display: grid;
+  grid-template-columns: minmax(0, 1fr); gap: 12px; background: var(--surface);
+}
+.record-list li {
+  border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--paper);
+  overflow-wrap: anywhere; font-size: 13px;
+}
+.record-list li:focus-within { border-color: var(--accent); }
+.record-list dl {
+  display: grid; margin: 0; padding: 14px 16px; gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 175px), 1fr));
+}
+.record-list dl > div { min-width: 0; }
+.record-list dt { font-size: var(--font-size-caption); color: var(--ink-600); }
+.record-list dd { margin: 4px 0 0; font-variant-numeric: tabular-nums; }
+.record-list dl > div:first-child dd { color: var(--accent); font-weight: 700; }
+.record-list :is(.copy-value, .mono, a) { white-space: normal; max-width: 100%; min-width: 0; }
+.record-list .record-actions { grid-column: 1 / -1; border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.record-list .record-actions dd { display: flex; flex-wrap: wrap; gap: 8px; }
+.record-summary .summary-fields > div:has(.summary-amount) { background: var(--navy); }
+.record-summary .summary-fields > div:has(.summary-amount) :is(dt, small) { color: #c7dfda; }
+.record-summary .summary-fields .summary-amount { color: #bcf6dc; }
+.record-workspace .heading-actions .copy-value { color: var(--ink-600); font-size: 13px; }
+.work-sections a[aria-current] { color: white; background: var(--navy); }
+.workspace :is(section, div)[id]:target { scroll-margin-top: 88px; }
+.stock-increase, .stock-decrease { font-weight: 700; }
+.stock-increase { color: var(--accent); }
+.stock-decrease { color: #ae4227; }
+.workspace .panel > .stack-form { max-width: none; margin-top: 16px; }
+.settings-form > p { color: var(--ink-600); font-size: 13px; }
+.fulfillment-layout .record-summary .button { margin: 8px 8px 0 0; }
+@media (max-width: 1024px) {
+  .record-summary .detail-meta { grid-template-columns: fit-content(43%) minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .queue-filter-inline { grid-template-columns: minmax(0, 1fr); }
+  .record-list { padding: 8px; }
+  .record-list dl { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 14px; gap: 12px; }
+  .record-list dl > div:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--line-soft); padding-bottom: 8px; }
+  .table-tools:has(.view-toggle) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .work-sections > svg { display: none; }
+}

@@ -1,3 +1,4 @@
+import { AuditReturn } from '../../components/WorkspaceNavigation'
 import { NumberedPagePager, NumberedCursorPager } from '../../components/NumberedPager'
 import { useLocalListPage, useNumberedList, pageProjection, pageItems } from '../../shared/ui/useNumberedList'
 import type { ZodType } from 'zod'
@@ -65,7 +66,7 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
     return <div className="workspace"><StateBanner tone="loading" title="正在读取订单" detail="正在读取订单摘要及商品明细。" /></div>
   }
   if (detail.isError || !detail.data) {
-    return <div className="workspace"><QueryError query={detail} /></div>
+    return <div className="workspace"><AuditReturn /><QueryError query={detail} /></div>
   }
 
   const order = detail.data
@@ -97,6 +98,7 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
           <Link className="button secondary" to={{ pathname: listPath, search: listSearch }}
             state={{ returnedOrder: order.orderNo, orderPreview: location.state?.orderPreview,
               restoreListScroll: typeof location.state?.ordersSearch === 'string' }}>返回订单列表</Link>
+          <AuditReturn />
           {showFulfill ? <Link className="button primary" to={`/fulfillment?orderNo=${encodeURIComponent(order.orderNo)}`}>声明履约</Link> : null}
         </>}
       />

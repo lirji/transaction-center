@@ -4,7 +4,7 @@ import { adminQuoteViewSchema } from '../../shared/api/schemas'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Field, PageHeader, Panel, DataTable, CopyValue } from '../../components/ui'
+import { Badge, Field, PageHeader, Panel, DataTable, CopyValue } from '../../components/ui'
 import { api, type AdminQuoteView } from '../../shared/api/client'
 import { formatMinorAmount } from '../../shared/api/money'
 import { FormValidationError, parseMemberId, parseTimeWindow } from '../../shared/api/validate'
@@ -30,7 +30,7 @@ export function QuoteRows({ rows, observedAt }: { rows: AdminQuoteView[]; observ
               <td className="mono">{row.pricingPolicy}</td>
               <td className="time-cell">{formatBeijingTime(row.createdAt)}</td>
               <td className="time-cell">{formatBeijingTime(row.expiresAt)}</td>
-              <td>{expired === undefined ? '—' : expired ? '已过期' : '有效'}</td>
+              <td>{expired === undefined ? '—' : <Badge tone={expired ? 'warn' : 'good'}>{expired ? '已过期' : '有效'}</Badge>}</td>
             </tr>
           )
         })}
@@ -91,7 +91,7 @@ export function QuotesPage() {
     <div className="workspace queue-workspace">
       <PageHeader
         title="报价"
-        description="不可变报价快照。观察时刻晚于 expiresAt 可标过期；未过期不等于可下单。"
+        description="按读取时刻核对报价是否过期。下单时仍需校验库存和交易条件。"
       />
       <Panel className="table-panel queue-results">
         <div className="queue-heading"><h2 className="table-title">报价列表</h2><p>按报价号核对冻结价格和有效时间。</p></div>

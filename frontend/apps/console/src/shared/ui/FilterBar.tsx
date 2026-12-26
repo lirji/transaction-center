@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent, type ReactNode } from 'react'
-import { ChevronDown, Search, X } from 'lucide-react'
+import { ChevronDown, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { Button, Field } from '../../components/ui'
 import { Select } from '../../components/Select'
 import { DateTimePicker } from '../../components/DateTimePicker'
@@ -26,10 +26,10 @@ export function FilterBar({ children, onSubmit, onReset, advanced, activeAdvance
       <div className="filter-fields">{children}</div>
       <div className="filter-actions">
         <Button tone="primary" type="submit"><Search size={14} aria-hidden="true" />查询</Button>
-        {onReset && <Button onClick={onReset}>清空筛选</Button>}
+        {onReset && <Button onClick={onReset}><RotateCcw size={14} aria-hidden="true" />清空筛选</Button>}
         {advanced && <Button tone="ghost" aria-expanded={showAdvanced} aria-controls={id} disabled={invalid}
           onClick={() => setExpanded(!showAdvanced)}>
-          高级筛选{activeAdvanced > 0 && <span className="filter-count" aria-label={`已应用 ${activeAdvanced} 项高级条件`}>{activeAdvanced}</span>}
+          <SlidersHorizontal size={14} aria-hidden="true" />高级筛选{activeAdvanced > 0 && <span className="filter-count" aria-label={`已应用 ${activeAdvanced} 项高级条件`}>{activeAdvanced}</span>}
           <ChevronDown size={15} aria-hidden="true" />
         </Button>}
       </div>
@@ -37,7 +37,7 @@ export function FilterBar({ children, onSubmit, onReset, advanced, activeAdvance
       {applied.length > 0 && <div className="applied-filters" role="group" aria-label="已生效筛选">
         <span className="applied-filter-label">已生效</span>
         {applied.map(({ id: key, label, value, clear }) => <Button tone="ghost" className="applied-filter"
-          key={key} onClick={clear} aria-label={`取消筛选 ${label}`} title={`${label} ${value}`}>
+          key={key} onClick={clear} aria-label={`取消筛选 ${label} · ${value}`} title={`${label} ${value}`}>
           <span>{label} · {value}</span><X size={13} aria-hidden="true" />
         </Button>)}
       </div>}

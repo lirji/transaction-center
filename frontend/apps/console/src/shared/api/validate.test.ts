@@ -8,8 +8,8 @@ describe('parseChannelCode', () => {
   })
 
   it('rejects lowercase and symbols', () => {
-    expect(() => parseChannelCode('wechat')).toThrow(/channelCode/)
-    expect(() => parseChannelCode('1ABC')).toThrow(/channelCode/)
+    expect(() => parseChannelCode('wechat')).toThrow(/渠道编码/)
+    expect(() => parseChannelCode('1ABC')).toThrow(/渠道编码/)
   })
 })
 

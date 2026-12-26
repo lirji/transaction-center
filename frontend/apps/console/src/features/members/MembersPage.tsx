@@ -75,7 +75,7 @@ export function MembersPage() {
         title="会员"
         description="查询会员注册与支付事实，按需冻结、解冻或评估资格。"
       />
-      <MutationBanner error={change.error} success={change.isSuccess ? `已提交状态变更，resourceId=${change.data?.resourceId}` : undefined} />
+      <MutationBanner error={change.error} success={change.isSuccess ? `已提交状态变更，记录编号 ${change.data?.resourceId}` : undefined} />
       <Panel className="table-panel queue-results">
         <div className="queue-heading"><h2 className="table-title">会员列表</h2><p>按会员状态及注册时间核对账户。</p></div>
         <div className="queue-filter">
@@ -188,14 +188,14 @@ function EligibilityPanel({ initialMemberId }: { initialMemberId: string }) {
     event.preventDefault()
     setFormError('')
     try {
-      const id = parseMemberId(memberId)
+      const id = parseMemberId(memberId, '待评估会员 ID')
       if (policyVersion === 'REGISTERED_DURING_CAMPAIGN_V1' && !campaignStartAt.trim()) {
-        throw new FormValidationError('REGISTERED_DURING_CAMPAIGN_V1 必须填写 campaignStartAt')
+        throw new FormValidationError('活动期间注册策略必须填写活动开始时间')
       }
       const campaign = campaignStartAt.trim() ? new Date(parseBeijingInput(campaignStartAt)) : undefined
       const evaluated = evaluatedAt.trim() ? new Date(parseBeijingInput(evaluatedAt)) : undefined
-      if (campaign && Number.isNaN(campaign.getTime())) throw new FormValidationError('campaignStartAt 无效')
-      if (evaluated && Number.isNaN(evaluated.getTime())) throw new FormValidationError('evaluatedAt 无效')
+      if (campaign && Number.isNaN(campaign.getTime())) throw new FormValidationError('活动开始时间无效')
+      if (evaluated && Number.isNaN(evaluated.getTime())) throw new FormValidationError('评估时间无效')
       query.mutate({
         memberId: id,
         body: {
@@ -212,18 +212,18 @@ function EligibilityPanel({ initialMemberId }: { initialMemberId: string }) {
   return (
     <Panel>
       <h2>资格评估</h2>
-      <p>只读评估交易原生新客策略，不预占资格，也不是营销资格。</p>
+      <p>查询会员是否符合新客条件。评估不会占用资格。</p>
       <MutationBanner error={query.error} />
       {formError ? <StateBanner tone="warn" title="未发送请求" detail={formError} /> : null}
       <StackForm
         onSubmit={submit}
         actions={<Button tone="primary" type="submit" loading={query.isPending}>评估</Button>}
       >
-        <Field label="memberId"><input value={memberId} onChange={(event) => setMemberId(event.target.value)} required /></Field>
-        <Field label="policyVersion">
+        <Field label="待评估会员 ID"><input value={memberId} onChange={(event) => setMemberId(event.target.value)} required /></Field>
+        <Field label="评估策略">
           <Select value={policyVersion} onChange={(value) => setPolicyVersion(value as typeof policyVersion)}>
-            <option value="NEVER_CONFIRMED_PAID_V1">NEVER_CONFIRMED_PAID_V1</option>
-            <option value="REGISTERED_DURING_CAMPAIGN_V1">REGISTERED_DURING_CAMPAIGN_V1</option>
+            <option value="NEVER_CONFIRMED_PAID_V1">从未确认支付</option>
+            <option value="REGISTERED_DURING_CAMPAIGN_V1">活动期间注册</option>
           </Select>
         </Field>
         <Field label="活动开始时间（北京时间）">
@@ -235,8 +235,8 @@ function EligibilityPanel({ initialMemberId }: { initialMemberId: string }) {
       </StackForm>
       {query.data ? (
         <dl className="kv">
-          <dt>结果</dt><dd><Badge>{query.data.status}</Badge></dd>
-          <dt>eligible</dt><dd>{query.data.evidence ? (query.data.evidence.eligible ? '是' : '否') : '—'}</dd>
+          <dt>结果</dt><dd><Badge>{query.data.status === 'READY' ? '已评估' : '未找到记录'}</Badge></dd>
+          <dt>符合资格</dt><dd>{query.data.evidence ? (query.data.evidence.eligible ? '是' : '否') : '—'}</dd>
           <dt>原因</dt><dd className="mono">{query.data.evidence?.reasonCodes.join(', ') || '—'}</dd>
           <dt>首笔支付单</dt><dd className="mono">{dash(query.data.evidence?.firstPaidOrderNo)}</dd>
           <dt>评估时刻（北京时间）</dt><dd>{formatBeijingTime(query.data.evidence?.evaluatedAt)}</dd>

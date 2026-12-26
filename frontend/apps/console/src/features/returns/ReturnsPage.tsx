@@ -21,6 +21,8 @@ import { isoFromSearch, useAdminListSearch } from '../../shared/ui/useAdminListS
 import { dash, formatBeijingTime } from '../../shared/ui/display'
 import { ReturnRows } from './ReturnRows'
 
+const inspectionLabel = (value: string) => value === 'OPEN' ? '待验收' : value === 'INSPECTED' ? '已验收' : value
+
 export function ReturnsPage() {
   const auth = useAuth()
   const canWrite = auth.hasScope(TRADE_RETURN_WRITE)
@@ -185,7 +187,7 @@ export function ReturnsPage() {
             ['会员 ID', 'memberId', () => setMemberId('')],
             ['订单明细 ID', 'orderItemId', () => setItemId('')],
             ['仓库 ID', 'warehouseId', () => setWarehouseFilter('')],
-            ['验收状态', 'status', () => setStatus(''), (value) => value === 'OPEN' ? '待验收' : value === 'INSPECTED' ? '已验收' : value],
+            ['验收状态', 'status', () => setStatus(''), inspectionLabel],
             ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
           ])}
             onSubmit={submitFilters} onReset={resetFilters} invalid={Boolean(filterError) || incompleteWindow}
@@ -198,7 +200,7 @@ export function ReturnsPage() {
             <Field label="退货单号"><input value={returnNoFilter} onChange={(event) => setReturnNoFilter(event.target.value)} /></Field>
             <Field label="订单号"><input value={orderNo} onChange={(event) => setOrderNo(event.target.value)} /></Field>
             <Field label="会员 ID"><input value={memberId} onChange={(event) => setMemberId(event.target.value)} /></Field>
-            <Field label="验收状态"><EmptySelect value={status} onChange={setStatus} options={['OPEN', 'INSPECTED']} /></Field>
+            <Field label="验收状态"><EmptySelect value={status} onChange={setStatus} options={['OPEN', 'INSPECTED']} optionLabel={inspectionLabel} /></Field>
           </FilterBar>
         </div>
         {memberUrlError || incompleteWindow ? (
@@ -228,7 +230,7 @@ export function ReturnsPage() {
               <dt>会员</dt><dd className="mono">{detail.data.memberId}</dd>
               <dt>订单明细 ID</dt><dd className="mono">{detail.data.orderItemId}</dd><dt>仓库 ID</dt><dd className="mono">{detail.data.warehouseId}</dd>
               <dt>数量</dt><dd>{detail.data.quantity}</dd>
-              <dt>状态</dt><dd><Badge>{detail.data.status}</Badge></dd>
+              <dt>状态</dt><dd><Badge>{inspectionLabel(detail.data.status)}</Badge></dd>
               <dt>版本</dt><dd className="mono">{detail.data.version}</dd>
               <dt>实收号</dt><dd>{detail.data.inspection?.businessNo ?? detail.data.receiptNo ?? '尚未验收'}</dd>
               <dt>读取时间（北京时间）</dt><dd className="mono">{formatBeijingTime(detail.data.observedAt)}</dd>

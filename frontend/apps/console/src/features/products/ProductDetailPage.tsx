@@ -1,4 +1,4 @@
-import { RecordHeader } from '../../components/WorkspaceNavigation'
+import { RecordHeader, WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { useLocalListPage, useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
 import { usePageSize } from '../../shared/ui/usePageSize'
@@ -154,7 +154,7 @@ function ProductDetail({ id }: { id: string }) {
 
   return (
     <div className="workspace record-workspace">
-      <RecordHeader listPath="/products" listLabel="返回列表"
+      <RecordHeader reference={{ name: '商品 ID', value: current.productId }} listPath="/products" listLabel="返回列表"
         title={current.name}
         description={`版本 ${current.version} · 目录价用于商品管理，实际应付额以订单为准。`}
         actions={<>
@@ -163,9 +163,12 @@ function ProductDetail({ id }: { id: string }) {
             <Button disabled={unpublish.isPending} aria-haspopup="dialog" onClick={() => setConfirm('unpublish')}>下架</Button>}
         </>}
       />
+      {draft && <WorkSections sections={[
+        { id: 'product-skus', label: 'SKU 列表' }, { id: 'product-edit', label: '编辑草稿' }, { id: 'product-add', label: '追加 SKU' },
+      ]} />}
       <MutationBanner
         error={edit.error ?? addSku.error}
-        success={edit.data || publish.data || unpublish.data || addSku.data || saveSku.data ? `resourceId=${(edit.data ?? publish.data ?? unpublish.data ?? addSku.data ?? saveSku.data)?.resourceId}` : undefined}
+        success={edit.data || publish.data || unpublish.data || addSku.data || saveSku.data ? `记录编号 ${(edit.data ?? publish.data ?? unpublish.data ?? addSku.data ?? saveSku.data)?.resourceId}` : undefined}
       />
       <div className="section-gap">
         <Panel className="record-summary">
@@ -178,7 +181,7 @@ function ProductDetail({ id }: { id: string }) {
             <div><dt>发布修订</dt><dd className="mono">{current.publishedRevision ?? '无'}</dd></div>
           </dl>
         </Panel>
-        <Panel className="table-panel">
+        <Panel id="product-skus" tabIndex={-1} className="table-panel">
           <h2 className="table-title">商品 SKU</h2>
           {skus.isLoading ? <StateBanner tone="loading" title="正在读取 SKU" detail="正在获取当前商品的规格记录。" /> : null}
           {skus.isError ? <StateBanner tone="error" title={describeProblem(skus.error).title} detail={describeProblem(skus.error).detail} /> : null}
@@ -223,7 +226,7 @@ function ProductDetail({ id }: { id: string }) {
         </Panel>
         {draft ? (
           <div className="registry-layout">
-            <Panel>
+            <Panel id="product-edit" tabIndex={-1}>
               <h2>编辑草稿</h2>
               <StackForm onSubmit={submitEdit} actions={<Button tone="primary" type="submit" loading={edit.isPending}>保存</Button>}>
                 <Field label="名称" wide><input value={name} placeholder={current.name} onChange={(event) => setName(event.target.value)} /></Field>
@@ -233,7 +236,7 @@ function ProductDetail({ id }: { id: string }) {
                 <Field label="币种"><input value={currency} placeholder={current.currency} onChange={(event) => setCurrency(event.target.value)} /></Field>
               </StackForm>
             </Panel>
-            <Panel>
+            <Panel id="product-add" tabIndex={-1}>
               <h2>追加 SKU</h2>
               <StackForm onSubmit={submitSku} actions={<Button tone="primary" type="submit" loading={addSku.isPending}>追加</Button>}>
                 <Field label="SKU 编码"><input value={skuNo} onChange={(event) => setSkuNo(event.target.value)} required /></Field>

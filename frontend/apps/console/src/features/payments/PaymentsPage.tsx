@@ -1,3 +1,4 @@
+import { paymentLabels } from './paymentLabels'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
@@ -14,9 +15,6 @@ import { dash, formatBeijingTime, statusTone } from '../../shared/ui/display'
 import { paymentStatusSchema, adminPaymentViewSchema } from '../../shared/api/schemas'
 
 const PAYMENT_STATUSES = paymentStatusSchema.options
-const paymentLabels: Record<(typeof PAYMENT_STATUSES)[number], string> = {
-  READY: '待发起', PENDING: '待确认', SUCCEEDED: '支付成功', CLOSED: '已关闭', REVIEW: '待复核',
-}
 
 export function PaymentRows({ rows }: { rows: AdminPaymentView[] }) {
   const listState = useListLinkState('/payments')

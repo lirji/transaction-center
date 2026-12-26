@@ -1,3 +1,4 @@
+import { operationLabel } from '../../shared/ui/operationLabels'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { outboxPublicationSchema, outboxTaskSchema } from '../../shared/api/schemas'
@@ -52,15 +53,15 @@ export function OutboxPage() {
       />
       <WorkSections sections={[{ id: 'outbox-queue', label: '发布事件' }, { id: 'outbox-history', label: '维护任务' }]} />
       {!canReplay ? <StateBanner tone="warn" title="当前令牌不能重放" detail="缺少 trade.events.replay。仍可查看队列。" /> : null}
-      <MutationBanner error={replay.error} success={replay.data ? `已受理重放 eventId=${replay.data.eventId} replayCount=${replay.data.replayCount}` : undefined} />
+      <MutationBanner error={replay.error} success={replay.data ? `已受理重放，事件编号 ${replay.data.eventId}，累计重放 ${replay.data.replayCount}` : undefined} />
       <Panel className="table-panel queue-results" id="outbox-queue" tabIndex={-1}>
         <div className="queue-heading"><h2 className="table-title">发布事件</h2><p>按发布状态筛选后核对事件与业务对象。</p></div>
         <div className="queue-filter queue-filter-inline">
           <Field label="发布状态">
             <Select value={state} onChange={(value) => { setParams({ state: value }, { replace: true }); setAfter(0) }}>
-              <option value="REVIEW">REVIEW</option>
-              <option value="PENDING">PENDING</option>
-              <option value="SENT">SENT</option>
+              <option value="REVIEW">{operationLabel('REVIEW')}</option>
+              <option value="PENDING">{operationLabel('PENDING')}</option>
+              <option value="SENT">{operationLabel('SENT')}</option>
             </Select>
           </Field>
         </div>
@@ -74,7 +75,7 @@ export function OutboxPage() {
                     <tr key={row.id}>
                       <td className="mono">{row.eventId}</td>
                       <td>{row.eventType}</td><td className="mono">{row.aggregateId}</td>
-                      <td><Badge tone={row.status === 'REVIEW' ? 'warn' : 'neutral'}>{row.status}</Badge></td>
+                      <td><Badge tone={row.status === 'REVIEW' ? 'warn' : 'neutral'}>{operationLabel(row.status)}</Badge></td>
                       <td>{row.failureCount}</td><td className="time-cell">{formatBeijingTime(row.lastFailureAt)}</td><td>{row.lastError ?? '—'}</td><td>{row.replayCount}</td>
                       <td>
                         <Button
@@ -96,15 +97,17 @@ export function OutboxPage() {
         <NumberedCursorPager numbered={publications.numbered} onNumber={setPage} scope={['outbox', state]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
           rows={publications.isSuccess ? publications.data : undefined} getCursor={(row) => row.id} />
       </Panel>
-      <Panel className="table-panel" id="outbox-history" tabIndex={-1}>
+      <Panel className="table-panel queue-results" id="outbox-history" tabIndex={-1}>
         <h2 className="table-title">维护任务</h2>
-        <div className="panel-inset">
-          <Select value={taskState} onChange={(value) => { setTaskState(value as typeof taskState); setTaskAfter(0) }}>
-            <option value="REVIEW">REVIEW</option>
-            <option value="READY">READY</option>
-            <option value="RUNNING">RUNNING</option>
-            <option value="DONE">DONE</option>
-          </Select>
+        <div className="queue-filter queue-filter-inline">
+          <Field label="维护任务状态">
+            <Select value={taskState} onChange={(value) => { setTaskState(value as typeof taskState); setTaskAfter(0) }}>
+              <option value="REVIEW">{operationLabel('REVIEW')}</option>
+              <option value="READY">{operationLabel('READY')}</option>
+              <option value="RUNNING">{operationLabel('RUNNING')}</option>
+              <option value="DONE">{operationLabel('DONE')}</option>
+            </Select>
+          </Field>
         </div>
         {publications.isFetched ? <QueryGate query={tasks} emptyTitle="没有任务" emptyDetail="当前状态下没有发布任务。">
           {(rows) => (
@@ -115,7 +118,7 @@ export function OutboxPage() {
                   {rows.map((row) => (
                     <tr key={row.id}>
                       <td className="mono">{row.id}</td><td>{row.eventId ?? '—'}</td><td className="mono">{row.referenceHash}</td>
-                      <td><Badge>{row.status}</Badge></td>
+                      <td><Badge>{operationLabel(row.status)}</Badge></td>
                       <td>{row.attempts}</td><td className="time-cell">{formatBeijingTime(row.nextRunAt)}</td>
                       <td>{row.lastError ?? '—'}</td>
                     </tr>
@@ -129,7 +132,7 @@ export function OutboxPage() {
           rows={tasks.isSuccess ? tasks.data : undefined} getCursor={(row) => row.id} />
       </Panel>
       {selected && (
-        <Modal title="受控重放" description={`eventId=${selected.eventId} · expectedVersion=${selected.version}。ticketRef 不代表自动开单。`} pending={replay.isPending} onClose={() => setSelected(undefined)}>
+        <Modal title="受控重放" description={`事件编号 ${selected.eventId} · 版本 ${selected.version}。请引用已有工单，系统不会自动开单。`} pending={replay.isPending} onClose={() => setSelected(undefined)}>
           <form onSubmit={(event) => {
             event.preventDefault()
             replay.mutate({ eventId: selected.eventId, expectedVersion: selected.version, reason: reason.trim(), ticketRef: ticketRef.trim() })

@@ -89,7 +89,7 @@ export function RefundDetailPage() {
 
   return (
     <div className="workspace record-workspace">
-      <RecordHeader listPath="/refunds" listLabel="返回退款列表"
+      <RecordHeader reference={{ name: '退款单号', value: row.businessNo ?? row.refundNo }} listPath="/refunds" listLabel="返回退款列表"
         title={row.businessNo ?? row.refundNo}
         description="核对退款金额、审批截止和分项。审批在独立流程签收。"
       />

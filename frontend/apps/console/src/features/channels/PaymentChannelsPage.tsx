@@ -1,3 +1,4 @@
+import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { channelViewSchema } from '../../shared/api/schemas'
 import { useLocalListPage, useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
@@ -18,28 +19,33 @@ export function PaymentChannelsPage() {
   const [credentialRef, setCredentialRef] = useState('')
   const [returnUrlId, setReturnUrlId] = useState('')
   const [returnUrl, setReturnUrl] = useState('')
-  const [formError, setFormError] = useState('')
+  const [formError, setFormError] = useState<{ field: string; message: string }>()
   const queryClient = useQueryClient()
   const query = useNumberedList({ queryKey: ['payment-channels', after, pageSize], queryFn: () => api.paymentChannels(after, pageSize) }, { path: 'numbered-pages/payment-channels', schema: channelViewSchema, after: after, page: page, pageSize: pageSize }, pageItems)
   const create = useMutation({
     mutationFn: api.createPaymentChannel,
-    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ['payment-channels'] }) },
+    onSuccess: async () => { setCredentialRef(''); await queryClient.invalidateQueries({ queryKey: ['payment-channels'] }) },
   })
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    setFormError('')
+    setFormError(undefined)
+    let field = 'code'
     try {
+      const code = parseChannelCode(channelCode)
+      field = 'currency'
+      const currencyCode = parseCurrencyCode(currency)
+      field = 'url'
       create.mutate({
-        channelCode: parseChannelCode(channelCode),
+        channelCode: code,
         channelMerchantNo: channelMerchantNo.trim(),
-        currency: parseCurrencyCode(currency),
+        currency: currencyCode,
         credentialRef: credentialRef.trim(),
         returnUrlId: returnUrlId.trim(),
-        returnUrl: parseHttpsUrl(returnUrl, 'returnUrl'),
+        returnUrl: parseHttpsUrl(returnUrl, '回跳地址'),
       })
     } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : '输入无效')
+      setFormError({ field, message: cause instanceof Error ? cause.message : '输入无效' })
     }
   }
 
@@ -47,10 +53,11 @@ export function PaymentChannelsPage() {
     <div className="workspace configuration-workspace">
       <PageHeader
         title="支付渠道"
-        description="列表不回显密钥或完整 returnUrl。登记渠道不等于真实渠道已执行；会员侧 202 只表示本地受理。"
+        description="列表隐藏密钥和完整回跳地址。登记后仍需核实渠道执行结果。"
       />
+      <WorkSections sections={[{ id: 'channel-list', label: '渠道绑定' }, { id: 'channel-form', label: '登记渠道' }]} />
       <div className="registry-layout">
-        <Panel className="table-panel">
+        <Panel id="channel-list" tabIndex={-1} className="table-panel">
           <h2 className="table-title">渠道绑定</h2>
           <QueryGate query={query} emptyTitle="没有渠道" emptyDetail="尚未登记支付渠道。">
             {(rows) => (
@@ -66,7 +73,7 @@ export function PaymentChannelsPage() {
                         <td className="mono">{row.channelMerchantNo}</td>
                         <td>{row.currency}</td>
                         <td className="mono">{row.returnUrlId}</td>
-                        <td><Badge tone={row.status === 'ACTIVE' ? 'good' : 'danger'}>{row.status}</Badge></td>
+                        <td><Badge tone={row.status === 'ACTIVE' ? 'good' : 'danger'}>{row.status === 'ACTIVE' ? '已启用' : '已冻结'}</Badge></td>
                       </tr>
                     ))}
                   </tbody>
@@ -77,21 +84,21 @@ export function PaymentChannelsPage() {
           <NumberedCursorPager numbered={query.numbered} onNumber={setPage} scope={['payment-channels']} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
             rows={query.isSuccess ? query.data : undefined} getCursor={(row) => row.channelId} />
         </Panel>
-        <Panel className="settings-form">
+        <Panel id="channel-form" tabIndex={-1} className="settings-form">
           <h2>登记渠道</h2>
           <p>使用现有凭据引用连接渠道商户与回跳配置。</p>
-          <MutationBanner error={create.error} success={create.data ? `resourceId=${create.data.resourceId}` : undefined} />
+          <MutationBanner error={create.error} success={create.data ? `记录编号 ${create.data.resourceId}` : undefined} />
           <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" loading={create.isPending}>登记</Button>}>
-            <Field label="渠道编码" error={formError} hint="须符合 ^[A-Z][A-Z0-9_]{0,63}$">
+            <Field label="渠道编码" error={formError?.field === 'code' ? formError.message : undefined} hint="大写字母开头，可含数字和下划线，最多 64 位。">
               <input value={channelCode} onChange={(event) => setChannelCode(event.target.value)} required />
             </Field>
             <Field label="渠道商户号"><input value={channelMerchantNo} onChange={(event) => setChannelMerchantNo(event.target.value)} required /></Field>
-            <Field label="币种"><input value={currency} onChange={(event) => setCurrency(event.target.value)} required /></Field>
+            <Field label="币种" error={formError?.field === 'currency' ? formError.message : undefined}><input value={currency} onChange={(event) => setCurrency(event.target.value)} required /></Field>
             <Field label="凭据引用" hint="只提交引用，不会在列表回显。">
               <input value={credentialRef} onChange={(event) => setCredentialRef(event.target.value)} type="password" required />
             </Field>
             <Field label="回跳配置编号"><input value={returnUrlId} onChange={(event) => setReturnUrlId(event.target.value)} required /></Field>
-            <Field label="回跳 HTTPS 地址"><input value={returnUrl} onChange={(event) => setReturnUrl(event.target.value)} required /></Field>
+            <Field label="回跳 HTTPS 地址" error={formError?.field === 'url' ? formError.message : undefined}><input value={returnUrl} onChange={(event) => setReturnUrl(event.target.value)} required /></Field>
           </StackForm>
         </Panel>
       </div>
