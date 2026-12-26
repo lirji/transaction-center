@@ -88,10 +88,16 @@ class MapperContractTest {
                     }
                     if(!namespace.endsWith("SeedDatabaseMapper") && !clockQuery) {
                         if(namespace.equals("com.lrj.trade.jobs.mapper.JobLeaseMapper") && method.getName().equals("nextTenant")) {
-                            // 仅此内部全租户发现方法例外；写入及其他查询继续强制显式租户。
+                            // 仅内部租户发现例外；写入及其他查询继续强制显式租户。
                             assertEquals(Set.of("type","after"),parameters);
                             assertEquals("select",statement.getTagName());
                             assertTrue(statement.getTextContent().contains("LIMIT 1"));
+                        } else if(namespace.equals("com.lrj.trade.jobs.mapper.JobLeaseMapper") && method.getName().equals("tenantWindow")) {
+                            assertEquals(Set.of("type","after"),parameters);
+                            assertEquals("select",statement.getTagName());
+                            assertEquals("SELECT tenant_id, next_run_at <= UTC_TIMESTAMP(3) AS due FROM tc_job_lease FORCE INDEX (idx_job_tenant_rotation) "
+                                + "WHERE job_type=#{type} AND runnable=1 AND tenant_id>#{after} ORDER BY tenant_id LIMIT 65",
+                                statement.getTextContent().strip().replaceAll("\\s+"," "));
                         } else if(namespace.equals("com.lrj.trade.core.mapper.OutboxMaintenanceMapper") && method.getName().equals("nextTenant")) {
                             // 仅内部维护发现允许跨租户定位，结果至多1个ID，没有HTTP入口。
                             assertEquals(Set.of("after"),parameters);assertEquals("select",statement.getTagName());

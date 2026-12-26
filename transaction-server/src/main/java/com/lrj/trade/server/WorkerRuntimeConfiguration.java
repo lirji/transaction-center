@@ -54,6 +54,7 @@ public class WorkerRuntimeConfiguration {
                 JobType.OUTBOX_PUBLISH, publisher.enabled() ? outboxThreads : 0,
                 JobType.RECON_QUERY, queries.enabled() ? queryThreads : 0), idleMillis, shutdownMillis));
         for(var type:JobType.values()) {
+            FunctionCounter.builder("trade.worker.discoveries",runtime,r->r.statistics(type).discoveries()).tag("job_type",type.name()).register(meters);
             FunctionCounter.builder("trade.worker.deferred",runtime,r->r.statistics(type).deferred()).tag("job_type",type.name()).register(meters);
             FunctionCounter.builder("trade.worker.polls",runtime,r->r.statistics(type).polls()).tag("job_type",type.name()).register(meters);
             FunctionCounter.builder("trade.worker.handled",runtime,r->r.statistics(type).handled()).tag("job_type",type.name()).register(meters);

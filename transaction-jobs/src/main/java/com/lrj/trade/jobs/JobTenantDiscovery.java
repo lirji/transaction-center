@@ -3,6 +3,8 @@ package com.lrj.trade.jobs;
 import com.lrj.trade.core.JobType;
 import com.lrj.trade.core.TradeException;
 import com.lrj.trade.jobs.mapper.JobLeaseMapper;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.OptionalLong;
 import java.util.Optional;
 import com.lrj.trade.jobs.model.TenantCandidate;
@@ -37,6 +39,35 @@ public class JobTenantDiscovery {
         return tx.execute(status->{
             var rows=mapper.nextTenant(type.name(),after);
             return rows.stream().findFirst();
+        });
+    }
+
+    /** 一次发现最多64个租户，只带到期提示。相同租户连续出现时取任一到期，不能重复占用轮转机会。 */
+    @Transactional(propagation=Propagation.NEVER)
+    public List<TenantCandidate> window(JobType type, long after) {
+        if (type == null || after < 0) throw new TradeException("INVALID_ARGUMENT","任务类型或租户游标无效");
+        return tx.execute(status -> {
+            var rows = mapper.tenantWindow(type.name(), after);
+            var tenants = new ArrayList<TenantCandidate>();
+            int count = Math.min(64, rows.size());
+            for (int i = 0; i < count; i++) {
+                var row = rows.get(i);
+                if (tenants.isEmpty() || tenants.getLast().tenant() != row.tenant()) {
+                    tenants.add(row);
+                } else if (row.due()) {
+                    tenants.set(tenants.size() - 1, row);
+                }
+            }
+            if (rows.size() > count) {
+                var last = tenants.getLast();
+                // 第65条与页尾同租户时，未读部分可能更早到期。用原到期索引补查，不能把并发消失后的下一租户当成它。
+                if (!last.due() && rows.get(count).tenant() == last.tenant()) {
+                    var earliest = mapper.nextTenant(type.name(), last.tenant() - 1);
+                    if (!earliest.isEmpty() && earliest.getFirst().tenant() == last.tenant())
+                        tenants.set(tenants.size() - 1, earliest.getFirst());
+                }
+            }
+            return List.copyOf(tenants);
         });
     }
 }

@@ -1,6 +1,7 @@
 package com.lrj.trade.jobs;
 
 import com.lrj.trade.core.JobType;
+import com.lrj.trade.jobs.model.TenantCandidate;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
@@ -37,6 +38,7 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
         try {
             for(var lane:lanes.values()) {
                 int threads=settings.threads(lane.type);
+                lane.resetRotation();
                 lane.workers.clear();
                 lane.progress=new AtomicLongArray(threads);
                 if(threads==0) continue; // 默认关闭的发布通道不进行租户发现或领取。
@@ -125,7 +127,7 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
     /** 无租户/订单标签的线程安全统计，handled是批次返回的任务数而非资金成功数。 */
     public Statistics statistics(JobType type) {
         Lane lane=lanes.get(Objects.requireNonNull(type));
-        return new Statistics(lane.polls.sum(),lane.handled.sum(),lane.errors.sum(),lane.elapsedNanos.sum(),lane.active.get(),lane.deferred.sum());
+        return new Statistics(lane.polls.sum(),lane.handled.sum(),lane.errors.sum(),lane.elapsedNanos.sum(),lane.active.get(),lane.deferred.sum(),lane.discoveries.sum());
     }
 
     /** 本机是否分配了此通道，区分关闭与正常空闲。 */
@@ -216,7 +218,7 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
     }
 
     /** 累计轮询、处理数量和错误为进程内指标，不替代持久账本或消息投递证据。 */
-    public record Statistics(long polls,long handled,long errors,long elapsedNanos,int active,long deferred) {}
+    public record Statistics(long polls,long handled,long errors,long elapsedNanos,int active,long deferred,long discoveries) {}
 
     /** 前一轮没有完成处理的信号与租户分开，避免把首个租户为空误判为整轮空闲。 */
     private record Visit(OptionalLong tenant,boolean idleRound) {}
@@ -230,26 +232,37 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
         private volatile AtomicLongArray progress=new AtomicLongArray(0);
         private final List<Thread> workers=new CopyOnWriteArrayList<>();
         private final LongAdder polls=new LongAdder(),handled=new LongAdder(),errors=new LongAdder(),elapsedNanos=new LongAdder();
-        private final LongAdder deferred = new LongAdder();
+        private final LongAdder deferred = new LongAdder(), discoveries = new LongAdder();
+        private final ArrayDeque<TenantCandidate> candidates = new ArrayDeque<>();
         private final AtomicInteger active=new AtomicInteger();
         private Lane(JobType type) { this.type=type; }
+        private void resetRotation() {
+            candidates.clear();
+            cursor = 0;
+            handledAtLastWrap = handled.sum();
+        }
+
         private synchronized Visit next() {
-            var next=discovery.candidate(type,cursor);
-            boolean wrapped=next.isEmpty();
-            long completed=handled.sum();
-            boolean idleRound=wrapped && completed==handledAtLastWrap;
-            // 多槽位共享轮转基线；仍在执行的任务不算完成，迟到完成将在下一轮抑制空闲等待。
-            if(wrapped) handledAtLastWrap=completed;
-            if(wrapped && cursor!=0) { cursor=0; next=discovery.candidate(type,0); }
-            if (next.isEmpty()) return new Visit(OptionalLong.empty(), idleRound);
-            var candidate = next.get();
+            // 同一通道的槽位只共享发现提示，不预领任务，不跨业务调用持有发现锁或数据库连接。
+            if (candidates.isEmpty()) {
+                discoveries.increment();
+                candidates.addAll(discovery.window(type, cursor));
+                if (candidates.isEmpty()) {
+                    long completed = handled.sum();
+                    boolean idle = completed == handledAtLastWrap;
+                    handledAtLastWrap = completed;
+                    cursor = 0;
+                    // 休眠前不预读下一页，避免在唤醒后使用休眠前的到期提示。
+                    return new Visit(OptionalLong.empty(), idle);
+                }
+            }
+            var candidate = candidates.removeFirst();
             cursor = candidate.tenant();
-            // 未到期也必须前进。唤醒或租约到期后，下一轮由主库重新判定。
             if (!candidate.due()) {
                 deferred.increment();
-                return new Visit(OptionalLong.empty(), idleRound);
+                return new Visit(OptionalLong.empty(), false);
             }
-            return new Visit(OptionalLong.of(cursor), idleRound);
+            return new Visit(OptionalLong.of(cursor), false);
         }
     }
 }

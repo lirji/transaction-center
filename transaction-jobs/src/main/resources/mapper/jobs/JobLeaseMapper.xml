@@ -13,7 +13,7 @@
         'REFUND_CALLBACK','REFUND_COMPENSATE','OUTBOX_PUBLISH')
       AND next_run_at &lt; UTC_TIMESTAMP(3)-INTERVAL 60 SECOND)
   </select>
-  <!-- 内部全租户调度唯一例外；无HTTP入口，游标每次跨过整个租户且结果至多1行。 -->
+  <!-- 内部全租户单点调度；无HTTP入口，游标每次跨过整个租户且结果至多1行。 -->
   <resultMap id="candidate" type="com.lrj.trade.jobs.model.TenantCandidate">
     <constructor>
       <arg column="tenant_id" javaType="_long"/>
@@ -30,6 +30,13 @@
       ORDER BY candidate.tenant_id LIMIT 1
     )
     ORDER BY j.next_run_at,j.id LIMIT 1
+  </select>
+  <!-- 先限制原始索引范围再在应用层折叠租户，避免 DISTINCT 对热点积压做无界扫描。 -->
+  <select id="tenantWindow" resultMap="candidate" useCache="false">
+    SELECT tenant_id, next_run_at &lt;= UTC_TIMESTAMP(3) AS due
+    FROM tc_job_lease FORCE INDEX (idx_job_tenant_rotation)
+    WHERE job_type=#{type} AND runnable=1 AND tenant_id&gt;#{after}
+    ORDER BY tenant_id LIMIT 65
   </select>
   <resultMap id="lease" type="com.lrj.trade.jobs.model.JobLease">
     <constructor>
