@@ -35,7 +35,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 使用与dev_infra同版本的隔离MySQL，测试不得清空或中断公共实例。 */
-@org.springframework.context.annotation.Import({CheckoutSimulator.class,com.lrj.trade.server.alipay.AlipayFixture.class,com.lrj.trade.server.wechat.WechatFixture.class})
+@org.springframework.context.annotation.Import({CheckoutSimulator.class,com.lrj.trade.server.alipay.AlipayFixture.class,com.lrj.trade.server.wechat.WechatFixture.class,com.lrj.trade.server.sxf.SxfSimulator.class})
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
     "trade.security.issuer=https://identity.test", "trade.security.jwk-set-uri=https://identity.test/keys",
@@ -6234,6 +6234,141 @@ class FoundationTest {
             assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=? AND entry_type='REFUND'",tenant));
             assertEquals(4,server.paths.size());
         }
+    }
+
+    @Autowired com.lrj.trade.server.sxf.SxfSimulator sxf;
+
+    private record Aggregate(Fixture buyer,com.lrj.trade.order.model.OrderView order,long channel,
+            com.lrj.trade.payment.model.PaymentView payment,com.lrj.trade.server.sxf.SxfSimulator.Account account) {}
+
+    private Aggregate aggregate(boolean loseResponse) {
+        long tenant=TENANTS.incrementAndGet();
+        var f=paymentFixture(5,new Actor(tenant,"https://identity.test","sxf-buyer"));
+        var order=factOrder(f,"sxf");
+        String merchant="aggregate-"+tenant,ref=UUID.randomUUID().toString();
+        paymentChannels.create(f.actor(),"aggregate","SXF_QR",merchant,"CNY","vault:test/sxf","return","https://shop.test/return");
+        long channel=reconciliationChannel(f,"SXF_QR");
+        jdbc.update("""
+            INSERT INTO tc_channel_profile_version(tenant_id,channel_id,binding_version,binding_ref,environment,
+              app_ref,credential_version_ref,product_code,created_at)
+            VALUES(?,?,1,?,'TEST','test-institution','vault:test/sxf','SXF_QR',UTC_TIMESTAMP(3))
+            """,tenant,channel,ref);
+        assertEquals("CHANNEL_UNAVAILABLE",assertThrows(TradeException.class,
+            ()->payments.create(f.actor(),"pay",order.orderNo(),"SXF_QR","return")).code());
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_attempt WHERE tenant_id=?",tenant));
+        var account=sxf.install(tenant,channel,ref,merchant,"child-"+tenant);
+        account.loseCreateResponse=loseResponse;
+        var pay=createPayment(f.actor(),"pay",order.orderNo(),"SXF_QR","return");
+        recoveryWorker.runBatch(tenant,"aggregate-create",1);
+        assertEquals(1,account.createCalls);
+        return new Aggregate(f,order,channel,pay,account);
+    }
+
+    @Test void sxfRejectsCrossMerchantAndWalletSwitchCannotRedirectFrozenRefunds() throws Exception {
+        var first=aggregate(false);
+        var other=aggregate(false);
+        var f=first.buyer();
+        long tenant=f.actor().tenantId(),second=other.buyer().actor().tenantId();
+        var account=first.account();
+        String number=account.onlyNumber();
+        assertTrue(checkout.read(f.actor(),first.payment().paymentNo()).value().startsWith("test-sxf:"));
+        account.enabled=false;
+        assertEquals("UNAVAILABLE",checkout.read(f.actor(),first.payment().paymentNo()).displayStatus());
+        assertTrue(account.pay(number,"WECHAT"));
+        try(var http=HttpClient.newHttpClient()) {
+            var response=HttpResponse.BodyHandlers.discarding();
+            assertEquals(403,http.send(account.notification(port,number,"wrong","child-"+second,"WECHAT",false),response).statusCode());
+            assertEquals(403,http.send(account.notification(port,number,"tamper","child-"+tenant,"WECHAT",true),response).statusCode());
+            assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_callback WHERE tenant_id=?",tenant));
+            var good=account.notification(port,number,"paid","child-"+tenant,"WECHAT",false);
+            for(int i=0;i<2;i++) assertEquals(204,http.send(good,response).statusCode());
+            assertEquals(422,http.send(account.notification(port,number,"paid","child-"+tenant,"ALIPAY",false),response).statusCode());
+            assertEquals(204,http.send(account.notification(port,number,"second","child-"+tenant,"ALIPAY",false),response).statusCode());
+        }
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_callback WHERE tenant_id=?",second));
+        assertEquals(2,callbackWorker.runBatch(tenant,"aggregate-paid",10).size());
+        assertEquals("SUCCEEDED",checkout.read(f.actor(),first.payment().paymentNo()).displayStatus());
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",tenant));
+        jdbc.update("UPDATE tc_merchant_channel SET status='FROZEN' WHERE tenant_id=? AND id=?",tenant,first.channel());
+        long refunded=0;
+        for(long amount:List.of(30L,20L)) {
+            var refund=requestRefund(f,first.order(),"part-"+amount,amount);
+            approveRefund(f,refund,true,1);
+            refundRecoveryWorker.runBatch(tenant,"refund-create",10);
+            assertApplicationAmounts(f,amount,refunded);
+            makeRefundRecoveryDue(tenant);
+            refundRecoveryWorker.runBatch(tenant,"refund-query",10);
+            assertApplicationAmounts(f,amount,refunded);
+            assertEquals(List.of(com.lrj.trade.jobs.RefundCallbackWorker.Outcome.DONE),refundCallbackWorker.runBatch(tenant,"refund-fact",10));
+            refunded+=amount;
+            assertApplicationAmounts(f,0,refunded);
+        }
+        var facts=application.getBean(ReconciliationFactsPort.class).scan(tenant,first.channel(),0,null,100).facts();
+        assertEquals(3,facts.size());
+        assertEquals(2,facts.stream().filter(row->row.direction().equals("REFUND")).count());
+        var bill=new ArrayList<>(account.bill());
+        for(var fact:facts) assertTrue(bill.remove(new com.lrj.trade.server.sxf.SxfSimulator.Line(fact.providerTransactionNo(),
+            fact.providerRefundNo(),fact.amount(),fact.providerOccurredAt())));
+        assertTrue(bill.isEmpty());
+        assertTrue(other.account().bill().isEmpty());
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",second));
+    }
+
+    @Test void sxfLostCreateAndCloseHoldStockUntilOriginalQueryProvesPayment() {
+        var a=aggregate(true);
+        long tenant=a.buyer().actor().tenantId();
+        var account=a.account();
+        assertNull(checkout.read(a.buyer().actor(),a.payment().paymentNo()).value());
+        orders.cancel(a.buyer().actor(),"cancel",a.order().orderNo(),"取消");
+        account.loseCloseResponse=true;
+        orderResolver.runBatch(tenant,"uncertain",1);
+        assertEquals(1,account.closeCalls);
+        assertEquals("CLOSING",orders.read(a.buyer().actor(),a.order().orderNo()).status());
+        assertEquals(1,inventory.balances(tenant,0,100).getFirst().reserved());
+        assertTrue(account.pay(account.onlyNumber(),"ALIPAY"));
+        makeOrderResolutionDue(tenant);
+        orderResolver.runBatch(tenant,"query",1);
+        assertEquals(1,account.queryCalls);
+        assertEquals(1,account.closeCalls);
+        assertEquals(1,account.createCalls);
+        assertEquals(1,callbackWorker.runBatch(tenant,"funds",10).size());
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",tenant));
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+        assertEquals("PAID",orders.read(a.buyer().actor(),a.order().orderNo()).status());
+        assertEquals(1,balance(a.buyer()).sold());
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=? AND job_type='REFUND_COMPENSATE'",tenant));
+    }
+
+    @Test void sxfCertifiedCloseRejectsNewPaymentButKeepsLateFunds() throws Exception {
+        var a=aggregate(false);
+        long tenant=a.buyer().actor().tenantId();
+        orders.cancel(a.buyer().actor(),"close",a.order().orderNo(),"关闭");
+        orderResolver.runBatch(tenant,"close",1);
+        assertFalse(a.account().pay(a.account().onlyNumber(),"WECHAT"));
+        assertEquals(1,callbackWorker.runBatch(tenant,"closed",1).size());
+        makeOrderResolutionDue(tenant);
+        orderResolver.runBatch(tenant,"finish",1);
+        assertEquals("CANCELLED",orders.read(a.buyer().actor(),a.order().orderNo()).status());
+        assertEquals(0,inventory.balances(tenant,0,100).getFirst().reserved());
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+
+        // 故障注入：渠道在关单后才披露早前入账的资金，必须保留原流水且只建一次补偿。
+        String number=a.account().onlyNumber();
+        a.account().reportEarlierReceipt(number,clock.instant().minusSeconds(1));
+        try(var http=HttpClient.newHttpClient()) {
+            for(String id:List.of("late-1","late-2")) {
+                var late=a.account().notification(port,number,id,"child-"+tenant,"WECHAT",false);
+                assertEquals(204,http.send(late,HttpResponse.BodyHandlers.discarding()).statusCode());
+            }
+        }
+        assertEquals(2,callbackWorker.runBatch(tenant,"late",10).size());
+        assertEquals("CANCELLED",orders.read(a.buyer().actor(),a.order().orderNo()).status());
+        assertEquals("CLOSED",jdbc.queryForObject("SELECT status FROM tc_payment_attempt WHERE tenant_id=?",String.class,tenant));
+        assertEquals("AFTER_TERMINAL",jdbc.queryForObject("SELECT disposition FROM tc_payment_receipt WHERE tenant_id=?",String.class,tenant));
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=? AND job_type='REFUND_COMPENSATE'",tenant));
+        assertEquals(0,balance(a.buyer()).sold());
+        assertConservation(a.buyer());
     }
 
     private String installProfile(long tenant,int version) {
