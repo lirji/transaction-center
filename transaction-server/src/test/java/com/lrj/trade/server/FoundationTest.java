@@ -5956,6 +5956,131 @@ class FoundationTest {
         }
     }
 
+    @Test void concurrentCommandBatchesKeepReceiptsBoundToTheirOriginalKeys() throws Exception {
+        var commands = application.getBean(Commands.class);
+        var actor = actor();
+        var tx = new TransactionTemplate(transactions);
+        var calls = new AtomicLong();
+        var steps = List.of(
+            new Commands.Step("sku-2", Checks.hash("two"), () -> { calls.incrementAndGet(); return "second"; }),
+            new Commands.Step("sku-10", Checks.hash("ten"), () -> { calls.incrementAndGet(); return "tenth"; }));
+        // 业务顺序和字符串排序相反，重放仍必须按请求键关联原结果。
+        parallel(8, () -> {
+            tx.executeWithoutResult(s -> commands.runReplayableBatch(actor, "test.settle", steps));
+            return true;
+        });
+        assertEquals(2, calls.get());
+        assertEquals("second", commands.run(actor, "test.settle", "sku-2", Checks.hash("two"), () -> fail("重复执行")));
+        assertEquals("tenth", commands.completed(actor, "test.settle", "sku-10", Checks.hash("ten")));
+        assertEquals(2, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='test.settle' AND version=1",
+            actor.tenantId()));
+        var other = new Actor(actor.tenantId(), actor.issuer(), actor.subject() + "-other");
+        tx.executeWithoutResult(s -> commands.runReplayableBatch(other, "test.settle", steps));
+        assertEquals(4, calls.get());
+    }
+
+    @Test void replayableBatchFillsPendingAndFreshCommandsButLeavesOldReceiptsUntouched() {
+        var commands = application.getBean(Commands.class);
+        var actor = actor();
+        var tx = new TransactionTemplate(transactions);
+        String operation = "test.mixed";
+        commands.run(actor, operation, "done", Checks.hash("done"), () -> "historical");
+        var mapper = application.getBean(com.lrj.trade.core.mapper.CommandsMapper.class);
+        mapper.insertIfAbsent(actor.tenantId(), actor.key(), operation, "pending", Checks.hash("pending"));
+        var steps = List.of(
+            new Commands.Step("done", Checks.hash("done"), () -> fail("不可重写旧结果")),
+            new Commands.Step("pending", Checks.hash("pending"), () -> "recovered"),
+            new Commands.Step("new", Checks.hash("new"), () -> "created"));
+        tx.executeWithoutResult(s -> commands.runReplayableBatch(actor, operation, steps));
+        assertEquals("historical", commands.completed(actor, operation, "done", Checks.hash("done")));
+        assertEquals("recovered", commands.completed(actor, operation, "pending", Checks.hash("pending")));
+        assertEquals("created", commands.completed(actor, operation, "new", Checks.hash("new")));
+        assertEquals(3, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation=? AND version=1",
+            actor.tenantId(), operation));
+    }
+
+    @Test void batchDigestMismatchRejectsBeforeBusinessAndRollsBackPlaceholders() {
+        var commands = application.getBean(Commands.class);
+        var actor = actor();
+        var tx = new TransactionTemplate(transactions);
+        commands.run(actor, "test.reject", "old", Checks.hash("original"), () -> "saved");
+        var fresh = new Commands.Step("new", Checks.hash("new"), () -> fail("摘要未核验不得执行业务"));
+        var conflict = new Commands.Step("old", Checks.hash("changed"), () -> fail("旧回执不可覆盖"));
+        assertCode("IDEMPOTENCY_CONFLICT", () -> tx.executeWithoutResult(s ->
+            commands.runReplayableBatch(actor, "test.reject", List.of(fresh, conflict))));
+        assertCode("INVALID_ARGUMENT", () -> tx.executeWithoutResult(s ->
+            commands.runReplayableBatch(actor, "test.reject", List.of(fresh, fresh))));
+        assertEquals("saved", commands.completed(actor, "test.reject", "old", Checks.hash("original")));
+        assertEquals(1, count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='test.reject'", actor.tenantId()));
+    }
+
+    @Test void concurrentSettlementTiming() throws Exception {
+        var f = orderFixture(402);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        var selections = new ArrayList<QuoteSelection>();
+        selections.add(new QuoteSelection(Long.toString(f.sku()), 1L));
+        for (int i = 1; i < 5; i++) {
+            String number = "hot-close-" + i;
+            long sku = publishedSku(actor, number, 100, "CNY");
+            inventory.adjust(actor, number, f.warehouse(), sku, 402, "竞争造数");
+            selections.add(new QuoteSelection(Long.toString(sku), 1L));
+        }
+        var numbers = new ArrayList<String>();
+        for (int i = 0; i < 402; i++) {
+            var quote = quotes.create(actor, "hot-q-" + i, selections);
+            numbers.add(orders.create(actor, "hot-o-" + i, Long.parseLong(quote.quoteId()),
+                f.warehouse(), shipping()).orderNo());
+        }
+        // 两端共用同一数据源和业务实现，控制组只把库存子命令恢复为逐行 run。
+        var current = application.getBean(Commands.class);
+        var previous = new Commands(application.getBean(com.lrj.trade.core.mapper.CommandsMapper.class), transactions) {
+            @Override public void runReplayableBatch(Actor owner, String operation, List<Step> steps) {
+                for (var step : steps) current.run(owner, operation, step.key(), step.hash(), step.action());
+            }
+        };
+        var single = settlementService(previous);
+        var batch = settlementService(current);
+        single.cancel(actor, "warm-0", numbers.get(0), "预热");
+        batch.cancel(actor, "warm-1", numbers.get(1), "预热");
+        var index = new AtomicLong(1);
+        for (var service : List.of(single, batch, batch, single)) {
+            long before = rowLockWaitMs();
+            var samples = parallel(100, () -> {
+                int i = Math.toIntExact(index.incrementAndGet());
+                return probe.timeSettlement(() ->
+                    assertEquals("CANCELLED", service.cancel(actor, "hot-c-" + i, numbers.get(i), "撤销").status()));
+            });
+            long waited = rowLockWaitMs() - before;
+            var elapsed = samples.stream().mapToLong(StatementProbe.Timing::elapsedUs).sorted().toArray();
+            var window = samples.stream().mapToLong(StatementProbe.Timing::windowUs).sorted().toArray();
+            System.out.printf("SETTLE_CONTENTION mode=%s n=100 threads=12 sku=5 p95Us=%d p99Us=%d window95Us=%d window99Us=%d waitMs=%d%n",
+                service == single ? "single" : "batch", elapsed[94], elapsed[98], window[94], window[98], waited);
+        }
+        assertEquals(2010, count("SELECT SUM(available) FROM tc_inventory_balance WHERE tenant_id=?", tenant));
+        assertEquals(2010, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RELEASED'", tenant));
+        assertEquals(2010, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type='RELEASE'", tenant));
+    }
+
+    private com.lrj.trade.order.OrderService settlementService(Commands strategy) {
+        var outbox = application.getBean(Outbox.class);
+        var stock = new InventoryService(application.getBean(com.lrj.trade.inventory.mapper.InventoryMapper.class),
+            strategy, application.getBean(com.lrj.trade.catalog.CatalogPort.class), outbox,
+            application.getBean(com.lrj.trade.inventory.InventoryEventWriter.class),
+            application.getBean(com.lrj.trade.inventory.HotSkuAdmission.class));
+        return new com.lrj.trade.order.OrderService(application.getBean(com.lrj.trade.order.mapper.OrderMapper.class),
+            application.getBean(Commands.class), quotes, application.getBean(com.lrj.trade.member.MemberTradingPort.class),
+            application.getBean(com.lrj.trade.order.mapper.OrderAttributionMapper.class),
+            application.getBean(com.lrj.trade.order.OrderAttributionReplayReader.class),
+            application.getBeanProvider(com.lrj.trade.order.OrderAttributionVerifierPort.class), stock, merchants,
+            application.getBean(com.lrj.trade.order.AddressProtector.class), auditWriter, outbox, clock,
+            application.getBean(AdmissionService.class), tradeFacts, jobLeases, 900);
+    }
+
+    private long rowLockWaitMs() {
+        return jdbc.queryForObject("SHOW GLOBAL STATUS LIKE 'Innodb_row_lock_time'", (rs, n) -> rs.getLong(2));
+    }
+
     @Test void orderSettlementBudget() {
         var f = orderFixture(30);
         var actor = f.actor();
@@ -5990,9 +6115,9 @@ class FoundationTest {
                     return true;
                 });
                 System.out.printf("SETTLE_BUDGET action=%s size=%d sql=%d%n", action, size, sample.statements());
-                // bda1210 每增加一行需 11 条。保留 3 条命令、1 条锁定和 2 条更新，每单统一追加 4 条。
+                // 每行保留 1 条预占锁定和 2 条条件更新，整单共用 3 条命令及 4 条流水与发布语句。
                 int fixed = Map.of("cancel", 16, "paid", 12, "close", 7).get(action);
-                int budget = fixed + 6 * size + 4;
+                int budget = fixed + 3 * size + 7;
                 assertTrue(sample.statements() > 0 && sample.statements() <= budget, action + " 超出预算 " + budget);
                 boolean paid = "paid".equals(action);
                 assertEquals(size, count("SELECT COUNT(*) FROM tc_inventory_ledger WHERE tenant_id=? AND operation_type=? "

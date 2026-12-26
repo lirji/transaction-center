@@ -171,49 +171,52 @@ public class InventoryService implements InventoryTradingPort {
     /** 调用方必须取得可靠关单终态；本服务不依据TTL主动释放库存。 */
     public String release(Actor actor,String key,String reservationKey) { return transition(actor,key,reservationKey,false); }
 
-    /** 保留逐项命令与余额的加锁顺序，仅合并真实状态变化产生的流水及发布任务。 */
+    /** 主单已加锁，先按规格顺序取得命令占位，再按相同顺序结转库存。 */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)
     public void settleForOrder(Actor actor, long warehouse, List<Allocation> lines, Settlement settlement) {
         validateAllocations(warehouse, lines);
+        boolean confirm = settlement == Settlement.PAID;
         var ledgers = new ArrayList<InventoryMovement>(lines.size());
-        for (var line : lines) {
-            transition(actor, settlement.prefix + line.key(), line.key(), settlement == Settlement.PAID,
-                (row, change) -> {
-                    if (row.warehouse() != warehouse || row.sku() != line.sku() || row.quantity() != line.quantity())
-                        throw new TradeException("STATE_CONFLICT", "预占记录与订单明细不符");
-                    ledgers.add(change);
-                });
-        }
+        var steps = lines.stream().map(line -> new Commands.Step(settlement.prefix + line.key(),
+            Checks.hash(line.key()), () -> applyTransition(actor, line.key(), confirm, (row, change) -> {
+                if (row.warehouse() != warehouse || row.sku() != line.sku() || row.quantity() != line.quantity())
+                    throw new TradeException("STATE_CONFLICT", "预占记录与订单明细不符");
+                ledgers.add(change);
+            }))).toList();
+        commands.runReplayableBatch(actor, "inventory." + targetStatus(confirm), steps);
         appendLedgers(actor, warehouse, ledgers);
     }
 
-    private String transition(Actor actor, String key, String reservationKey, boolean confirm) {
-        return transition(actor, key, reservationKey, confirm, (row, change) ->
-            ledger(actor, row.warehouse(), change));
+    private String targetStatus(boolean confirm) {
+        return confirm ? "CONFIRMED" : "RELEASED";
     }
 
-    private String transition(Actor actor, String key, String reservationKey, boolean confirm,
-                              BiConsumer<Reservation, InventoryMovement> write) {
-        Checks.text(reservationKey,128);
-        String target=confirm?"CONFIRMED":"RELEASED";
-        return commands.run(actor,"inventory."+target,key,Checks.hash(reservationKey),()->{
-            var rows=mapper.lockReservation(actor.tenantId(),reservationKey);
-            if(rows.isEmpty()) throw new TradeException("NOT_FOUND","库存预占不存在");
-            var r=rows.getFirst();
-            if(target.equals(r.status())) return r.id();
-            // 相反终态不可互转，否则同一份库存可能既售出又重新可售。
-            if(!"RESERVED".equals(r.status())) throw new TradeException("STATE_CONFLICT","库存预占已进入相反终态");
-            var change = InventoryMovement.settle(r, reservationKey, confirm);
-            if(mapper.settleReservedBalance(change.availableDelta(),r.quantity(),change.soldDelta(),actor.tenantId(),r.warehouse(),r.sku(),r.quantity())!=1)
-                throw new IllegalStateException("库存预占余额与事实不一致");
-            // 预占未进入目标状态时，余额结转也必须随事务回滚。
-            if (mapper.updateReservationStatus(target, actor.tenantId(), r.id()) != 1)
-                throw new TradeException("STATE_CONFLICT", "库存预占状态已改变");
-            write.accept(r, change);
-            return r.id();
-        });
+    private String transition(Actor actor, String key, String reservationKey, boolean confirm) {
+        Checks.text(reservationKey, 128);
+        return commands.run(actor, "inventory." + targetStatus(confirm), key, Checks.hash(reservationKey),
+            () -> applyTransition(actor, reservationKey, confirm, (row, change) -> ledger(actor, row.warehouse(), change)));
     }
+
+    private String applyTransition(Actor actor, String reservationKey, boolean confirm,
+                                   BiConsumer<Reservation, InventoryMovement> write) {
+        String target = targetStatus(confirm);
+        var rows=mapper.lockReservation(actor.tenantId(),reservationKey);
+        if(rows.isEmpty()) throw new TradeException("NOT_FOUND","库存预占不存在");
+        var r=rows.getFirst();
+        if(target.equals(r.status())) return r.id();
+        // 相反终态不可互转，否则同一份库存可能既售出又重新可售。
+        if(!"RESERVED".equals(r.status())) throw new TradeException("STATE_CONFLICT","库存预占已进入相反终态");
+        var change = InventoryMovement.settle(r, reservationKey, confirm);
+        if(mapper.settleReservedBalance(change.availableDelta(),r.quantity(),change.soldDelta(),actor.tenantId(),r.warehouse(),r.sku(),r.quantity())!=1)
+            throw new IllegalStateException("库存预占余额与事实不一致");
+        // 预占未进入目标状态时，余额结转也必须随事务回滚。
+        if (mapper.updateReservationStatus(target, actor.tenantId(), r.id()) != 1)
+            throw new TradeException("STATE_CONFLICT", "库存预占状态已改变");
+        write.accept(r, change);
+        return r.id();
+    }
+
     /** 管理查询采用限定数量游标，不允许跨租户查看库存。 */
     public List<Balance> balances(long tenant,long after,int limit) {
         Checks.positive(tenant);
