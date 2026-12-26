@@ -1,3 +1,4 @@
+import { DraftReset } from '../../shared/ui/DraftReset'
 import { validCursor } from '../../shared/api/keys'
 import { Link, useLocation } from 'react-router-dom'
 import { useAdminListSearch } from '../../shared/ui/useAdminListSearch'
@@ -24,11 +25,25 @@ export function PaymentChannelsPage() {
   const [returnUrlId, setReturnUrlId] = useState('')
   const [returnUrl, setReturnUrl] = useState('')
   const [formError, setFormError] = useState<{ field: string; message: string }>()
+
+  function resetChannel() {
+    setChannelCode('')
+    setChannelMerchantNo('')
+    setCurrency('CNY')
+    setCredentialRef('')
+    setReturnUrlId('')
+    setReturnUrl('')
+    setFormError(undefined)
+  }
+
   const queryClient = useQueryClient()
   const query = useNumberedList({ queryKey: ['payment-channels', after, pageSize], queryFn: ({ signal }) => channelApi.paymentChannels(after, pageSize, signal) }, { path: 'numbered-pages/payment-channels', schema: channelViewSchema, after: after, page: page, pageSize: pageSize }, pageItems)
   const create = useMutation({
     mutationFn: channelApi.createPaymentChannel,
-    onSuccess: async () => { setCredentialRef(''); await queryClient.invalidateQueries({ queryKey: ['payment-channels'] }) },
+    onSuccess: async () => {
+      resetChannel()
+      await queryClient.invalidateQueries({ queryKey: ['payment-channels'] })
+    },
   })
 
   function submit(event: FormEvent) {
@@ -104,17 +119,20 @@ export function PaymentChannelsPage() {
           <h2>登记渠道</h2>
           <p>使用现有凭据引用连接渠道商户与回跳配置。</p>
           <MutationBanner error={create.error} success={create.data ? `记录编号 ${create.data.resourceId}` : undefined} />
-          <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" loading={create.isPending}>登记</Button>}>
+          <StackForm onSubmit={submit} actions={<>
+              <DraftReset label="渠道登记" dirty={Boolean(channelCode || channelMerchantNo || credentialRef || returnUrlId || returnUrl || currency !== 'CNY')} pending={create.isPending} reset={resetChannel} />
+              <Button tone="primary" type="submit" loading={create.isPending}>登记</Button>
+            </>}>
             <Field label="渠道编码" error={formError?.field === 'code' ? formError.message : undefined} hint="大写字母开头，可含数字和下划线，最多 64 位。">
-              <input value={channelCode} onChange={(event) => setChannelCode(event.target.value)} required />
+              <input disabled={create.isPending} value={channelCode} onChange={(event) => setChannelCode(event.target.value)} required />
             </Field>
-            <Field label="渠道商户号"><input value={channelMerchantNo} onChange={(event) => setChannelMerchantNo(event.target.value)} required /></Field>
-            <Field label="币种" error={formError?.field === 'currency' ? formError.message : undefined}><input value={currency} onChange={(event) => setCurrency(event.target.value)} required /></Field>
+            <Field label="渠道商户号"><input disabled={create.isPending} value={channelMerchantNo} onChange={(event) => setChannelMerchantNo(event.target.value)} required /></Field>
+            <Field label="币种" error={formError?.field === 'currency' ? formError.message : undefined}><input disabled={create.isPending} value={currency} onChange={(event) => setCurrency(event.target.value)} required /></Field>
             <Field label="凭据引用" hint="只提交引用，不会在列表回显。">
-              <input value={credentialRef} onChange={(event) => setCredentialRef(event.target.value)} type="password" required />
+              <input disabled={create.isPending} value={credentialRef} onChange={(event) => setCredentialRef(event.target.value)} type="password" required />
             </Field>
-            <Field label="回跳配置编号"><input value={returnUrlId} onChange={(event) => setReturnUrlId(event.target.value)} required /></Field>
-            <Field label="回跳 HTTPS 地址" error={formError?.field === 'url' ? formError.message : undefined}><input value={returnUrl} onChange={(event) => setReturnUrl(event.target.value)} required /></Field>
+            <Field label="回跳配置编号"><input disabled={create.isPending} value={returnUrlId} onChange={(event) => setReturnUrlId(event.target.value)} required /></Field>
+            <Field label="回跳 HTTPS 地址" error={formError?.field === 'url' ? formError.message : undefined}><input disabled={create.isPending} value={returnUrl} onChange={(event) => setReturnUrl(event.target.value)} required /></Field>
           </StackForm>
         </Panel>
       </div>
