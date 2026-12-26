@@ -1,0 +1,54 @@
+{
+  "scope": {
+    "tenantId": "101",
+    "channelId": "7",
+    "channelCode": "TEST_A",
+    "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "environment": "test",
+    "statementDate": "2026-09-07",
+    "zone": "Asia/Taipei",
+    "currency": "CNY",
+    "revision": 0
+  },
+  "asOf": "2026-09-08",
+  "batches": [
+    {
+      "batchId": "S1",
+      "currency": "CNY",
+      "dueDate": "2026-09-08",
+      "net": 9940,
+      "allocations": [
+        {
+          "lineId": "1",
+          "amount": 9940
+        }
+      ]
+    }
+  ],
+  "matches": [
+    {
+      "matchRef": "ERP-4000",
+      "bookedOn": "2026-09-08",
+      "currency": "CNY",
+      "amount": 4000,
+      "allocations": [
+        {
+          "batchId": "S1",
+          "amount": 4000
+        }
+      ]
+    },
+    {
+      "matchRef": "ERP-5940",
+      "bookedOn": "2026-09-08",
+      "currency": "CNY",
+      "amount": 5940,
+      "allocations": [
+        {
+          "batchId": "S1",
+          "amount": 5940
+        }
+      ]
+    }
+  ]
+}

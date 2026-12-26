@@ -4,6 +4,8 @@
 
 [ReconciliationFactsPort.Fact](../transaction-core/src/main/java/com/lrj/trade/core/ReconciliationFactsPort.java) 提供收退款金额、方向、原号和发生时间，未提供手续费、结算批次及银行入账。现有 money-facts 单独不能验证结算。以下为拟签收的跨系统合同，费率、结算日、退费及账单格式以实际签约为准。
 
+P8 已增加[离线核对与差异回传说明](RECONCILIATION_OPERATIONS.md)，覆盖交易侧导出范围、修订链与规范化输入。下述对账平台和 ERP 数据集仍为外部合同，未复制进交易库。
+
 ## 三层核对
 
 | 层次 | 权威来源与关联键 | 裁决 |

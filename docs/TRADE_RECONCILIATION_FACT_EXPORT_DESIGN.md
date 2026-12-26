@@ -10,7 +10,7 @@
 
 ## 游标与完整性
 
-单页独立主库 RR 只读事务：校验绑定、第一次取当前租户已提交 ledger 最大 ID、固定上界。先使用新增 (tenant_id,id) 覆盖索引读取 after < id <= upper 的最多 scanLimit+1 个流水 ID（scanLimit<=100），再按这最多100个ID读取详情并过滤原 channelId。返回本页读取时间、upper、nextCursor、hasMore 和 scannedCount。nextCursor推进已扫描最后ID，不是返回结果最后ID；hasMore表示租户候选仍有下一页。因此允许结果为空但hasMore=true，调用者必须按扫描游标继续，不能以空列表停止。所有ID在JSON表示字符串。
+单页独立主库 RR 只读事务：校验绑定、第一次取当前租户已提交 ledger 最大 ID、固定上界。先使用新增 (tenant_id,id) 覆盖索引读取 after < id <= upper 的最多 scanLimit+1 个流水 ID（scanLimit<=100），再按这最多100个ID读取详情并过滤原 channelId。返回本页读取时间、upper、nextCursor、hasMore 和 scannedCount。P8 另返回 tenantId、channelCode、bindingHash 和 after，算法与用法见[操作合同](RECONCILIATION_OPERATIONS.md)。nextCursor推进已扫描最后ID，不是返回结果最后ID；hasMore表示租户候选仍有下一页。因此允许结果为空但hasMore=true，调用者必须按扫描游标继续，不能以空列表停止。所有ID在JSON表示字符串。
 
 选择该方式是避免对不可变账本追加冗余绑定和历史回填，同时保证稀疏/空商户绑定也只有有限数据库工作量。不能在跨表渠道过滤后加LIMIT就声称有界；这种方案可能扫描全租户账本。固定租户上界本身只是该租户数据范围元信息，不暴露其他渠道金额或流水详情；调用者属于受信财务服务且绑定租户。若未来需要绑定专属快照或严格不暴露租户上界，应使用持久导出批次与不透明游标，不能静默复用本接口。后续页必须继续原上界；校验 after<=upper、正数绑定/租户、scanLimit1..100。查询候选/详情均在同一页事务快照内。
 

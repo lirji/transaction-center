@@ -1,0 +1,94 @@
+[
+  [
+    {
+      "tenantId": "101",
+      "channelId": "7",
+      "channelCode": "TEST_A",
+      "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "coverage": "BOUNDED_SCAN",
+      "after": "0",
+      "nextCursor": "2",
+      "upper": "3",
+      "scannedCount": 1,
+      "hasMore": true,
+      "observedAt": "2026-09-06T16:00:00Z",
+      "facts": []
+    },
+    {
+      "tenantId": "101",
+      "channelId": "7",
+      "channelCode": "TEST_A",
+      "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "coverage": "BOUNDED_SCAN",
+      "after": "2",
+      "nextCursor": "3",
+      "upper": "3",
+      "scannedCount": 1,
+      "hasMore": false,
+      "observedAt": "2026-09-06T16:00:00Z",
+      "facts": [
+        {
+          "providerTransactionNo": "P1",
+          "direction": "RECEIPT",
+          "amount": 10000,
+          "currency": "CNY",
+          "ledgerId": "3",
+          "ledgerNo": "L1",
+          "disposition": "NORMAL",
+          "orderId": "1",
+          "providerOccurredAt": "2026-09-06T16:00:00Z",
+          "confirmedAt": "2026-09-06T16:00:00Z",
+          "receiptNo": "R1",
+          "refundNo": null,
+          "providerRefundNo": null
+        }
+      ]
+    }
+  ],
+  [
+    {
+      "tenantId": "101",
+      "channelId": "7",
+      "channelCode": "TEST_A",
+      "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "coverage": "BOUNDED_SCAN",
+      "after": "0",
+      "nextCursor": "2",
+      "upper": "3",
+      "scannedCount": 1,
+      "hasMore": true,
+      "observedAt": "2026-09-06T16:00:00Z",
+      "facts": []
+    },
+    {
+      "tenantId": "101",
+      "channelId": "7",
+      "channelCode": "TEST_A",
+      "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "coverage": "BOUNDED_SCAN",
+      "after": "2",
+      "nextCursor": "3",
+      "upper": "3",
+      "scannedCount": 1,
+      "hasMore": false,
+      "observedAt": "2026-09-06T16:00:00Z",
+      "facts": [
+        {
+          "providerTransactionNo": "P1",
+          "direction": "RECEIPT",
+          "amount": 10000,
+          "currency": "CNY",
+          "ledgerId": "3",
+          "ledgerNo": "L1",
+          "disposition": "NORMAL",
+          "orderId": "1",
+          "providerOccurredAt": "2026-09-06T16:00:00Z",
+          "confirmedAt": "2026-09-06T16:00:00Z",
+          "receiptNo": "R1",
+          "refundNo": null,
+          "providerRefundNo": null
+        }
+      ]
+    }
+  ]
+]

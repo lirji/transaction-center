@@ -1,0 +1,25 @@
+{
+  "scope": {
+    "tenantId": "101",
+    "channelId": "7",
+    "channelCode": "TEST_A",
+    "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "environment": "test",
+    "statementDate": "2026-09-07",
+    "zone": "Asia/Taipei",
+    "currency": "CNY",
+    "revision": 0
+  },
+  "count": 1,
+  "complete": true,
+  "expectedFees": {
+    "1": 60
+  },
+  "totals": {
+    "receipts": 10000,
+    "refunds": 0,
+    "charged": 60,
+    "returned": 0
+  },
+  "sha256": "3c2b7a8ebe1c4ed3f1a849136823b70051c8b95091ad3f8b3a6b6c3c9e9cc31b"
+}

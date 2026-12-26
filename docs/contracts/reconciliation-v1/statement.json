@@ -1,0 +1,24 @@
+{
+  "scope": {
+    "tenantId": "101",
+    "channelId": "7",
+    "channelCode": "TEST_A",
+    "bindingHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "environment": "test",
+    "statementDate": "2026-09-07",
+    "zone": "Asia/Taipei",
+    "currency": "CNY",
+    "revision": 0
+  },
+  "lines": [
+    {
+      "providerTransactionNo": "P1",
+      "direction": "RECEIPT",
+      "amount": 10000,
+      "currency": "CNY",
+      "lineId": "1",
+      "occurredAt": "2026-09-06T16:00:00Z",
+      "fee": 60
+    }
+  ]
+}
