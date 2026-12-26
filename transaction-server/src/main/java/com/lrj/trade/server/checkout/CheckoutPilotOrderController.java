@@ -1,6 +1,7 @@
 package com.lrj.trade.server.checkout;
 
 import com.lrj.trade.core.Actor;
+import com.lrj.trade.server.OrderConnectionBudget;
 import com.lrj.trade.core.Commands;
 import com.lrj.trade.order.OrderService;
 import com.lrj.trade.core.TradeException;
@@ -32,10 +33,12 @@ public class CheckoutPilotOrderController {
     private final CheckoutPilotQuoteService quotes;
     private final Commands commands;
     private final OrderService history;
+    private final OrderConnectionBudget budget;
 
     /** 订单金额和身份只从服务端证据及认证上下文读取。 */
     public CheckoutPilotOrderController(ObjectProvider<CheckoutPilotOrderService> orders, CheckoutPilotQuoteService quotes,
-            Commands commands, OrderService history) {
+            Commands commands, OrderService history, OrderConnectionBudget budget) {
+        this.budget = budget;
         this.commands = commands;
         this.history = history;
         this.orders = orders;
@@ -46,6 +49,10 @@ public class CheckoutPilotOrderController {
     @PostMapping(CREATE_PATH)
     public OrderView create(@AuthenticationPrincipal Jwt jwt, @RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody Input body) {
+        return budget.execute(() -> place(jwt, key, body));
+    }
+
+    private OrderView place(Jwt jwt, String key, Input body) {
         Long warehouse = null;
         if (body.warehouseId() != null) {
             try {

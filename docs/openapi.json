@@ -4634,6 +4634,17 @@
               }
             }
           },
+          "429": {
+            "description": "ORDER_CAPACITY_BUSY 或 HOT_SKU_BUSY，保留原幂等键和请求体重试",
+            "headers": {
+              "Retry-After": { "schema": { "type": "integer", "example": 1 } }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Failure" }
+              }
+            }
+          },
           "500": {
             "description": "失败，按code处理",
             "content": {

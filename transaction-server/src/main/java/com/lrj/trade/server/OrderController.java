@@ -23,10 +23,12 @@ import static com.lrj.trade.server.TradeHttp.actor;
 public class OrderController {
     private final MerchantService merchants;
     private final OrderService orders;
+    private final OrderConnectionBudget budget;
 
     /** 仅注入本组路由使用的应用服务。 */
     public OrderController(MerchantService merchants,
-            OrderService orders) {
+            OrderService orders, OrderConnectionBudget budget) {
+        this.budget = budget;
         this.merchants = merchants;
         this.orders = orders;
     }
@@ -53,8 +55,8 @@ public class OrderController {
     @PostMapping("/orders")
     public OrderView order(@AuthenticationPrincipal Jwt jwt,@RequestHeader("Idempotency-Key") String key,
             @Valid @RequestBody OrderInput body) {
-        return orders.create(actor(jwt),key,identifier(body.quoteId()),
-            body.warehouseId()==null?null:identifier(body.warehouseId()),body.address(),body.referralToken());
+        return budget.execute(() -> orders.create(actor(jwt),key,identifier(body.quoteId()),
+            body.warehouseId()==null?null:identifier(body.warehouseId()),body.address(),body.referralToken()));
     }
 
     /** 本人订单有界分页，不在列表里解密收货信息或查询渠道。 */
