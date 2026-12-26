@@ -15,11 +15,13 @@ const draftFileSchema = z.array(catalogDraftImportSchema).min(1).max(PRODUCT_BAT
 export type ProductSelection = Pick<AdminProduct, 'productId' | 'version' | 'productNo' | 'name' | 'status'>
 type ProductAction = 'PUBLISH' | 'OFFLINE'
 
-export function ProductOperations({ selected, clear, resetPage }: {
+export function ProductOperations({ selected, remove, clear, resetPage }: {
   selected: ProductSelection[]
+  remove: (id: string) => void
   clear: () => void
   resetPage: () => void
 }) {
+  const [review, setReview] = useState(false)
   const [open, setOpen] = useState(false)
   const [fileRows, setFileRows] = useState<CatalogDraftImport[]>([])
   const [fileError, setFileError] = useState('')
@@ -82,12 +84,25 @@ export function ProductOperations({ selected, clear, resetPage }: {
       upload.reset()
       setOpen(true)
     }}><Upload size={16} aria-hidden="true" />导入草稿</Button>
-    {selected.length > 0 && <div className="queue-actions" role="group" aria-label="批量商品操作">
+    {selected.length > 0 && <div className="queue-actions batch-toolbar" role="group" aria-label="批量商品操作">
       <span role="status">已选 {selected.length} 条</span>
-      <Button onClick={() => { batch.reset(); setAction('PUBLISH') }}>批量上架</Button>
-      <Button onClick={() => { batch.reset(); setAction('OFFLINE') }}>批量下架</Button>
+      <Button tone="ghost" aria-haspopup="dialog" onClick={() => setReview(true)}>查看已选</Button>
+      <Button aria-haspopup="dialog" onClick={() => { batch.reset(); setAction('PUBLISH') }}>批量上架</Button>
+      <Button aria-haspopup="dialog" onClick={() => { batch.reset(); setAction('OFFLINE') }}>批量下架</Button>
       <Button tone="ghost" onClick={clear}>清空选择</Button>
     </div>}
+    {review && selected.length > 0 && <Modal title="已选商品" onClose={() => setReview(false)}
+      description="同一筛选条件下跨页保留，变更筛选后自动清空。">
+      <ul className="product-review" aria-label="已选商品清单">
+        {selected.map(row => <li key={row.productId}>
+          <div><strong>{row.name}</strong><small>{row.productNo} · {productStatusLabels[row.status]}</small></div>
+          <Button tone="ghost" aria-label={`移除 ${row.productNo}`} onClick={() => {
+            if (selected.length === 1) setReview(false)
+            remove(row.productId)
+          }}>移除</Button>
+        </li>)}
+      </ul>
+    </Modal>}
     {message && <p className="panel-note" role="status">{message}</p>}
     {open && <Modal title="导入商品草稿" description="上传 JSON 清单。每条包含 productNo、name、skuNo、unitPrice（最小单位整数）和 currency。"
       pending={upload.isPending} onClose={() => setOpen(false)}>

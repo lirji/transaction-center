@@ -2,7 +2,7 @@ import { animate } from 'motion/mini'
 import { toast } from 'sonner'
 import { ColumnNavigation } from './ColumnNavigation'
 import type { ComponentPropsWithoutRef } from 'react'
-import { cloneElement, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactElement, type ReactNode, type TableHTMLAttributes } from 'react'
+import { lazy, Suspense, cloneElement, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactElement, type ReactNode, type TableHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
 import { Rows3, PanelsTopLeft, Archive, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Columns3, Copy, Expand, Info, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
@@ -11,7 +11,7 @@ import { TableQueryContext } from '../shared/ui/tableQuery'
 import { Select } from './Select'
 import { pageSizes } from '../shared/ui/usePageSize'
 import { FloatingPanel } from './FloatingPanel'
-import { applyHiddenColumns, canReadRecords, renderRecords, tableColumns } from './tableColumns'
+import { applyColumns, orderedColumns, canReadRecords, renderRecords, tableColumns } from './tableColumns'
 import { useAuth } from '../shared/auth/useAuth'
 import { nextCursor } from '../shared/api/keys'
 import { formatBeijingTime } from '../shared/ui/display'
@@ -98,7 +98,9 @@ export function Modal({ title, description, children, onClose, pending, variant 
   )
 }
 
-type TablePreferences = { records?: boolean; hidden: string[]; compact: boolean }
+const ColumnPicker = lazy(() => import('./ColumnPicker'))
+
+type TablePreferences = { order?: string[]; records?: boolean; hidden: string[]; compact: boolean }
 
 function readTablePreference(key: string): TablePreferences {
   try {
@@ -130,11 +132,12 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   const options = useRef<HTMLButtonElement>(null)
   const scroller = useRef<HTMLDivElement>(null)
   const scroll = useRef(0)
-  const columns = tools ? tableColumns(children) : []
+  const sourceColumns = tools ? tableColumns(children) : []
+  const readable = tools && canReadRecords(children, sourceColumns)
+  const columns = readable ? orderedColumns(sourceColumns, preferences.order) : sourceColumns
   const available = columns.filter(({ index, label: name }) => index > 0 && name && name !== '操作')
   const hidden = new Set(available.filter(({ key }) => preferences.hidden.includes(key)).map(({ index }) => index))
   const matches = available.filter(column => column.label.toLowerCase().includes(columnSearch.trim().toLowerCase()))
-  const readable = tools && canReadRecords(children, columns)
   const records = readable && preferences.records === true && !expanded
   const fixedAction = columns.at(-1)?.label === '操作'
 
@@ -170,7 +173,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
       {records ? renderRecords({ columns, hidden, children }) :
       <table className={`data-table ${className} ${preferences.compact && tools ? 'data-table-compact' : ''} ${fixedAction ? 'pin-actions' : ''}`}
         {...props} style={hidden.size ? { ...props.style, minWidth: Math.max(460, (columns.length - hidden.size) * 105) } : props.style}>
-        {applyHiddenColumns(children, hidden)}
+        {applyColumns(children, hidden, columns)}
       </table>}
     </div>
     {!records && <ColumnNavigation target={scroller} label={label} />}
@@ -184,13 +187,13 @@ export function DataTable({ label, className = '', children, tools = true, onRef
           {readable && <Button tone="ghost" className="view-toggle" onClick={() => save({ ...preferences, records: !records })}>
             {records ? <><Rows3 size={15} aria-hidden="true" />表格视图</> : <><PanelsTopLeft size={15} aria-hidden="true" />逐条核对</>}
           </Button>}
-          {query && <Button tone="ghost" loading={query.refreshing} onClick={query.refresh}><RefreshCw size={14} aria-hidden="true" />刷新</Button>}
-          <button ref={options} type="button" className="button ghost" aria-expanded={settings}
-            onClick={() => { setColumnSearch(''); setSettings(!settings) }}><Columns3 size={14} aria-hidden="true" />显示设置
+          {query && <Button tone="ghost" title="刷新" loading={query.refreshing} onClick={query.refresh}><RefreshCw size={14} aria-hidden="true" /><span>刷新</span></Button>}
+          <button ref={options} type="button" title="显示设置" className="button ghost" aria-expanded={settings}
+            onClick={() => { setColumnSearch(''); setSettings(!settings) }}><Columns3 size={14} aria-hidden="true" /><span>显示设置</span>
             {hidden.size > 0 && <span className="column-count" aria-label={`已隐藏 ${hidden.size} 列`}>{hidden.size}</span>}
           </button>
-          <Button tone="ghost" aria-haspopup="dialog" onClick={() => { setSettings(false); setExpanded(true) }}><Expand size={14} aria-hidden="true" />放大表格</Button>
-          {settings && <FloatingPanel anchor={options} width={260} className="table-settings" onClose={() => setSettings(false)}>
+          <Button tone="ghost" title="放大表格" aria-haspopup="dialog" onClick={() => { setSettings(false); setExpanded(true) }}><Expand size={14} aria-hidden="true" /><span>放大表格</span></Button>
+          {settings && <FloatingPanel anchor={options} width={318} className="table-settings" onClose={() => setSettings(false)}>
             <div onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault()
@@ -205,10 +208,14 @@ export function DataTable({ label, className = '', children, tools = true, onRef
                 {available.length >= 6 && <input data-popup-focus={records || undefined} className="column-search" type="text" aria-label="查找列名" placeholder="查找列名"
                   value={columnSearch} onChange={event => setColumnSearch(event.target.value)} />}
                 {!matches.length && <p role="status">没有匹配的列</p>}
-                {matches.map(({ key, label: name }) => <label key={key}><input type="checkbox" checked={!preferences.hidden.includes(key)}
-                  onChange={(event) => save({ ...preferences, hidden: event.target.checked
-                    ? preferences.hidden.filter((value) => value !== key) : [...preferences.hidden, key] })} />{name}</label>)}
+                <Suspense fallback={<span role="status">正在加载列设置…</span>}>
+                  <ColumnPicker columns={matches} hidden={preferences.hidden}
+                    onOrder={readable && !columnSearch.trim() ? order => save({ ...preferences, order }) : undefined}
+                    onToggle={key => save({ ...preferences, hidden: preferences.hidden.includes(key)
+                      ? preferences.hidden.filter(value => value !== key) : [...preferences.hidden, key] })} />
+                </Suspense>
                 <Button tone="ghost" onClick={() => { setColumnSearch(''); save({ ...preferences, hidden: [] }) }}>恢复全部列</Button>
+                {preferences.order?.length ? <Button tone="ghost" onClick={() => save({ ...preferences, order: [] })}>恢复列顺序</Button> : null}
               </fieldset>}
             </div>
           </FloatingPanel>}

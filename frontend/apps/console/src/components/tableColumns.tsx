@@ -27,14 +27,29 @@ export function tableColumns(children: ReactNode) {
   return columns
 }
 
-export function applyHiddenColumns(children: ReactNode, hidden: Set<number>) {
-  if (!hidden.size) return children
+// 按原始列索引重排，表头和数据共享同一映射。首列与操作列保留原位。
+export function orderedColumns(columns: ReturnType<typeof tableColumns>, order?: string[]) {
+  if (!Array.isArray(order) || order.length === 0) return columns
+  const movable = columns.filter(c => c.index > 0 && c.label && c.label !== '操作')
+  const rank = (key: string) => {
+    const position = order.indexOf(key)
+    return position < 0 ? order.length : position
+  }
+  movable.sort((a, b) => rank(a.key) - rank(b.key))
+  let next = 0
+  return columns.map(c => c.index > 0 && c.label && c.label !== '操作' ? movable[next++] : c)
+}
+
+export function applyColumns(children: ReactNode, hidden: Set<number>, columns: ReturnType<typeof tableColumns>) {
+  if (!hidden.size && columns.every((column, index) => column.index === index)) return children
   return Children.map(children, (section) => {
     if (!isValidElement<{ children?: ReactNode }>(section) || !['thead', 'tbody', 'tfoot'].includes(String(section.type))) return section
     return cloneElement(section, undefined, Children.map(section.props.children, (row) => {
       if (!isValidElement<{ children?: ReactNode }>(row) || row.type !== 'tr') return row
-      return cloneElement(row, undefined, elements(row.props.children).map((cell, index) =>
-        hidden.has(index) ? cloneElement(cell, { hidden: true }) : cell))
+      const cells = elements(row.props.children)
+      if (cells.length !== columns.length) return row
+      return cloneElement(row, undefined, columns.map(({ index }) =>
+        hidden.has(index) ? cloneElement(cells[index], { hidden: true }) : cells[index]))
     }))
   })
 }
@@ -56,15 +71,16 @@ export function renderRecords({ children, columns, hidden }: {
 }) {
   const body = elements(children).find(part => part.type === 'tbody')
   return <ol className="record-list">
-    {elements(body?.props.children).map(row => (
-      <li key={row.key} id={row.props.id}>
-        <dl>{elements(row.props.children).map((cell, index) => hidden.has(index) ? null : (
-          <div key={columns[index].key} className={columns[index].label === '操作' ? 'record-actions' : undefined}>
-            <dt>{columns[index].label}</dt>
-            <dd>{cell.props.children}</dd>
+    {elements(body?.props.children).map(row => {
+      const cells = elements(row.props.children)
+      return <li key={row.key} id={row.props.id}>
+        <dl>{columns.map(({ key, index, label }) => hidden.has(index) ? null : (
+          <div key={key} className={label === '操作' || label === '速览' ? 'record-actions' : undefined}>
+            <dt>{label}</dt>
+            <dd>{cells[index].props.children}</dd>
           </div>
         ))}</dl>
       </li>
-    ))}
+    })}
   </ol>
 }
