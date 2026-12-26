@@ -113,6 +113,7 @@ export function setUnauthorizedHandler(handler: () => void) {
 }
 
 export class ApiProblem extends Error {
+  readonly receivedAt = Date.now()
   readonly status: number
   readonly code?: string
   readonly retryable?: boolean
@@ -126,6 +127,10 @@ export class ApiProblem extends Error {
     this.retryable = failure.retryable
     this.traceId = failure.traceId
   }
+}
+
+export function isUncertainWrite(error: unknown) {
+  return error instanceof ApiProblem && [0, 502, 504].includes(error.status)
 }
 
 export function isVersionConflict(error: unknown): error is ApiProblem {

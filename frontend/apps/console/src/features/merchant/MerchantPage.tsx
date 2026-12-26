@@ -1,7 +1,8 @@
+import { ChangeSummary, HistoryLink } from '../../components/ChangeSummary'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, ConfirmDialog, Field, PageHeader, Panel, StackForm, StateBanner, CopyValue } from '../../components/ui'
-import { api, ApiProblem, isVersionConflict } from '../../shared/api/client'
+import { api, ApiProblem, isUncertainWrite, isVersionConflict } from '../../shared/api/client'
 import { MutationBanner } from '../../shared/ui/QueryGate'
 import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
 
@@ -37,17 +38,24 @@ export function MerchantPage() {
     create.mutate({ merchantNo: merchantNo.trim(), name: name.trim() })
   }
 
-  const outdated = confirmation && confirmation.expectedVersion !== query.data?.version
+  const uncertain = isUncertainWrite(change.error)
+  function closeConfirmation() {
+    setConfirmation(undefined)
+    if (uncertain) void query.refetch()
+  }
+
+  const outdated = confirmation && (confirmation.expectedVersion !== query.data?.version || query.isFetching)
   const nextStatus = query.data?.status === 'FROZEN' ? 'ACTIVE' : 'FROZEN'
 
   return (
     <div className="workspace configuration-workspace">
       <PageHeader
         title="逻辑商户"
+        actions={query.data && <HistoryLink type="MERCHANT" id={query.data.merchantId} />}
         description="管理当前租户的商户资料和接单状态，按需冻结或恢复新订单受理。"
       />
       {query.isError && !missing && <Button loading={query.isFetching} onClick={() => void query.refetch()}>重新读取商户</Button>}
-      <MutationBanner error={create.error ?? change.error} success={create.data ? `已创建，记录编号 ${create.data.resourceId}` : change.data ? `已变更，记录编号 ${change.data.resourceId}` : undefined} />
+      <MutationBanner error={confirmation ? null : create.error ?? change.error} success={change.data ? `已变更，记录编号 ${change.data.resourceId}` : create.data ? `已创建，记录编号 ${create.data.resourceId}` : undefined} />
       {query.isLoading ? <StateBanner tone="loading" title="正在读取" detail="正在获取当前租户的商户资料。" /> : null}
       {query.isError && !missing ? <StateBanner tone="error" title="无法读取商户" detail={query.error instanceof Error ? query.error.message : '读取失败'} /> : null}
       {query.data ? (
@@ -69,6 +77,7 @@ export function MerchantPage() {
               onSubmit={(event) => {
                 event.preventDefault()
                 if (!query.data || query.isError || query.isFetching || !reason.trim() || change.isPending) return
+                create.reset()
                 change.reset()
                 setConfirmation({ expectedVersion: query.data.version, targetStatus: nextStatus, reason: reason.trim() })
               }}
@@ -92,16 +101,18 @@ export function MerchantPage() {
         <ConfirmDialog
           title={confirmation.targetStatus === 'FROZEN' ? '冻结新订单' : '恢复接单'}
           description={`商户 ${query.data.name}（${query.data.merchantNo}），当前版本 ${confirmation.expectedVersion}。状态变更影响新订单受理。`}
-          confirmLabel={outdated || query.isError ? '返回核对' : confirmation.targetStatus === 'FROZEN' ? '确认冻结' : '确认恢复'}
-          tone={confirmation.targetStatus === 'FROZEN' ? 'danger' : 'primary'}
+          confirmLabel={uncertain ? '重新读取商户' : outdated || query.isError ? '返回核对' : confirmation.targetStatus === 'FROZEN' ? '确认冻结' : '确认恢复'}
+          tone={!uncertain && confirmation.targetStatus === 'FROZEN' ? 'danger' : 'primary'}
           pending={change.isPending}
-          onClose={() => setConfirmation(undefined)}
+          onClose={closeConfirmation}
           onConfirm={() => {
-            if (outdated || query.isError) setConfirmation(undefined)
+            if (uncertain || outdated || query.isError) closeConfirmation()
             else change.mutate(confirmation)
           }}
         >
           <MutationBanner error={change.error} />
+          {!outdated && !query.isError && <ChangeSummary labels={['冻结', '正常']}
+            rows={[{ label: '商户接单', before: query.data.status === 'ACTIVE', after: confirmation.targetStatus === 'ACTIVE' }]} />}
           <p>原因 · {confirmation.reason}</p>
           {(outdated || query.isError) && <StateBanner tone="warn" title="商户信息已变化或无法核实" detail="请返回页面重新核对接单状态。" />}
         </ConfirmDialog>

@@ -1,3 +1,4 @@
+import { ChangeSummary, HistoryLink } from '../../components/ChangeSummary'
 import { Select } from '../../components/Select'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -5,7 +6,7 @@ import { Badge, Button, ConfirmDialog, Field, PageHeader, Panel, StackForm, Stat
 import { api } from '../../shared/api/client'
 import { MutationBanner } from '../../shared/ui/QueryGate'
 import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
-import { describeProblem, isVersionConflict } from '../../shared/api/client'
+import { describeProblem, isUncertainWrite, isVersionConflict } from '../../shared/api/client'
 import { useAuth } from '../../shared/auth/useAuth'
 import { TRADE_ADMISSION_WRITE } from '../../shared/auth/auth-context'
 
@@ -59,23 +60,30 @@ export function AdmissionPage() {
     event.preventDefault()
     const body = payload()
     if (!body) return
-    const conflict = isVersionConflict(update.error)
-    if (disabling || conflict) {
-      setConfirmation(body)
-      return
-    }
-    update.mutate(body)
+    update.reset()
+    setConfirmation(body)
   }
 
-  const outdated = confirmation && (confirmation.version !== query.data?.version || query.isError || !canWrite)
+  const uncertain = isUncertainWrite(update.error)
+  function closeConfirmation() {
+    setConfirmation(undefined)
+    if (uncertain) void query.refetch()
+  }
+
+  const outdated = confirmation && (confirmation.version !== query.data?.version || query.isError || query.isFetching || !canWrite)
+  const preview = query.data && <ChangeSummary rows={[
+    { label: '新订单', before: query.data.orderEnabled, after: nextOrder },
+    { label: '新支付', before: query.data.paymentEnabled, after: nextPayment },
+  ]} />
   return (
     <div className="workspace configuration-workspace">
       <PageHeader
         title="准入策略"
+        actions={auth.tenantId && <HistoryLink type="ADMISSION_POLICY" id={auth.tenantId} />}
         description="查看下单与支付的生效状态，按需调整新增交易受理。"
       />
       {!canWrite ? <StateBanner tone="warn" title="当前令牌不能改策略" detail="仍可读取。保存需要 trade.admission.write。" /> : null}
-      <MutationBanner error={update.error} success={update.data ? `已保存 版本 ${update.data.version}` : undefined} />
+      <MutationBanner error={confirmation ? null : update.error} success={update.data ? `已保存 版本 ${update.data.version}` : undefined} />
       <div className="registry-layout">
         <Panel className="record-summary">
           <h2>订单与支付受理</h2>
@@ -88,25 +96,32 @@ export function AdmissionPage() {
             <div><dt>策略版本</dt><dd>{query.data.version}</dd></div>
           </dl> : null}
         </Panel>
-        {query.data ? (
+        {query.data && canWrite ? (
           <Panel className="settings-form">
             <h2>调整新增受理</h2>
             <p>暂停后，既有恢复任务仍会继续处理。</p>
             {changes.length > 0 && <StateBanner tone={disabling ? 'warn' : 'info'} title="保存后生效" detail={changes.join('、')} />}
-            <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" disabled={query.isError || query.isFetching || !canWrite || !changes.length || update.isPending || !reason.trim()}>保存</Button>}>
+            {changes.length > 0 && preview}
+            <StackForm onSubmit={submit} actions={<>
+              <Button disabled={update.isPending || (!changes.length && !reason)} onClick={() => {
+                setOrderEnabled(undefined)
+                setPaymentEnabled(undefined)
+                setReason('')
+              }}>撤销修改</Button>
+              <Button aria-haspopup="dialog" tone="primary" type="submit" disabled={query.isError || query.isFetching || !canWrite || !changes.length || update.isPending || !reason.trim()}>保存</Button></>}>
               <Field label="新订单受理">
-                <Select value={String(orderEnabled ?? query.data.orderEnabled)} onChange={(value) => setOrderEnabled(value === 'true')}>
+                <Select disabled={update.isPending} value={String(orderEnabled ?? query.data.orderEnabled)} onChange={(value) => setOrderEnabled(value === 'true')}>
                   <option value="true">允许新订单</option>
                   <option value="false">关闭新订单</option>
                 </Select>
               </Field>
               <Field label="新支付受理">
-                <Select value={String(paymentEnabled ?? query.data.paymentEnabled)} onChange={(value) => setPaymentEnabled(value === 'true')}>
+                <Select disabled={update.isPending} value={String(paymentEnabled ?? query.data.paymentEnabled)} onChange={(value) => setPaymentEnabled(value === 'true')}>
                   <option value="true">允许新支付</option>
                   <option value="false">关闭新支付</option>
                 </Select>
               </Field>
-              <Field label="原因" wide><input value={reason} onChange={(event) => setReason(event.target.value)} required /></Field>
+              <Field label="原因" wide><input maxLength={255} disabled={update.isPending} value={reason} onChange={(event) => setReason(event.target.value)} required /></Field>
             </StackForm>
           </Panel>
         ) : null}
@@ -114,18 +129,19 @@ export function AdmissionPage() {
       {confirmation ? (
         <ConfirmDialog
           title={disabling ? '关闭新增受理' : '核对准入变更'}
-          description="关闭只影响新订单或新支付，不会取消既有恢复任务。"
-          confirmLabel={outdated ? '返回核对' : disabling ? '确认关闭' : '确认保存'}
+          description={`策略版本 ${confirmation.version} · 仅影响新增受理，既有恢复任务继续执行。`}
+          tone={!uncertain && disabling ? 'danger' : 'primary'}
+          confirmLabel={uncertain ? '重新读取策略' : outdated ? '返回核对' : disabling ? '确认关闭' : '确认保存'}
           pending={update.isPending}
-          onClose={() => setConfirmation(undefined)}
+          onClose={closeConfirmation}
           onConfirm={() => {
-            if (outdated) setConfirmation(undefined)
+            if (uncertain || outdated) closeConfirmation()
             else update.mutate(confirmation)
           }}
         >
           {outdated ? <StateBanner tone="warn" title="策略信息已变化或无法核实" detail="请返回页面重新核对生效策略。" />
             : !isVersionConflict(update.error) && <MutationBanner error={update.error} />}
-          <p>版本 {confirmation.version} · 下单 {confirmation.orderEnabled ? '允许' : '关闭'} · 支付 {confirmation.paymentEnabled ? '允许' : '关闭'}</p>
+          {!outdated && preview}
           <p>原因 · {confirmation.reason}</p>
         </ConfirmDialog>
       ) : null}
