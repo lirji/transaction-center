@@ -15,6 +15,21 @@ public class FulfillmentController {
     private final FulfillmentIngressService ingress;private final FulfillmentAccess access;
     /** 来源验真边界与本地事务编排分开，正式WMS仍须外部联调。 */
     public FulfillmentController(FulfillmentIngressService ingress,FulfillmentAccess access) {this.ingress=ingress;this.access=access;}
+    /** 可信主体仅提交单个实物批次行，不接受整单交付或收货状态。 */
+    @PostMapping("/api/v1/trade/admin/orders/{orderNo}/shipment-facts")
+    @ResponseStatus(HttpStatus.CREATED)
+    public FulfillmentIngressService.Result shipment(@AuthenticationPrincipal Jwt jwt,@PathVariable String orderNo,
+            @RequestHeader("Idempotency-Key") String key,@Valid @RequestBody Shipment input) {
+        var actor=actor(jwt);
+        access.require(actor,"DELIVER");
+        return ingress.shipment(actor,key,orderNo,id(input.orderItemId()),input.batchNo(),input.stage(),
+            input.quantity(),input.evidenceRef());
+    }
+    /** 批次行号由仓储系统永久分配，出库和交付共用同一编号。 */
+    public record Shipment(@NotBlank String orderItemId,@NotBlank @Size(max=96) String batchNo,
+        @NotBlank @Pattern(regexp="SHIPPED|DELIVERED") String stage,@Positive @NotNull Long quantity,
+        @NotBlank @Size(max=255) String evidenceRef) {}
+
     /** 操作员明确声明整单实际交付，部分发货不能调用。 */
     @PostMapping("/api/v1/trade/admin/orders/{orderNo}/fulfillments")
     @ResponseStatus(HttpStatus.CREATED)

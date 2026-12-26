@@ -15,6 +15,10 @@ public class FulfillmentIngressService {
     private final FulfillmentIngressMapper mapper;private final Commands commands;private final AuditWriter audit;private final OrderFulfillmentService fulfillment;private final OrderReturnService returns;private final MemberTradingPort members;private final InventoryReturnPort inventory;private final Clock clock;
     /** 入口只编排已验证订单/库存端口，不发网络或自行重写回库逻辑。 */
     public FulfillmentIngressService(FulfillmentIngressMapper mapper,Commands commands,AuditWriter audit,OrderFulfillmentService fulfillment,OrderReturnService returns,MemberTradingPort members,InventoryReturnPort inventory,Clock clock) {this.mapper=mapper;this.commands=commands;this.audit=audit;this.fulfillment=fulfillment;this.returns=returns;this.members=members;this.inventory=inventory;this.clock=clock;}
+    /** 可信仓储批次与原订单行绑定，回执按批次阶段永久去重。 */
+    public Result shipment(Actor actor,String key,String number,long item,String batch,String stage,long quantity,String evidence) {
+        return new Result(fulfillment.recordBatch(actor,key,number,item,batch,stage,quantity,evidence),stage,0);
+    }
     /** 可信整单实际交付，首次服务端观察时间随永久来源回执冻结。 */
     public Result deliver(Actor actor,String key,String number,String event,String evidence) {
         Checks.text(number,64);Checks.text(evidence,255);

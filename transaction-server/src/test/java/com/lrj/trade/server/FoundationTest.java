@@ -71,6 +71,7 @@ class FoundationTest {
         }
         r.add("trade.admin-evidence.enabled",()->"true");
         r.add("trade.admin-query.tenant-rate",()->"10000");
+        r.add("trade.fulfillment.batch-tenant",()->"910700");
         r.add("trade.fulfillment.enabled",()->"true");
         r.add("trade.fulfillment.allowed-delivery-actor-keys",()->Checks.hash("https://identity.test","fulfillment-admin"));
         r.add("trade.fulfillment.allowed-completion-actor-keys",()->Checks.hash("https://identity.test","fulfillment-service"));
@@ -576,6 +577,83 @@ class FoundationTest {
         assertEquals(0,count("SELECT COUNT(*) FROM tc_return_request WHERE tenant_id=?",f.actor().tenantId()));
         assertEquals(0,count("SELECT COUNT(*) FROM tc_fulfillment_ingress WHERE tenant_id=? AND operation='RETURN_CREATE'",f.actor().tenantId()));
     }
+    @Test void physicalQualificationAndBatchesConserveStockAcrossReplayAndReturn() throws Exception {
+        long tenant=910700;
+        Actor buyer=new Actor(tenant,"https://identity.test","tester");
+        Actor warehouse=new Actor(tenant,"https://identity.test","fulfillment-admin");
+        var ingress=application.getBean(com.lrj.trade.order.FulfillmentIngressService.class);
+        Fixture f=paymentFixture(8,buyer);
+        String freeProduct=catalog.create(buyer,"free-product","free","赠品","free-sku",0,"CNY");
+        catalog.publish(buyer,"free-publish",Long.parseLong(freeProduct),0);
+        String freeSku=catalog.detail(tenant,Long.parseLong(freeProduct),true).skuId();
+        inventory.adjust(buyer,"free-stock",f.warehouse(),Long.parseLong(freeSku),1,"赠品库存");
+        var quote=quotes.create(buyer,"free-quote",List.of(new QuoteSelection(freeSku,1L)));
+        var free=orders.create(buyer,"free-order",Long.parseLong(quote.quoteId()),f.warehouse(),shipping());
+        assertEquals(free,orders.create(buyer,"free-order",Long.parseLong(quote.quoteId()),f.warehouse(),shipping()));
+        assertNull(free.paidAt()); assertFalse(members.me(buyer).everPaid());
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",tenant));
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-paid.v1'",tenant));
+        long freeItem=Long.parseLong(free.items().getFirst().itemId());
+        for(String stage:List.of("SHIPPED","DELIVERED")) {
+            var ack=ingress.shipment(warehouse,stage,free.orderNo(),freeItem,"free",stage,1,"free-proof");
+            assertEquals(ack,ingress.shipment(warehouse,stage+"-again",free.orderNo(),freeItem,"free",stage,1,"free-proof"));
+        }
+        assertEquals("FULFILLING",orders.read(buyer,free.orderNo()).status());
+        var cancelled=factOrder(f,"cancelled");
+        orders.cancel(buyer,"cancelled",cancelled.orderNo(),"取消");
+        assertCode("FULFILLMENT_INVALID",()->ingress.shipment(warehouse,"closed",cancelled.orderNo(),
+            Long.parseLong(cancelled.items().getFirst().itemId()),"closed","SHIPPED",1,"proof"));
+
+        var order=paidRefundOrder(f,"batch",2);
+        String number=order.orderNo();
+        long item=Long.parseLong(order.items().getFirst().itemId());
+        var payloads=jdbc.queryForList("SELECT payload FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-ready-for-fulfillment.v1'",String.class,tenant);
+        assertEquals(2,payloads.size());
+        var reasons=new HashMap<String,String>();
+        for(var payload:payloads) {
+            var ready=FulfillmentReadyEventCodec.decode(payload);
+            reasons.put(ready.aggregateId(),ready.data().reason());
+        }
+        assertEquals(Map.of(free.orderId(),"NO_PAYMENT_REQUIRED",order.orderId(),"PAID"),reasons);
+        assertCode("FULFILLMENT_INVALID",()->ingress.shipment(warehouse,"early",number,item,"one","DELIVERED",1,"proof"));
+        String path="/api/v1/trade/admin/orders/"+number+"/shipment-facts";
+        String body=tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(Map.of(
+            "orderItemId",Long.toString(item),"batchNo","one","stage","SHIPPED","quantity",1,"evidenceRef","proof"));
+        jwt("untrusted","trade.admin trade.fulfillment.write",tenant);
+        assertEquals(403,request("POST",path,"untrusted",body,"ship").statusCode());
+        jwt("fulfillment-admin","trade.admin trade.fulfillment.write",tenant);
+        var response=request("POST",path,"fulfillment-admin",body,"ship");
+        assertEquals(201,response.statusCode(),response.body());
+        assertEquals(response.body(),request("POST",path,"fulfillment-admin",body,"ship-again").body());
+        assertCode("FULFILLMENT_CONFLICT",()->ingress.shipment(warehouse,"change",number,item,"one","SHIPPED",2,"proof"));
+        assertCode("FULFILLMENT_INVALID",()->ingress.shipment(warehouse,"over",number,item,"over","SHIPPED",2,"proof"));
+        var first=ingress.shipment(warehouse,"first",number,item,"one","DELIVERED",1,"signed");
+        assertEquals(first,ingress.shipment(warehouse,"again",number,item,"one","DELIVERED",1,"signed"));
+        assertEquals("PAID",orders.read(buyer,number).status());
+        assertCode("FULFILLMENT_INVALID",()->ingress.deliver(warehouse,"legacy",number,"legacy","proof"));
+        assertCode("FULFILLMENT_INVALID",()->ingress.confirm(buyer,"early",number));
+        ingress.shipment(warehouse,"second",number,item,"two","SHIPPED",1,"proof");
+        assertThrows(IllegalStateException.class,()->new TransactionTemplate(transactions).executeWithoutResult(s->{
+            ingress.shipment(warehouse,"rollback",number,item,"two","DELIVERED",1,"signed");
+            throw new IllegalStateException("模拟交付事务回滚");
+        }));
+        assertEquals("PAID",orders.read(buyer,number).status());
+        var seq=new AtomicLong();
+        var receipts=parallel(20,()->ingress.shipment(warehouse,"finish-"+seq.incrementAndGet(),number,item,"two","DELIVERED",1,"signed"));
+        assertEquals(1,new HashSet<>(receipts).size());
+        assertEquals("FULFILLING",orders.read(buyer,number).status());
+        assertEquals(2,count("SELECT COUNT(*) FROM tc_order_fulfillment WHERE tenant_id=?",tenant));
+        assertEquals(6,count("SELECT COUNT(*) FROM tc_shipment_fact WHERE tenant_id=?",tenant));
+        ingress.confirm(buyer,"confirm",number);
+        assertEquals("COMPLETED",orders.read(buyer,number).status());
+        var rma=ingress.createReturn(warehouse,"rma",item,f.warehouse(),1);
+        var inspected=ingress.inspect(warehouse,"check",rma.resourceNo(),0,"ACCEPTED",1,"receipt");
+        assertEquals(inspected,ingress.inspect(warehouse,"recheck",rma.resourceNo(),0,"ACCEPTED",1,"receipt"));
+        assertEquals(1,count("SELECT returned_quantity FROM tc_order_item WHERE tenant_id=? AND id=?",tenant,item));
+        assertEquals(1,inventory.balances(tenant,0,20).stream().filter(b->Long.parseLong(b.skuId())==f.sku()).findFirst().orElseThrow().sold());
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_refund WHERE tenant_id=?",tenant));
+    }
+
     @Test void fulfillmentIngressHttpSeparatesScopesAndTrustedSources() throws Exception {
         Fixture f=paymentFixture(1);var order=paidRefundOrder(f,"ingress-http",1);String path="/api/v1/trade/admin/orders/"+order.orderNo()+"/fulfillments";
         String body="{\"sourceRequestId\":\"http-delivery\",\"deliveryRef\":\"delivery-proof\"}";

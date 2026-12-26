@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class LifecycleRefundEventContractTest {
     @Test void lifecycleAndRefundFixturesKeepExactFactsAndRejectVersionConflicts() throws Exception {
         Map<String,Function<String,String>> codecs=Map.of(
+            "order-ready-for-fulfillment",s->FulfillmentReadyEventCodec.encode(FulfillmentReadyEventCodec.decode(s)),
             "order-completed",s->OrderCompletedEventCodec.encode(OrderCompletedEventCodec.decode(s)),
             "order-cancelled",s->OrderCancelledEventCodec.encode(OrderCancelledEventCodec.decode(s)),
             "refund-evidence",s->RefundEvidenceEventCodec.encode(RefundEvidenceEventCodec.decode(s)));

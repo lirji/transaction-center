@@ -4,6 +4,7 @@ import com.lrj.trade.core.*;
 import com.lrj.trade.order.mapper.*;
 import com.lrj.trade.order.model.OrderHeader;
 import com.lrj.trade.order.model.FulfillmentRecord;
+import com.lrj.trade.order.model.ShipmentFact;
 import java.time.*;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
@@ -32,6 +33,8 @@ public class OrderFulfillmentService {
             if(!Set.of("PAID","FULFILLING","COMPLETED").contains(order.status())
                 || (!order.financialStatus().equals("NO_PAYMENT_REQUIRED") && order.paidAt()==null)) throw invalid();
             long id=Long.parseLong(order.orderId());
+            // 已切换分批履约的订单，旧来源不能绕开尚未交齐的明细。
+            if(!mapper.incomplete(source.tenantId(),id).isEmpty()) throw invalid();
             String number=null;
             List<FulfillmentRecord> found=List.of();
             for (int attempt=0; attempt<BusinessNumber.MAX_ISSUE_ATTEMPTS; attempt++) {
@@ -49,6 +52,53 @@ public class OrderFulfillmentService {
             return number;
         });
     }
+    private static final String SHIPPED="SHIPPED";
+    private static final String DELIVERED="DELIVERED";
+
+    /** 一个仓储批次行一次出库、一次完整交付，拆包须使用独立批次行号。 */
+    public String recordBatch(Actor source,String key,String orderNo,long item,String batch,String stage,
+                              long quantity,String evidence) {
+        validate(batch,orderNo,evidence);
+        Checks.text(batch,96); Checks.positive(item); Checks.positive(quantity);
+        if(!SHIPPED.equals(stage) && !DELIVERED.equals(stage)) throw invalid();
+        String hash=Checks.hash(orderNo,item,batch,stage,quantity,evidence);
+        return commands.run(source,"order.shipment",key,hash,()->{
+            long tenant=source.tenantId();
+            var order=lock(tenant,orderNo);
+            long id=Long.parseLong(order.orderId());
+            if(mapper.line(tenant,id,item).isEmpty()) throw invalid();
+            var fact=new ShipmentFact(UUID.randomUUID().toString(),id,item,quantity,source.key(),evidence,now());
+            boolean shipping=SHIPPED.equals(stage);
+            if(!shipping) {
+                var sent=mapper.lockFact(tenant,batch,SHIPPED);
+                if(sent.isEmpty()) throw invalid();
+                if(!sameLine(sent.getFirst(),fact)) throw batchConflict();
+            }
+            mapper.insertFact(tenant,batch,stage,fact);
+            var stored=mapper.lockFact(tenant,batch,stage).stream().findFirst().orElseThrow(this::batchConflict);
+            if(!sameLine(stored,fact) || !stored.actorKey().equals(source.key()) || !stored.evidenceRef().equals(evidence))
+                throw batchConflict();
+            // 永久重放优先于状态检查，已收货或退货后仍返回首次回执。
+            if(!stored.receiptNo().equals(fact.receiptNo())) return stored.receiptNo();
+            if(!"PAID".equals(order.status()) || (shipping && !Set.of("PAID","NO_PAYMENT_REQUIRED").contains(order.financialStatus())))
+                throw invalid();
+            if((shipping?mapper.ship(tenant,fact):mapper.deliver(tenant,fact))!=1) throw invalid();
+            audit.append(source,shipping?"order.shipped":"order.batch-delivered","ORDER",orderNo,
+                fact.receiptNo(),order.version(),order.version());
+            if(!shipping && mapper.incomplete(tenant,id).isEmpty()) {
+                // 最后一行交齐才调用整单交付，任何失败连同批次事实和数量一并回滚。
+                deliver(source,"batch:"+fact.receiptNo(),orderNo,"shipment:"+fact.receiptNo(),fact.observedAt());
+            }
+            return fact.receiptNo();
+        });
+    }
+    private boolean sameLine(ShipmentFact left,ShipmentFact right) {
+        return left.orderId()==right.orderId() && left.itemId()==right.itemId() && left.quantity()==right.quantity();
+    }
+    private TradeException batchConflict() {
+        return new TradeException("FULFILLMENT_CONFLICT","仓储批次行已绑定其他内容");
+    }
+
     /** 实际交付不等于商业完成；完成证据永久绑定，退款不撤销该历史事实。 */
     public String complete(Actor source,String event,String orderNo,String evidence,Instant completedAt) {
         validate(event,orderNo,evidence); Instant at=instant(completedAt);

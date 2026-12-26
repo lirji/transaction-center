@@ -9,6 +9,8 @@ import org.apache.ibatis.annotations.Param;
 /** 订单持久化接口，业务状态判断及库存调用留在事务服务。 */
 @Mapper
 public interface OrderMapper {
+    /** 首次资格冻结每行上限，重复建单由唯一约束拒绝。 */
+    int initializeShipmentLines(@Param("tenant") long tenant,@Param("order") long order);
     /** 可信支付模块通过订单Port锁定资源，不要求会员仍为有效状态。 */
     List<OrderHeader> lockPaymentOrder(@Param("tenant") long tenant,@Param("order") long order);
     /** 订单级关闭任务按唯一订单号加锁，与创建支付共用订单行锁。 */

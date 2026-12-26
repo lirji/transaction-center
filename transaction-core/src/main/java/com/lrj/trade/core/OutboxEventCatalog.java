@@ -4,7 +4,7 @@ import java.util.Set;
 /** 固定发布合同目录；严格验证持久载荷后发送原字符串，不重建历史业务状态。 */
 public final class OutboxEventCatalog {
     private OutboxEventCatalog() {}
-    private static final Set<String> TYPES=Set.of("trade.member-registered.v1","trade.order-paid.v1",
+    private static final Set<String> TYPES=Set.of("trade.order-ready-for-fulfillment.v1","trade.member-registered.v1","trade.order-paid.v1",
         "trade.order-completed.v1","trade.order-cancelled.v1","trade.order-evidence-changed.v1",
         "trade.refund-succeeded.v1","trade.inventory-changed.v1");
     /** 不允许按任意事件名推导Topic，历史v0必须留在内部。 */
@@ -16,6 +16,7 @@ public final class OutboxEventCatalog {
             throw new IllegalArgumentException("发布载荷缺失或超出上限");
         V1EventEnvelope event=switch(eventType) {
             case "trade.member-registered.v1" -> MemberEventCodec.decode(payload);
+            case "trade.order-ready-for-fulfillment.v1" -> FulfillmentReadyEventCodec.decode(payload);
             case "trade.order-paid.v1" -> OrderPaidEventCodec.decode(payload);
             case "trade.order-completed.v1" -> OrderCompletedEventCodec.decode(payload);
             case "trade.order-cancelled.v1" -> OrderCancelledEventCodec.decode(payload);

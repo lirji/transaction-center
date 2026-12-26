@@ -122,6 +122,7 @@ trade:
     hot-sku-permits: ${TRADE_HOT_SKU_PERMITS:32}
     hot-sku-max-keys: ${TRADE_HOT_SKU_MAX_KEYS:4096}
   fulfillment:
+    batch-tenant: ${TRADE_FULFILLMENT_BATCH_TENANT:0}
     enabled: ${TRADE_FULFILLMENT_ENABLED:false}
     allowed-delivery-actor-keys: ${TRADE_FULFILLMENT_ALLOWED_DELIVERY_ACTOR_KEYS:}
     allowed-completion-actor-keys: ${TRADE_FULFILLMENT_ALLOWED_COMPLETION_ACTOR_KEYS:}

@@ -1,0 +1,19 @@
+{
+  "eventId": "55563372-a0f5-4d25-a2ea-3297a9af8508",
+  "eventType": "trade.order-ready-for-fulfillment.v1",
+  "schemaVersion": 1,
+  "tenantId": "1001",
+  "aggregateType": "ORDER",
+  "aggregateId": "9001",
+  "aggregateVersion": 7,
+  "occurredAt": "2026-09-07T08:00:00.123Z",
+  "producer": "transaction-center",
+  "traceId": "e980d615-5b03-4d6c-9e2c-339459d66528",
+  "data": {
+    "orderId": "9001",
+    "readyAt": "2026-09-07T08:00:00.123Z",
+    "qualificationVersion": 7,
+    "scope": "PHYSICAL",
+    "reason": "PAID"
+  }
+}

@@ -63,6 +63,11 @@ def resolve(overrides, sandbox=False):
 def main():
     """检查默认与覆盖，并证明Worker独立关闭入口，解析不会替代应用参数校验。"""
     default = resolve({})['services']
+    batch = 'TRADE_FULFILLMENT_BATCH_TENANT'
+    selected = resolve({batch: '910700'})['services']
+    for role in ('trade-api', 'trade-worker'):
+        assert default[role]['environment'][batch] == '0'
+        assert selected[role]['environment'][batch] == '910700'
     files = {'TRADE_ALIPAY_API_FILE': '/tmp/ali-public.json', 'TRADE_ALIPAY_WORKER_FILE': '/tmp/ali-worker.json'}
     isolated = resolve(files, sandbox=True)['services']
     for role in ('api', 'worker'):

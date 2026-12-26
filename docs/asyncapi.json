@@ -15,6 +15,24 @@
     }
   },
   "channels": {
+    "order_ready_for_fulfillment_v1": {
+      "address": "{environmentPrefix}trade.order-ready-for-fulfillment.v1",
+      "parameters": {
+        "environmentPrefix": {
+          "description": "部署配置的环境主题前缀，和TRADE_OUTBOX_TOPIC_PREFIX完全一致。"
+        }
+      },
+      "servers": [
+        {
+          "$ref": "#/servers/development"
+        }
+      ],
+      "messages": {
+        "event": {
+          "$ref": "#/components/messages/order_ready_for_fulfillment_v1"
+        }
+      }
+    },
     "member_registered_v1": {
       "address": "{environmentPrefix}trade.member-registered.v1",
       "parameters": {
@@ -143,6 +161,17 @@
     }
   },
   "operations": {
+    "send_order_ready_for_fulfillment_v1": {
+      "action": "send",
+      "channel": {
+        "$ref": "#/channels/order_ready_for_fulfillment_v1"
+      },
+      "messages": [
+        {
+          "$ref": "#/channels/order_ready_for_fulfillment_v1/messages/event"
+        }
+      ]
+    },
     "send_member_registered_v1": {
       "action": "send",
       "channel": {
@@ -223,6 +252,199 @@
   },
   "components": {
     "messages": {
+      "order_ready_for_fulfillment_v1": {
+        "name": "trade.order-ready-for-fulfillment.v1",
+        "title": "order-ready-for-fulfillment V1",
+        "contentType": "application/json",
+        "headers": {
+          "type": "object",
+          "required": [
+            "eventId",
+            "traceparent"
+          ],
+          "properties": {
+            "eventId": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "traceparent": {
+              "type": "string",
+              "minLength": 55,
+              "maxLength": 55,
+              "pattern": "^00-(?!0{32})[0-9a-f]{32}-(?!0{16})[0-9a-f]{16}-0[01]$"
+            }
+          }
+        },
+        "payload": {
+          "schemaFormat": "application/schema+json;version=draft-07",
+          "schema": {
+            "$schema": "http://json-schema.org/draft-07/schema#",
+            "title": "order-ready-for-fulfillment V1",
+            "type": "object",
+            "required": [
+              "eventId",
+              "eventType",
+              "schemaVersion",
+              "tenantId",
+              "aggregateType",
+              "aggregateId",
+              "aggregateVersion",
+              "occurredAt",
+              "producer",
+              "traceId",
+              "data"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "eventId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "eventType": {
+                "const": "trade.order-ready-for-fulfillment.v1"
+              },
+              "schemaVersion": {
+                "const": 1
+              },
+              "tenantId": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "description": "正十进制ID，数值不得超过9223372036854775807"
+              },
+              "aggregateType": {
+                "const": "ORDER"
+              },
+              "aggregateId": {
+                "type": "string",
+                "pattern": "^[1-9][0-9]{0,18}$",
+                "description": "正十进制ID，数值不得超过9223372036854775807"
+              },
+              "aggregateVersion": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "occurredAt": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              },
+              "producer": {
+                "const": "transaction-center"
+              },
+              "traceId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "data": {
+                "type": "object",
+                "required": [
+                  "orderId",
+                  "readyAt",
+                  "qualificationVersion",
+                  "scope",
+                  "reason"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "orderId": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$",
+                    "description": "正十进制ID，数值不得超过9223372036854775807"
+                  },
+                  "readyAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "qualificationVersion": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "scope": {
+                    "const": "PHYSICAL"
+                  },
+                  "reason": {
+                    "enum": [
+                      "PAID",
+                      "NO_PAYMENT_REQUIRED"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "correlationId": {
+          "location": "$message.payload#/traceId",
+          "description": "持久事件UUID与traceparent共享128位trace ID；历史全零UUID出站新根。HTTP与Job传播已实现，外部消费者与生产采集验收待完成。"
+        },
+        "bindings": {
+          "kafka": {
+            "bindingVersion": "0.5.0",
+            "key": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*:ORDER:.+$",
+              "maxLength": 128
+            }
+          }
+        },
+        "x-kafka-key-expression": "tenantId + \":\" + aggregateType + \":\" + aggregateId",
+        "x-source-schema": "contracts/order-ready-for-fulfillment-v1/schema.json",
+        "x-semantic-validation": "对应Java EventCodec验证跨字段版本、归属和金额关系；JSON Schema只验证结构。",
+        "examples": [
+          {
+            "name": "minimal",
+            "headers": {
+              "eventId": "8653e12b-0228-497f-a4f5-b90e27e27605",
+              "traceparent": "00-e980d6155b034d6c9e2c339459d66528-0000000000000001-00"
+            },
+            "payload": {
+              "eventId": "8653e12b-0228-497f-a4f5-b90e27e27605",
+              "eventType": "trade.order-ready-for-fulfillment.v1",
+              "schemaVersion": 1,
+              "tenantId": "1001",
+              "aggregateType": "ORDER",
+              "aggregateId": "9002",
+              "aggregateVersion": 0,
+              "occurredAt": "2026-09-07T08:00:00.123Z",
+              "producer": "transaction-center",
+              "traceId": "e980d615-5b03-4d6c-9e2c-339459d66528",
+              "data": {
+                "orderId": "9002",
+                "readyAt": "2026-09-07T08:00:00.123Z",
+                "qualificationVersion": 0,
+                "scope": "PHYSICAL",
+                "reason": "NO_PAYMENT_REQUIRED"
+              }
+            }
+          },
+          {
+            "name": "complete",
+            "headers": {
+              "eventId": "55563372-a0f5-4d25-a2ea-3297a9af8508",
+              "traceparent": "00-e980d6155b034d6c9e2c339459d66528-0000000000000001-00"
+            },
+            "payload": {
+              "eventId": "55563372-a0f5-4d25-a2ea-3297a9af8508",
+              "eventType": "trade.order-ready-for-fulfillment.v1",
+              "schemaVersion": 1,
+              "tenantId": "1001",
+              "aggregateType": "ORDER",
+              "aggregateId": "9001",
+              "aggregateVersion": 7,
+              "occurredAt": "2026-09-07T08:00:00.123Z",
+              "producer": "transaction-center",
+              "traceId": "e980d615-5b03-4d6c-9e2c-339459d66528",
+              "data": {
+                "orderId": "9001",
+                "readyAt": "2026-09-07T08:00:00.123Z",
+                "qualificationVersion": 7,
+                "scope": "PHYSICAL",
+                "reason": "PAID"
+              }
+            }
+          }
+        ]
+      },
       "member_registered_v1": {
         "name": "trade.member-registered.v1",
         "title": "交易会员注册V1",

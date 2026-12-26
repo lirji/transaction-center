@@ -25,4 +25,32 @@
   <update id="complete">UPDATE tc_order_fulfillment SET completion_actor_key=#{actor},completion_request_id=#{event},completion_ref=#{evidence},completed_at=#{at},completion_hash=#{hash},version=version+1 WHERE tenant_id=#{tenant} AND order_id=#{order} AND version=#{version} AND completed_at IS NULL</update>
   <!-- 只有真实交付后可以确认商业完成，历史支付事实不重算。 -->
   <update id="markCompleted">UPDATE tc_order SET status='COMPLETED',completed_at=#{at},version=version+1,updated_at=#{now} WHERE tenant_id=#{tenant} AND id=#{order} AND version=#{version} AND status='FULFILLING' AND completed_at IS NULL</update>
+  <select id="incomplete" resultType="long" useCache="false">
+    SELECT item_id FROM tc_shipment_line WHERE tenant_id=#{tenant} AND order_id=#{order}
+      AND delivered &lt; ordered ORDER BY item_id LIMIT 1 FOR UPDATE
+  </select>
+  <select id="line" resultType="long" useCache="false">
+    SELECT ordered FROM tc_shipment_line WHERE tenant_id=#{tenant} AND order_id=#{order} AND item_id=#{item} FOR UPDATE
+  </select>
+  <insert id="insertFact">
+    INSERT INTO tc_shipment_fact(tenant_id,batch_no,stage,receipt_no,order_id,item_id,quantity,actor_key,evidence_ref,observed_at)
+    VALUES(#{tenant},#{batch},#{stage},#{fact.receiptNo},#{fact.orderId},#{fact.itemId},#{fact.quantity},
+           #{fact.actorKey},#{fact.evidenceRef},#{fact.observedAt})
+    ON DUPLICATE KEY UPDATE receipt_no=tc_shipment_fact.receipt_no
+  </insert>
+  <select id="lockFact" resultType="com.lrj.trade.order.model.ShipmentFact" useCache="false">
+    SELECT receipt_no AS receiptNo,order_id AS orderId,item_id AS itemId,quantity,
+           actor_key AS actorKey,evidence_ref AS evidenceRef,observed_at AS observedAt
+    FROM tc_shipment_fact WHERE tenant_id=#{tenant} AND batch_no=#{batch} AND stage=#{stage} FOR UPDATE
+  </select>
+  <update id="ship">
+    UPDATE tc_shipment_line SET shipped=shipped+#{fact.quantity}
+    WHERE tenant_id=#{tenant} AND order_id=#{fact.orderId} AND item_id=#{fact.itemId}
+      AND ordered-shipped &gt;= #{fact.quantity}
+  </update>
+  <update id="deliver">
+    UPDATE tc_shipment_line SET delivered=delivered+#{fact.quantity}
+    WHERE tenant_id=#{tenant} AND order_id=#{fact.orderId} AND item_id=#{fact.itemId}
+      AND shipped-delivered &gt;= #{fact.quantity}
+  </update>
 </mapper>

@@ -26,6 +26,9 @@ public class OrderService implements OrderPaymentPort {
     public static final String CHECKOUT_FUNDING_PENDING = "CHECKOUT_PILOT_FUNDING_PENDING";
     private static final int ORDER_NUMBER_ATTEMPTS = 4;
     private static final JsonMapper JSON=JsonMapper.builder().build();
+    // 仅按已联调租户切换触发源。API 与处理支付证据的 Worker 使用相同配置。
+    @Value("${trade.fulfillment.batch-tenant:0}")
+    private long batchTenant;
     private final OrderMapper mapper;
     private final com.lrj.trade.order.mapper.OrderAttributionMapper attributions;
     private final org.springframework.beans.factory.ObjectProvider<OrderAttributionVerifierPort> attributionVerifier;
@@ -167,6 +170,7 @@ public class OrderService implements OrderPaymentPort {
             encrypted.address(),encrypted.keyVersion(),now);
         audit.append(actor,"order.create","ORDER",no,"创建报价订单",0,0);
         outbox.append(actor.tenantId(),"order.created.internal.v0",no);
+        if(free) qualify(actor.tenantId(),order,0,now,true);
         if(!free) jobs.schedule(actor.tenantId(),JobType.ORDER_RESOLVE,no,now.plusSeconds(ttl));
         return no;
     }
@@ -255,6 +259,7 @@ public class OrderService implements OrderPaymentPort {
             throw new TradeException("VERSION_CONFLICT","订单状态已改变");
         audit.append(actor,"order.paid","ORDER",order.orderNo(),"可信正常足额收款",order.version(),order.version()+1);
         outbox.append(tenant,"order.paid.internal.v0",order.orderNo());
+        qualify(tenant,id,order.version()+1,fact.confirmedAt(),false);
         jobs.wake(tenant,JobType.ORDER_RESOLVE,order.orderNo());
         return new PaymentConfirmation(order.orderId(),fact.memberId(),fact.confirmedAt(),fact.firstOrderPolicy(),
             fact.firstConfirmedPaidOrder(),order.version()+1);
@@ -301,5 +306,16 @@ public class OrderService implements OrderPaymentPort {
             item.stockType(),item.quantity(),item.unitPrice(),item.payableAmount())).toList();
         return new OrderView(row.orderId(),row.orderNo(),row.quoteId(),row.merchantNo(),row.warehouseId(),row.status(),
             row.financialStatus(),row.payableAmount(),row.currency(),row.expiresAt(),row.paidAt(),row.completedAt(),row.createdAt(),row.version(),lines,row.businessNo());
+    }
+
+    // 只对全实物订单建一次行预算，服务和混合订单保留既有履约路径。
+    private void qualify(long tenant,long order,long version,java.time.Instant at,boolean free) {
+        if(tenant!=batchTenant) return;
+        var items=mapper.items(tenant,order);
+        if(items.isEmpty() || items.stream().anyMatch(i->!"PHYSICAL".equals(i.stockType()))) return;
+        if(items.stream().anyMatch(i->i.reservationKey()==null) || mapper.initializeShipmentLines(tenant,order)!=items.size())
+            throw new TradeException("STATE_CONFLICT","实物库存或履约明细不完整");
+        outbox.fulfillmentReady(FulfillmentReadyEvent.create(tenant,new FulfillmentReadyEvent.Data(
+            Long.toString(order),"PHYSICAL",free?"NO_PAYMENT_REQUIRED":"PAID",at,version)));
     }
 }

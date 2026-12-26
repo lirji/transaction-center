@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[2]
 DRAFT7 = 'http://json-schema.org/draft-07/schema#'
 FORMATS = 'application/schema+json;version=draft-07'
 EVENTS = {
+    'trade.order-ready-for-fulfillment.v1': 'order-ready-for-fulfillment-v1',
     'trade.member-registered.v1': 'member-registered-v1',
     'trade.order-paid.v1': 'order-paid-v1',
     'trade.order-completed.v1': 'order-completed-v1',

@@ -72,7 +72,8 @@ public class SecurityConfiguration {
                         org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority("SCOPE_trade.admin"),
                         org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority("SCOPE_trade.admission.write")))
                 .requestMatchers(org.springframework.http.HttpMethod.POST,"/internal/v1/orders/*:complete").hasAuthority("SCOPE_trade.fulfillment.complete")
-                .requestMatchers(org.springframework.http.HttpMethod.POST,"/api/v1/trade/admin/orders/*/fulfillments")
+                .requestMatchers(org.springframework.http.HttpMethod.POST,"/api/v1/trade/admin/orders/*/fulfillments",
+                    "/api/v1/trade/admin/orders/*/shipment-facts")
                     .access(org.springframework.security.authorization.AuthorizationManagers.allOf(
                         org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority("SCOPE_trade.admin"),
                         org.springframework.security.authorization.AuthorityAuthorizationManager.hasAuthority("SCOPE_trade.fulfillment.write")))

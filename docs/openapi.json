@@ -6989,6 +6989,126 @@
         }
       }
     },
+    "/api/v1/trade/admin/orders/{orderNo}/shipment-facts": {
+      "post": {
+        "operationId": "recordShipmentFact",
+        "description": "双 scope 及可信交付主体。租户内批次行先出库再整批交付，回执仅表示该阶段事实。",
+        "parameters": [
+          {
+            "name": "orderNo",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "永久首次结果或当前只读资源",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "resourceNo",
+                    "status",
+                    "version"
+                  ],
+                  "properties": {
+                    "resourceNo": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "version": {
+                      "type": "integer",
+                      "format": "int64",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求格式无效"
+          },
+          "403": {
+            "description": "权限或可信来源不足"
+          },
+          "404": {
+            "description": "本租户资源不存在"
+          },
+          "409": {
+            "description": "来源或幂等内容冲突"
+          },
+          "422": {
+            "description": "交付或退货业务条件不满足"
+          },
+          "503": {
+            "description": "入口尚未启用或暂时不可用"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "orderItemId",
+                  "batchNo",
+                  "stage",
+                  "quantity",
+                  "evidenceRef"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "orderItemId": {
+                    "type": "string",
+                    "pattern": "^[1-9][0-9]{0,18}$"
+                  },
+                  "batchNo": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 96
+                  },
+                  "stage": {
+                    "type": "string",
+                    "enum": [
+                      "SHIPPED",
+                      "DELIVERED"
+                    ]
+                  },
+                  "quantity": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "evidenceRef": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 255
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/trade/admin/orders/{orderNo}/fulfillments": {
       "post": {
         "operationId": "createFulfillment",

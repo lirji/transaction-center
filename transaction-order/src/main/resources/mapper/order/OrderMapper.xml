@@ -99,4 +99,9 @@
     UPDATE tc_order SET status=#{status},cancel_reason=#{reason},cancelled_at=#{cancelled},updated_at=#{now},version=version+1
     WHERE tenant_id=#{tenant} AND id=#{order} AND version=#{version} AND status='PENDING_PAYMENT'
   </update>
+  <insert id="initializeShipmentLines">
+    INSERT INTO tc_shipment_line(tenant_id,order_id,item_id,ordered)
+    SELECT tenant_id,order_id,id,quantity FROM tc_order_item
+    WHERE tenant_id=#{tenant} AND order_id=#{order} AND stock_type='PHYSICAL' AND reservation_key IS NOT NULL
+  </insert>
 </mapper>

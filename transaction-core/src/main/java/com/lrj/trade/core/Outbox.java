@@ -19,6 +19,11 @@ public class Outbox {
         var event=MemberRegisteredEvent.create(tenant,member,registeredAt);
         insertV1(Long.parseLong(event.tenantId()),event.eventId(),event.eventType(),event.aggregateId(),MemberEventCodec.encode(event));
     }
+    /** 库存确认与实物履约资格同事务，不依赖是否有渠道收款。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void fulfillmentReady(FulfillmentReadyEvent event) {
+        insertV1(Long.parseLong(event.tenantId()),event.eventId(),event.eventType(),event.aggregateId(),FulfillmentReadyEventCodec.encode(event));
+    }
     /** 首次正常收款事务内追加；索引与完整载荷来自同一已验证事件。 */
     @Transactional(propagation = Propagation.MANDATORY)
     public void orderPaid(OrderPaidEvent event) {

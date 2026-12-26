@@ -6,8 +6,8 @@ import asyncapi_contract as contract
 class AsyncApiContractTest(unittest.TestCase):
     def test_published_types_and_existing_examples_validate(self):
         result = contract.validate(contract.generate())
-        self.assertEqual(7, result['event_types'])
-        self.assertEqual(12, result['positive_examples'])
+        self.assertEqual(8, result['event_types'])
+        self.assertEqual(14, result['positive_examples'])
 
     def test_official_schema_rejects_invalid_operation(self):
         doc = contract.generate()

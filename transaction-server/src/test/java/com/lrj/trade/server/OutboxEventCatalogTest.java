@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class OutboxEventCatalogTest {
     @Test void allSupportedContractsKeepOriginalPayloadAndRejectIndexSubstitution() throws Exception {
         var json=JsonMapper.builder().build();
-        for(String type:new String[]{"member-registered","order-paid","order-completed","order-cancelled","refund-evidence","inventory-changed"}) {
+        for(String type:new String[]{"member-registered","order-paid","order-ready-for-fulfillment","order-completed","order-cancelled","refund-evidence","inventory-changed"}) {
             String payload=" \n"+Files.readString(Path.of("..","docs","contracts",type+"-v1","complete.json"))+" \n";
             var e=json.readTree(payload);
             long tenant=Long.parseLong(e.get("tenantId").asText());
@@ -22,7 +22,7 @@ class OutboxEventCatalogTest {
             assertThrows(IllegalArgumentException.class,()->OutboxEventCatalog.validate(tenant,"wrong",eventType,aggregate,payload));
             assertThrows(IllegalArgumentException.class,()->OutboxEventCatalog.validate(tenant,id,eventType,"wrong",payload));
         }
-        assertEquals(7,OutboxEventCatalog.supportedTypes().size());
+        assertEquals(8,OutboxEventCatalog.supportedTypes().size());
         assertThrows(IllegalArgumentException.class,()->OutboxEventCatalog.validate(1,"id","order.paid.internal.v0","1","{}"));
         String source=Files.readString(Path.of("..","docs","contracts","refund-evidence-v1","complete.json"));
         var e=json.readTree(source);
