@@ -33,13 +33,13 @@ final class RefundAuditArchive {
     private final AuditMapper audits;
     private final AuditWriter audit;
     private final AdminRefundQueryService refunds;
-    private final RefundArchiveObjects objects;
+    private final ArchiveObjects objects;
     private final TransactionTemplate transaction;
     private final Semaphore archive = new Semaphore(1);
     private final Semaphore recovery = new Semaphore(1);
 
     RefundAuditArchive(long tenant, Duration minimumAge, Clock clock, RefundArchiveMapper mapper,
-            AuditMapper audits, AuditWriter audit, AdminRefundQueryService refunds, RefundArchiveObjects objects,
+            AuditMapper audits, AuditWriter audit, AdminRefundQueryService refunds, ArchiveObjects objects,
             PlatformTransactionManager manager) {
         this.tenant = tenant;
         this.minimumAge = minimumAge;

@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lrj.trade.server.auditarchive.OutboxArchiveMapper">
+  <select id="upper" resultType="java.lang.Long" useCache="false" timeout="5">
+    SELECT MAX(id) FROM tc_outbox WHERE tenant_id=#{tenant} AND status='SENT'
+  </select>
+  <resultMap id="Entry" type="com.lrj.trade.server.auditarchive.OutboxArchiveMapper$Entry">
+    <constructor>
+      <idArg column="id" javaType="_long"/>
+      <arg column="tenant_id" javaType="_long"/>
+      <arg column="event_id" javaType="java.lang.String"/>
+      <arg column="event_type" javaType="java.lang.String"/>
+      <arg column="aggregate_id" javaType="java.lang.String"/>
+      <arg column="payload" javaType="java.lang.String"/>
+      <arg column="version" javaType="_long"/>
+      <arg column="created_at" javaType="java.time.Instant"/>
+      <arg column="updated_at" javaType="java.time.Instant"/>
+      <arg column="published_at" javaType="java.time.Instant"/>
+      <arg column="published_topic" javaType="java.lang.String"/>
+      <arg column="published_partition" javaType="_int"/>
+      <arg column="published_offset" javaType="_long"/>
+      <arg column="failure_count" javaType="_long"/>
+      <arg column="last_publish_error" javaType="java.lang.String"/>
+      <arg column="first_failure_at" javaType="java.time.Instant"/>
+      <arg column="last_failure_at" javaType="java.time.Instant"/>
+      <arg column="publish_attempt_base" javaType="_long"/>
+      <arg column="replay_count" javaType="_long"/>
+      <arg column="last_replayed_at" javaType="java.time.Instant"/>
+      <arg column="eligible" javaType="_boolean"/>
+    </constructor>
+  </resultMap>
+  <select id="page" resultMap="Entry" useCache="false" timeout="5">
+    SELECT id,tenant_id,event_id,event_type,aggregate_id,
+      CASE WHEN published_at &lt;= TIMESTAMPADD(SECOND,-#{seconds},UTC_TIMESTAMP(3))
+        AND OCTET_LENGTH(payload) &lt;= 4194304 THEN CAST(payload AS CHAR CHARACTER SET utf8mb4) END AS payload,
+      version,created_at,updated_at,published_at,published_topic,published_partition,published_offset,
+      failure_count,last_publish_error,first_failure_at,last_failure_at,publish_attempt_base,replay_count,last_replayed_at,
+      published_at &lt;= TIMESTAMPADD(SECOND,-#{seconds},UTC_TIMESTAMP(3)) AS eligible
+    FROM tc_outbox FORCE INDEX (ix_outbox_tenant_state)
+    WHERE tenant_id=#{tenant} AND status='SENT' AND id&gt;#{after} AND id&lt;=#{upper}
+    ORDER BY id LIMIT 5
+  </select>
+</mapper>

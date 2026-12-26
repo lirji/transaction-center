@@ -59,6 +59,15 @@ class FoundationTest {
     static void database(DynamicPropertyRegistry r) {
         String archiveEndpoint=System.getenv("TRADE_ARCHIVE_TEST_ENDPOINT");
         if(archiveEndpoint!=null && archiveEndpoint.matches("http://127[.]0[.]0[.]1:[0-9]+")){
+            r.add("trade.outbox-archive.enabled",()->true);
+            r.add("trade.outbox-archive.tenant-id",()->9_000_012L);
+            r.add("trade.outbox-archive.minimum-age",()->"P1D");
+            r.add("trade.outbox-archive.endpoint",()->archiveEndpoint);
+            r.add("trade.outbox-archive.bucket",()->"trade-audit-verification");
+            r.add("trade.outbox-archive.write-key",()->System.getenv("TRADE_ARCHIVE_WRITE_KEY"));
+            r.add("trade.outbox-archive.write-secret",()->System.getenv("TRADE_ARCHIVE_WRITE_SECRET"));
+            r.add("trade.outbox-archive.restore-key",()->System.getenv("TRADE_ARCHIVE_RESTORE_KEY"));
+            r.add("trade.outbox-archive.restore-secret",()->System.getenv("TRADE_ARCHIVE_RESTORE_SECRET"));
             r.add("trade.refund-archive.enabled",()->true);
             r.add("trade.refund-archive.recovery-enabled",()->true);
             r.add("trade.refund-archive.tenant-id",()->ARCHIVE_TEST_TENANT);
@@ -1140,6 +1149,53 @@ class FoundationTest {
     }
     private long reconciliationChannel(Fixture f,String code) {
         return jdbc.queryForObject("SELECT id FROM tc_merchant_channel WHERE tenant_id=? AND channel_code=?",Long.class,f.actor().tenantId(),code);
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(
+        named="TRADE_ARCHIVE_TEST_ENDPOINT", matches="http://127[.]0[.]0[.]1:[0-9]+")
+    void outboxArchiveVerifiesVersionAndKeepsOriginalEventsAndAcks() {
+        long tenant=9_000_012L;
+        var archive=application.getBean(com.lrj.trade.server.auditarchive.OutboxHistoryArchive.class);
+        var tx=new TransactionTemplate(transactions);
+        assertThrows(IllegalStateException.class,()->tx.executeWithoutResult(s->archive.copy(0,0)));
+        var delivery=application.getBean(OutboxDeliveryPort.class);
+        var first=legacyPublication(tenant);
+        var reviewed=legacyPublication(tenant);
+        tx.executeWithoutResult(s->delivery.failed(tenant,reviewed.eventId(),"INVALID_EVENT",true));
+        for(int i=0;i<6;i++) {
+            var event=legacyPublication(tenant);
+            tx.executeWithoutResult(s->delivery.sent(tenant,event.eventId(),new EventPublisherPort.Receipt(event.eventId(),"test.member",2,17)));
+        }
+        var young=archive.copy(0,0);
+        assertEquals(5,young.scanned());
+        assertTrue(young.receipts().isEmpty());
+        jdbc.update("UPDATE tc_outbox SET published_at=UTC_TIMESTAMP(3)-INTERVAL 2 DAY WHERE tenant_id=? AND status='SENT'",tenant);
+        var unrelated=legacyPublication(tenant+1);
+        tx.executeWithoutResult(s->delivery.sent(tenant+1,unrelated.eventId(),new EventPublisherPort.Receipt(unrelated.eventId(),"other.member",1,19)));
+        var snapshot=jdbc.queryForList("SELECT * FROM tc_outbox WHERE tenant_id=? ORDER BY id",tenant);
+        var page=archive.copy(0,0);
+        assertEquals(5,page.receipts().size());
+        assertFalse(page.completed());
+        assertEquals(page,archive.copy(0,page.upper()));
+        assertEquals(snapshot,jdbc.queryForList("SELECT * FROM tc_outbox WHERE tenant_id=? ORDER BY id",tenant));
+        // 低位迟确认不改变已读页，下一轮从零覆盖。高位新增也不能越过固定上界。
+        var later=legacyPublication(tenant);
+        tx.executeWithoutResult(s->{
+            delivery.sent(tenant,first.eventId(),new EventPublisherPort.Receipt(first.eventId(),"test.member",2,18));
+            delivery.sent(tenant,later.eventId(),new EventPublisherPort.Receipt(later.eventId(),"test.member",2,19));
+        });
+        jdbc.update("UPDATE tc_outbox SET published_at=UTC_TIMESTAMP(3)-INTERVAL 3 DAY WHERE tenant_id=? AND event_id IN (?,?)",
+            tenant,first.eventId(),later.eventId());
+        var tail=archive.copy(page.after(),page.upper());
+        assertTrue(tail.completed());
+        assertEquals(1,tail.receipts().size());
+        var restart=archive.copy(0,0);
+        assertTrue(restart.upper()>page.upper());
+        assertTrue(restart.receipts().getFirst().key().contains(first.eventId()));
+        assertEquals(3,archive.copy(restart.after(),restart.upper()).receipts().size());
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_outbox WHERE tenant_id=? AND status='REVIEW'",tenant));
+        assertEquals(0,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?",tenant));
     }
 
     @Test void outboxMaintenanceFixedUpperSkipsV0AndDoesNotReviveReviewedJobs() {

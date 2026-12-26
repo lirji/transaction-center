@@ -34,7 +34,7 @@ public final class RefundArchiveScenario {
                 System.getenv("TRADE_ARCHIVE_RESTORE_KEY"), System.getenv("TRADE_ARCHIVE_RESTORE_SECRET"))) {
             var loseUpload = new AtomicBoolean(true);
             var corruptRestore = new AtomicBoolean(false);
-            var controlled = new RefundArchiveObjects() {
+            var controlled = new ArchiveObjects() {
                 @Override
                 public String putOnce(String key, byte[] bytes, String sha256) {
                     String version = storage.putOnce(key, bytes, sha256);

@@ -2,7 +2,7 @@
 
 现有OutboxPublishBackfillService只提供单租户调用，不构成自动全租户调度。下一阶段增加独立默认关闭的维护运行时；只有worker角色且显式maintenance-enabled才启动，API不扫描、不领取，不增加Kafka发送权限。公共组件继续复用dev_infra。
 
-每租户持久化维护行，含cursor、固定round_upper_id、round_active、本轮扫描数/候选数、completed_rounds、最近完成时间、最近完成上界/数量和next_round_at。每页1～100条，5秒RC事务，先占租户维护行唯一键再当前锁读，保证多实例对同租户只有一个推进者。候选仅PENDING且在V1目录内；使用已有JobSchedulerPort.enqueue，终态任务不复活。页进度、计数与任务入队同事务，失败不跳过未入队事件。
+每租户持久化维护行，含cursor、固定round_upper_id、round_active、本轮扫描数/候选数、completed_rounds、最近完成时间、最近完成上界/数量和next_round_at。每页1～100条，5秒RC事务，先占租户维护行唯一键再当前锁读，保证多实例对同租户只有一个推进者。候选仅PENDING且在V1目录内；使用 JobSchedulerPort.backfillPublications 批量补缺，终态任务不复活。页进度、计数与任务入队同事务，失败不跳过未入队事件。
 
 新一轮在当前已提交数据上读取本租户最大id，随后每页仅扫描cursor<id<=upper，防止持续新增事件让一次历史扫描永不结束。页只读取id/eventId/type/status，不读取大payload。遇到边界后完成并等待下一轮（缺省5分钟），下一轮从0重扫以覆盖前轮扫描后才提交的较小id。完成上界不是提交时间水位；旧写入者未退出时不能声称一次扫描证明所有历史完成，最终切换还需旧写入者及在途事务退出后的完整轮次证据。
 
