@@ -47,13 +47,14 @@ public class PaymentRiskService implements PaymentRiskPort {
             var current=existing.getFirst();
             if(!hash.equals(current.inputHash()) || !hash.equals(inputHash(current)))
                 throw new TradeException("RISK_BINDING_CONFLICT","冻结风险输入不一致");
-            if(current.state().equals("DENY") || (current.state().equals("ALLOW") && now.isBefore(current.validUntil()))
+            if(current.reviewRef()!=null || current.state().equals("DENY") || (current.state().equals("ALLOW") && now.isBefore(current.validUntil()))
                 || (current.state().equals("PENDING") && now.isBefore(current.deadline()))) return current;
         }
         String evaluationNo="RISK-"+UUID.randomUUID();
-        risks.insert(evaluationNo,tenant,Long.parseLong(attempt.attemptId()),requestNo,
+        if(risks.insert(evaluationNo,tenant,Long.parseLong(attempt.attemptId()),requestNo,
             Long.parseLong(intent.orderId()),Long.parseLong(intent.memberId()),channel.channelCode(),
-            channel.channelMerchantNo(),intent.expectedAmount(),intent.currency(),hash,now,now.plusSeconds(300));
+            channel.channelMerchantNo(),intent.expectedAmount(),intent.currency(),hash,now,now.plusSeconds(300))!=1)
+            throw new TradeException("STATE_CONFLICT","风险评估写入失败");
         if(risks.point(tenant,requestNo,evaluationNo)!=1) throw new TradeException("STATE_CONFLICT","风险评估指针写入失败");
         return risks.latest(tenant,requestNo).getFirst();
     }
@@ -64,7 +65,7 @@ public class PaymentRiskService implements PaymentRiskPort {
         Objects.requireNonNull(evaluation);
         if(TransactionSynchronizationManager.isActualTransactionActive())
             throw new TradeException("TRANSACTION_BOUNDARY","风控调用不能持数据库事务");
-        if(provider==null) return waitFor(evaluation);
+        if(provider==null || evaluation.reviewRef()!=null || !now().isBefore(evaluation.deadline())) return waitFor(evaluation);
         try {
             var result=provider.evaluate(evaluation,Duration.ofSeconds(3));
             return result==null?waitFor(evaluation):result;
@@ -84,12 +85,19 @@ public class PaymentRiskService implements PaymentRiskPort {
         var current=risks.latest(expected.tenantId(),expected.requestNo()).stream().findFirst()
             .orElseThrow(()->new TradeException("RISK_BINDING_CONFLICT","风险评估不存在"));
         if(!current.evaluationNo().equals(expected.evaluationNo()) || !current.inputHash().equals(inputHash(expected))
+            || !Objects.equals(current.accountRef(),expected.accountRef())
             || !current.requestedAt().equals(expected.requestedAt()) || !current.deadline().equals(expected.deadline())
             || result==null || result.action()==null || result.tenantId()!=current.tenantId()
             || !current.evaluationNo().equals(result.evaluationNo()) || !current.requestNo().equals(result.requestNo())
             || !current.inputHash().equals(result.inputHash()))
             throw new TradeException("RISK_BINDING_CONFLICT","风险结果归属或输入不一致");
-        if(result.action()==Action.WAIT) return;
+        if(result.action()==Action.WAIT && result.decisionId()==null) return;
+        if(current.reviewRef()!=null) {
+            if(result.action()==Action.WAIT && current.reviewRef().equals(result.decisionId())
+                && current.reviewRule().equals(result.ruleVersion()) && current.reviewModel().equals(result.modelVersion())
+                && result.validUntil()==null) return;
+            throw new TradeException("RISK_DECISION_CONFLICT","已转复核，禁止自动覆盖");
+        }
         Checks.text(result.decisionId(),128); Checks.text(result.ruleVersion(),128); Checks.text(result.modelVersion(),128);
         if(!current.state().equals("PENDING")) {
             if(current.state().equals(result.action().name()) && Objects.equals(current.decisionId(),result.decisionId())
@@ -99,6 +107,12 @@ public class PaymentRiskService implements PaymentRiskPort {
         }
         var now=now();
         if(!now.isBefore(current.deadline())) throw new TradeException("RISK_EXPIRED","风险评估已过接收期限");
+        if(result.action()==Action.WAIT) {
+            if(result.validUntil()!=null || risks.markReview(current.tenantId(),current.evaluationNo(),result.decisionId(),
+                result.ruleVersion(),result.modelVersion())!=1)
+                throw new TradeException("RISK_DECISION_CONFLICT","风险复核事实冲突");
+            return;
+        }
         if(result.action()==Action.ALLOW) {
             if(result.validUntil()==null || !now.isBefore(result.validUntil()) || result.validUntil().isAfter(now.plusSeconds(60))
                 || result.validUntil().isAfter(current.deadline()) || result.validUntil().getNano()%1_000_000!=0)

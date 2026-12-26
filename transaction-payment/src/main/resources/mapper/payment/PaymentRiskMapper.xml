@@ -21,10 +21,14 @@
       <arg column="valid_until" javaType="java.time.Instant"/>
       <arg column="requested_at" javaType="java.time.Instant"/>
       <arg column="deadline" javaType="java.time.Instant"/>
+      <arg column="account_ref" javaType="java.lang.String"/>
+      <arg column="review_ref" javaType="java.lang.String"/>
+      <arg column="review_rule" javaType="java.lang.String"/>
+      <arg column="review_model" javaType="java.lang.String"/>
     </constructor>
   </resultMap>
   <select id="latest" resultMap="evaluation" useCache="false">
-    SELECT r.evaluation_no,r.tenant_id,r.attempt_id,r.request_no,r.order_id,r.member_id,r.channel_code,r.channel_merchant_no,r.amount,r.currency,r.input_hash,r.state,r.decision_id,r.rule_version,r.model_version,r.valid_until,r.requested_at,r.deadline
+    SELECT r.evaluation_no,r.tenant_id,r.attempt_id,r.request_no,r.order_id,r.member_id,r.channel_code,r.channel_merchant_no,r.amount,r.currency,r.input_hash,r.state,r.decision_id,r.rule_version,r.model_version,r.valid_until,r.requested_at,r.deadline,r.account_ref,r.review_ref,r.review_rule,r.review_model
     FROM tc_payment_attempt a JOIN tc_payment_risk r
       ON r.tenant_id=a.tenant_id AND r.attempt_id=a.id AND r.evaluation_no=a.risk_evaluation_no
     WHERE a.tenant_id=#{tenant} AND a.merchant_request_no=#{request} FOR UPDATE
@@ -34,11 +38,16 @@
     WHERE tenant_id=#{tenant} AND merchant_request_no=#{request}
   </update>
   <insert id="insert">
-    INSERT INTO tc_payment_risk(evaluation_no,tenant_id,attempt_id,request_no,order_id,member_id,channel_code,channel_merchant_no,amount,currency,input_hash,requested_at,deadline)
-    VALUES(#{evaluation},#{tenant},#{attempt},#{request},#{order},#{member},#{channel},#{merchant},#{amount},#{currency},#{hash},#{now},#{deadline})
+    INSERT INTO tc_payment_risk(evaluation_no,tenant_id,attempt_id,request_no,order_id,member_id,channel_code,channel_merchant_no,amount,currency,input_hash,requested_at,deadline,account_ref)
+    VALUES(#{evaluation},#{tenant},#{attempt},#{request},#{order},#{member},#{channel},#{merchant},#{amount},#{currency},#{hash},#{now},#{deadline},
+      (SELECT account_ref FROM tc_payment_risk_account WHERE tenant_id=#{tenant} AND member_id=#{member}))
   </insert>
   <update id="decide">
     UPDATE tc_payment_risk SET state=#{state},decision_id=#{decision},rule_version=#{rule},model_version=#{model},valid_until=#{until}
-    WHERE tenant_id=#{tenant} AND evaluation_no=#{evaluation} AND state='PENDING'
+    WHERE tenant_id=#{tenant} AND evaluation_no=#{evaluation} AND state='PENDING' AND review_ref IS NULL
+  </update>
+  <update id="markReview">
+    UPDATE tc_payment_risk SET review_ref=#{decision},review_rule=#{rule},review_model=#{model}
+    WHERE tenant_id=#{tenant} AND evaluation_no=#{evaluation} AND state='PENDING' AND review_ref IS NULL
   </update>
 </mapper>

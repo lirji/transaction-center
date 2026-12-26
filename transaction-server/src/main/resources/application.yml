@@ -136,6 +136,15 @@ trade:
     enabled: ${TRADE_OUTBOX_ENABLED:false}
     bootstrap-servers: ${TRADE_OUTBOX_BOOTSTRAP_SERVERS:}
     topic-prefix: ${TRADE_OUTBOX_TOPIC_PREFIX:}
+  payment:
+    risk:
+      # 仅在 Worker 显式启用；租户、主体映射和时限必须独立签收。
+      enabled: ${TRADE_PAYMENT_RISK_ENABLED:false}
+      origin: ${TRADE_PAYMENT_RISK_ORIGIN:}
+      tenant: ${TRADE_PAYMENT_RISK_TENANT:0}
+      source: ${TRADE_PAYMENT_RISK_SOURCE:}
+      token: ${TRADE_PAYMENT_RISK_TOKEN:}
+      ttl-seconds: ${TRADE_PAYMENT_RISK_TTL_SECONDS:0}
   worker:
     # 普通API默认不领取任何后台任务；启用前先完成对应版本数据库迁移和运行资源配置。
     enabled: ${TRADE_WORKER_ENABLED:false}

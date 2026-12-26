@@ -6359,4 +6359,54 @@ class FoundationTest {
         assertEquals("PAID",orders.read(f.actor(),order.orderNo()).status());
         assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
     }
+    @Test void riskGatewayRealHttpAndMysqlReviewCannotBeOverwrittenOrAutoRenewed() throws Exception {
+        try(var gateway=new RiskPlatformPaymentRiskProviderTest.Gateway()) {
+            for(String mode:List.of("REVIEW","REJECT","ALLOW","MISMATCH","FORBIDDEN")) {
+                Fixture f=paymentFixture(3); long tenant=f.actor().tenantId();
+                var order=factOrder(f,"gateway");
+                var payment=payments.create(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+                String account="acct-"+UUID.randomUUID();
+                jdbc.update("INSERT INTO tc_payment_risk_account(tenant_id,member_id,account_ref,created_at) VALUES(?,?,?,UTC_TIMESTAMP(3))",
+                    tenant,Long.parseLong(members.me(f.actor()).memberId()),account);
+                gateway.mode=mode;
+                var calls=new AtomicLong();
+                try(var provider=gateway.provider(tenant,clock)) {
+                    var worker=new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,(owner,plan)->{
+                        assertEquals("CREATE",plan.action()); calls.incrementAndGet();
+                        return com.lrj.trade.payment.PaymentChannelPort.Outcome.PENDING;
+                    },coordinator,transactions,riskWith(provider));
+                    var first=worker.runBatch(tenant,"risk",1);
+                    assertEquals(0,calls.get());
+                    var evaluation=riskEvaluation(tenant,payment.activeAttemptNo());
+                    assertEquals(account,evaluation.accountRef());
+                    assertEquals(account,gateway.request.path("accountNo").asString());
+                    if(mode.equals("REVIEW")) {
+                        assertEquals(List.of(com.lrj.trade.jobs.PaymentRecoveryWorker.Outcome.REVIEW),first);
+                        assertEquals(gateway.decision,evaluation.reviewRef());
+                        var changed=new com.lrj.trade.payment.PaymentRiskPort.Decision(evaluation.evaluationNo(),tenant,
+                            evaluation.requestNo(),evaluation.inputHash(),com.lrj.trade.payment.PaymentRiskPort.Action.WAIT,
+                            gateway.decision,"different",evaluation.reviewModel(),null);
+                        assertCode("RISK_DECISION_CONFLICT",()->new TransactionTemplate(transactions).executeWithoutResult(s->
+                            paymentRisks.acceptInTransaction(evaluation,changed)));
+                        assertEquals("REVIEWING",checkout.read(f.actor(),payment.paymentNo()).displayStatus());
+                        assertThrows(TradeException.class,()->new TransactionTemplate(transactions).executeWithoutResult(s->
+                            paymentRisks.acceptInTransaction(evaluation,riskDecision(evaluation,com.lrj.trade.payment.PaymentRiskPort.Action.ALLOW))));
+                        Instant before=clock.instant();
+                        when(clock.instant()).thenReturn(before.plusSeconds(301));
+                        assertEquals(evaluation.evaluationNo(),riskEvaluation(tenant,payment.activeAttemptNo()).evaluationNo());
+                        when(clock.instant()).thenReturn(before);
+                        orders.cancel(f.actor(),"cancel",order.orderNo(),"取消复核中订单");
+                        orderResolver.runBatch(tenant,"order",1);
+                        assertEquals("CANCELLED",orders.read(f.actor(),order.orderNo()).status());
+                        assertEquals(0,inventory.balances(tenant,0,100).getFirst().reserved());
+                    } else {
+                        assertEquals(mode.equals("ALLOW")?"ALLOW":mode.equals("REJECT")?"DENY":"PENDING",evaluation.state());
+                        makeRecoveryDue(tenant);
+                        worker.runBatch(tenant,"risk",1);
+                        assertEquals(mode.equals("ALLOW")?1:0,calls.get());
+                    }
+                }
+            }
+        }
+    }
 }

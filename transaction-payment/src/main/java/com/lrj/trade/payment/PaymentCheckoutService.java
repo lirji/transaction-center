@@ -77,6 +77,7 @@ public class PaymentCheckoutService {
         if(!policies.supports(attempt.ruleVersion()) || "SUCCEEDED".equals(attempt.status())) return stop(own,"REVIEWING");
         if("CLOSED".equals(attempt.status())) return stop(own,"CLOSED");
         var risk=risks.latest(tenant,request).stream().findFirst().orElse(null);
+        if(risk!=null && risk.reviewRef()!=null) return stop(own,"REVIEWING");
         if(risk!=null && "DENY".equals(risk.state())) return stop(own,"PAYMENT_RESTRICTED");
         var channel=channels.findById(tenant,Long.parseLong(attempt.channelId())).getFirst();
         if(channels.lockActive(tenant,channel.merchantNo(),channel.channelCode(),channel.currency()).isEmpty())

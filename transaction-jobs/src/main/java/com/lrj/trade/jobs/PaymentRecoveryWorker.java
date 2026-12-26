@@ -117,10 +117,13 @@ public class PaymentRecoveryWorker {
         });
         if(!evaluation.state().equals("PENDING")) return retry(lease,"RISK_RECHECK",100);
         var decision=risks.evaluate(evaluation);
+        boolean review=decision.action()==PaymentRiskPort.Action.WAIT && decision.decisionId()!=null;
         tx.executeWithoutResult(status->{
             risks.acceptInTransaction(evaluation,decision);
-            jobs.fenceAndRenew(lease,30000);
+            if(review) jobs.review(lease,"RISK_MANUAL_REVIEW");
+            else jobs.fenceAndRenew(lease,30000);
         });
+        if(review) return Outcome.REVIEW;
         // 风控成功也不直接复用旧CREATE计划；下一批重新检查取消、到期、风险有效期与租约。
         // 已确认结果使用短重检，不能沿用高attempts指数退避把60秒ALLOW永远等到过期。
         return decision.action()==PaymentRiskPort.Action.WAIT?retry(lease,"RISK_WAIT"):retry(lease,"RISK_RECHECK",100);

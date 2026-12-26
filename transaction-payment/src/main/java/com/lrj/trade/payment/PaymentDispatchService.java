@@ -100,7 +100,7 @@ public class PaymentDispatchService implements PaymentRecoveryPort {
                     !current.isEmpty() && current.getFirst().bindingVersion()==route.bindingVersion());
                 now=clock.instant().truncatedTo(ChronoUnit.MILLIS);
                 fenced=!now.isBefore(order.expiresAt());
-                if(!allowed || risk.state().equals("DENY")) permit=Permit.DENY;
+                if(!allowed || risk.reviewRef()!=null || risk.state().equals("DENY")) permit=Permit.DENY;
                 else if(risk.state().equals("ALLOW") && risk.validUntil()!=null && now.isBefore(risk.validUntil()))
                     permit=Permit.ALLOW;
             }
