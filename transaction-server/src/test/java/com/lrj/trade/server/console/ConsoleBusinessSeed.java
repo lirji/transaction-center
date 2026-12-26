@@ -43,7 +43,10 @@ public final class ConsoleBusinessSeed {
 
     private <T> T bean(Class<T> type) { return app.getBean(type); }
     /** 稳定业务键可重复执行；返回仅含业务号的清单，供真实页面定位数据库记录。 */
-    public Map<String,String> seed() {
+    public Map<String,String> seed() { return seed(false); }
+
+    /** 只有独立收银联调显式登记模拟产品，其他调用保持原渠道。 */
+    Map<String,String> seed(boolean checkout) {
         bean(MemberService.class).register(member,"联调会员");
         data.put("memberId",bean(MemberService.class).me(member).memberId());
         bean(MerchantService.class).create(operator,"seed-merchant","INTEGRATION","隔离联调商户");
@@ -58,7 +61,7 @@ public final class ConsoleBusinessSeed {
         data.put("warehouseId",Long.toString(warehouse));data.put("skuId",sku);
         bean(ChannelConfigurationService.class).create(operator,"seed-channel","INTEGRATION","isolated-merchant","CNY","test:isolated","return","https://shop.test/return");
         // 仅在隔离测试库预登记扫码产品，不覆盖任何原版本。
-        bean(org.springframework.jdbc.core.JdbcTemplate.class).update("""
+        if(checkout) bean(org.springframework.jdbc.core.JdbcTemplate.class).update("""
             INSERT INTO tc_channel_profile_version(tenant_id,channel_id,binding_version,binding_ref,environment,
                 app_ref,credential_version_ref,product_code,created_at)
             SELECT tenant_id,id,1,'test-checkout-binding','TEST','app','test:isolated','SCAN',UTC_TIMESTAMP(3)

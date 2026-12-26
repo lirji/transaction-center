@@ -49,7 +49,7 @@ class ConsoleIntegrationIT {
     }
     /** 保持真实数据库与后端存活到浏览器退出，重复种子必须返回相同业务号。 */
     @Test void browserUsesPersistedBusinessDataAndRealJwt() throws Exception {
-        var seed=new ConsoleBusinessSeed(context,IDENTITY.issuer());var manifest=seed.seed();assertEquals(manifest,seed.seed());
+        var seed=new ConsoleBusinessSeed(context,IDENTITY.issuer());var manifest=seed.seed(true);assertEquals(manifest,seed.seed(true));
         verifySeedDatabase();
         String base="http://127.0.0.1:"+port;
         assertEquals(401,get(base,"orders",null));
