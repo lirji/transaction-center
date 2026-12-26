@@ -5,7 +5,7 @@ import { usePageSize } from '../../shared/ui/usePageSize'
 import { Select } from '../../components/Select'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useParams } from 'react-router-dom'
+import { Link, useParams } from 'react-router-dom'
 import { Badge, Button, ConfirmDialog, DataTable, Field, Modal, Panel, StackForm, StateBanner } from '../../components/ui'
 import { api, type Sku } from '../../shared/api/client'
 import { MutationBanner } from '../../shared/ui/QueryGate'
@@ -192,11 +192,12 @@ function ProductDetail({ id }: { id: string }) {
                 <tbody>
                   {skus.data.map((row) => (
                     <tr key={row.skuId}>
-                      <td>{row.title}</td>
+                      <td>{row.title} {row.skuId === current.skuId && <Badge tone="good">主 SKU</Badge>}</td>
                       <td className="mono">{row.skuNo}</td>
                       <td className="mono">{row.skuId}</td>
                       <td>{Object.entries(row.specification).map(([key, value]) => `${key} ${value}`).join('、') || '—'}</td>
-                      <td>{stockTypeLabels[row.stockType]}</td>
+                      <td>{stockTypeLabels[row.stockType]}{row.stockType === 'PHYSICAL' &&
+                        <Link className="sku-stock-link" to={`/inventory?skuId=${row.skuId}`}>查看库存</Link>}</td>
                       <td className="numeric-cell">{formatMinorAmount(row.unitPrice)}</td>
                       <td>{row.currency}</td>
                       <td className="mono">{row.revision}</td>

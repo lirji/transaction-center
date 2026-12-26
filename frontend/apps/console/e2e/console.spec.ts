@@ -89,6 +89,103 @@ test.describe('transaction console', () => {
     })
   })
 
+  test('会员详情按当前会员查订单和支付', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 840 })
+    await page.route('**/admin/members?**', route => route.fulfill({ json: ['11', '12'].map(memberId => ({
+      memberId, displayName: '会员' + memberId, status: 'ACTIVE', registeredAt: order.updatedAt, everPaid: memberId === '12', version: 2,
+    })) }))
+    await page.goto('/members?status=ACTIVE')
+    await page.getByRole('button', { name: '会员详情' }).first().click()
+    const dialog = page.getByRole('dialog')
+    await dialog.getByRole('button', { name: '下一笔' }).click()
+    await expect(dialog.getByRole('link', { name: '查看支付' })).toHaveAttribute('href', '/payments?memberId=12')
+    await dialog.screenshot({ path: test.info().outputPath('member.png') })
+    await dialog.getByRole('link', { name: '查看订单' }).click()
+    await expect(page).toHaveURL(/orders\?memberId=12/)
+    await page.goBack()
+    await expect(page).toHaveURL(/members\?status=ACTIVE/)
+  })
+
+  test('商品速览进入实物库存，盘点切换仓库不会沿用上笔数量', async ({ page }) => {
+    const product = { productId: '9', productNo: 'P-9', name: '青色保温杯', skuId: '1',
+      unitPrice: 1999, currency: 'CNY', status: 'PUBLISHED', version: 2, publishedRevision: 1 }
+    const writes: string[] = []
+    page.on('request', req => { if (req.method() === 'POST') writes.push(req.url()) })
+    await page.route('**/admin/products**', route => {
+      const path = new URL(route.request().url()).pathname
+      const skus = ['PHYSICAL', 'SERVICE'].map((stockType, i) => ({
+        skuId: String(i + 1), skuNo: 'SKU-' + i, productId: '9', title: '规格 ' + i, unitPrice: 1999,
+        currency: 'CNY', stockType, specification: {}, revision: 1,
+      }))
+      return route.fulfill({ json: path.endsWith('/search') ? [product] : path.endsWith('/skus') ? skus : product })
+    })
+    await page.route('**/admin/inventories?**', route => {
+      expect(new URL(route.request().url()).searchParams.get('skuId')).toBe('1')
+      return route.fulfill({ json: ['1', '2'].map(id => ({ id, warehouseId: id, skuId: '1',
+        available: 12, reserved: 3, sold: 5, stockTotal: 20, version: 2 })) })
+    })
+    await page.route('**/admin/warehouses?**', route => route.fulfill({ json: [] }))
+    await page.goto('/products')
+    await page.getByRole('button', { name: '商品速览' }).click()
+    const dialog = page.getByRole('dialog')
+    await dialog.screenshot({ path: test.info().outputPath('product.png') })
+    await dialog.getByRole('link', { name: '查看商品与 SKU' }).click()
+    const link = page.getByRole('link', { name: '查看库存' })
+    await expect(link).toHaveCount(1)
+    await link.click()
+    await expect(page).toHaveURL(/inventory\?skuId=1/)
+    const buttons = page.getByRole('button', { name: '盘点调整', exact: true })
+    await buttons.first().click()
+    const section = page.locator('#inventory-adjustment')
+    const delta = section.getByLabel(/调整数量/)
+    const reason = section.getByLabel('原因')
+    await delta.fill('-4')
+    await reason.fill('样品盘亏')
+    await expect(section).toContainText('12 → 8')
+    await buttons.nth(1).click()
+    await expect(delta).toHaveValue('')
+    await expect(reason).toHaveValue('')
+    await page.setViewportSize({ width: 390, height: 840 })
+    await delta.fill('0')
+    await reason.fill('清点入库')
+    await section.getByRole('button', { name: '提交' }).click()
+    await expect(section).toContainText('调整数量不能为零')
+    await delta.fill('6')
+    await section.getByRole('button', { name: '提交' }).click()
+    await expect(dialog).toContainText('20 → 26')
+    await expect(dialog).toContainText('清点入库')
+    await dialog.screenshot({ path: test.info().outputPath('stock.png') })
+    await page.keyboard.press('Escape')
+    expect(writes).toEqual([])
+  })
+
+  test('对账区分差异号和操作号，单独清除不影响另一张表', async ({ page }) => {
+    const cases: string[] = []
+    const jobs: string[] = []
+    await page.route('**/admin/reconciliation-*?**', route => {
+      const url = new URL(route.request().url())
+      const target = url.pathname.endsWith('cases') ? cases : jobs
+      target.push(url.searchParams.get('number') ?? '')
+      return route.fulfill({ json: [] })
+    })
+    await page.goto('/reconciliation')
+    await expect.poll(() => jobs.length).toBeGreaterThan(0)
+    await page.getByLabel('差异编号', { exact: true }).fill('REC-11')
+    await page.getByRole('button', { name: '精确查询' }).click()
+    await expect.poll(() => cases.at(-1)).toBe('REC-11')
+    await page.getByLabel('操作编号', { exact: true }).fill('ROP-12')
+    await page.getByRole('button', { name: '查询作业' }).click()
+    await expect.poll(() => jobs.at(-1)).toBe('ROP-12')
+    expect(jobs).not.toContain('REC-11')
+    expect(cases).not.toContain('ROP-12')
+    await page.setViewportSize({ width: 390, height: 840 })
+    await page.locator('#reconciliation-history').screenshot({ path: test.info().outputPath('reconciliation.png') })
+    await page.getByRole('button', { name: '清除差异编号' }).click()
+    await expect(page.getByRole('button', { name: '清除操作编号' })).toBeVisible()
+    await expect(page.getByLabel('差异编号', { exact: true })).toHaveValue('')
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0)
+  })
+
   test('冻结遇到并发变更时关闭旧确认，保留原因且不自动恢复接单', async ({ page }) => {
     const writes: string[] = []
     await page.route('**/admin/merchant**', route => {

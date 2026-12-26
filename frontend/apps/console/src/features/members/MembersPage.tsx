@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+import { ReviewDrawer } from '../../components/ReviewDrawer'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
 import { memberSchema } from '../../shared/api/schemas'
@@ -45,6 +47,10 @@ export function MembersPage() {
   const [formError, setFormError] = useState('')
   const queryClient = useQueryClient()
   const query = useNumberedList({ queryKey: ['members', after, pageSize, filters], queryFn: () => api.members({ after, limit: pageSize, ...filters }) }, { path: 'numbered-pages/members', schema: memberSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageItems)
+  const [preview, setPreview] = useState<string>()
+  const rowsOnPage = query.data ?? []
+  const index = rowsOnPage.findIndex(row => row.memberId === preview)
+  const current = rowsOnPage[index]
   const change = useMutation({
     mutationFn: (payload: { member: Member; targetStatus: 'ACTIVE' | 'FROZEN'; reason: string }) =>
       api.changeMemberStatus(payload.member.memberId, {
@@ -112,7 +118,7 @@ export function MembersPage() {
                 <thead><tr><th>会员名称</th><th>会员 ID</th><th>会员状态</th><th className="time-cell">注册时间（北京时间）</th><th>曾确认支付</th><th>版本</th><th>操作</th></tr></thead>
                 <tbody>
                   {rows.map((row) => (
-                    <tr key={row.memberId}>
+                    <tr key={row.memberId} className={row === current ? 'selected-order' : undefined}>
                       <td>{row.displayName}</td>
                       <td className="mono">{row.memberId}</td>
                       <td><Badge tone={row.status === MEMBER_FROZEN ? 'danger' : 'good'}>{MEMBER_STATUS_LABELS[row.status] ?? row.status}</Badge></td>
@@ -120,6 +126,7 @@ export function MembersPage() {
                       <td>{row.everPaid ? '是' : '否'}</td>
                       <td className="mono">{row.version}</td>
                       <td>
+                        <Button tone="ghost" aria-haspopup="dialog" onClick={() => setPreview(row.memberId)}>会员详情</Button>
                         <Button tone="ghost" aria-haspopup="dialog" onClick={() => { setSelected(row); setReason(''); setFormError(''); change.reset() }}>
                           {row.status === MEMBER_FROZEN ? '解冻' : '冻结'}
                         </Button>
@@ -132,6 +139,18 @@ export function MembersPage() {
                   ))}
                 </tbody>
               </DataTable>
+              {current && <ReviewDrawer title={current.displayName} description="会员详情"
+                index={index} count={rows.length} select={i => setPreview(rows[i].memberId)} close={() => setPreview(undefined)}
+                footer={<>
+                    <Link className="button secondary" to={`/payments?memberId=${current.memberId}`}>查看支付</Link>
+                    <Link className="button primary" to={`/orders?memberId=${current.memberId}`}>查看订单</Link>
+                  </>}>
+                  <div><dt>会员 ID</dt><dd>{current.memberId}</dd></div>
+                  <div><dt>会员状态</dt><dd><Badge tone={current.status === MEMBER_FROZEN ? 'danger' : 'good'}>{MEMBER_STATUS_LABELS[current.status] ?? current.status}</Badge></dd></div>
+                  <div><dt>注册时间（北京时间）</dt><dd>{formatBeijingTime(current.registeredAt)}</dd></div>
+                  <div><dt>曾确认支付</dt><dd>{current.everPaid ? '是' : '否'}</dd></div>
+                  <div><dt>版本</dt><dd>{current.version}</dd></div>
+              </ReviewDrawer>}
             </>
           )}
         </QueryGate>
