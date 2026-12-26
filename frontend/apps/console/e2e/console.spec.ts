@@ -563,6 +563,55 @@ test.describe('transaction console', () => {
     expect(Date.parse(range.get('createdTo')!) - Date.parse(range.get('createdFrom')!)).toBe(86400000)
   })
 
+  test('空结果按已生效条件提供重置，保留每页条数', async ({ page }) => {
+    await page.route('**/admin/orders?**', route => route.fulfill({ json: {
+      items: [], nextAfter: null, hasMore: false, observedAt: order.updatedAt,
+    } }))
+    await page.goto('/orders?status=PAID&size=50')
+    const reset = page.getByRole('button', { name: '重置条件' })
+    await expect(reset).toBeVisible()
+    await page.screenshot({ path: test.info().outputPath('order-empty.png'), fullPage: true })
+    await reset.click()
+    await expect(page).toHaveURL(/orders[?]size=50$/)
+    await expect(page.getByRole('button', { name: '重新查询' })).toBeVisible()
+    await expect(reset).toHaveCount(0)
+  })
+
+  test('窄屏恢复表格布局和焦点，放大后仅数据区滚动', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 680 })
+    await page.route('**/admin/orders?**', route => route.fulfill({ json: {
+      items: Array.from({ length: 20 }, (_, i) => ({ ...order, orderId: String(i + 1), orderNo: 'ORD-' + (i + 1) })),
+      nextAfter: null, hasMore: false, observedAt: order.updatedAt,
+    } }))
+    await page.goto('/orders?status=PAID')
+    const settings = page.getByRole('button', { name: '显示设置' })
+    await settings.click()
+    const search = page.getByLabel('查找列名')
+    await search.fill('不存在')
+    await page.getByRole('button', { name: '清除搜索' }).click()
+    await expect(search).toBeFocused()
+    await page.getByLabel('紧凑行高').check()
+    await page.getByRole('checkbox', { name: '会员 ID' }).uncheck()
+    await page.screenshot({ path: test.info().outputPath('layout-options.png') })
+    await page.getByRole('button', { name: '恢复默认布局' }).press('Enter')
+    await expect(settings).toBeFocused()
+    await page.reload()
+    await expect(page.getByRole('columnheader', { name: '会员 ID' })).toBeVisible()
+    await expect(page.getByRole('table')).not.toHaveClass(/data-table-compact/)
+    await expect(page).toHaveURL(/status=PAID$/)
+    const expand = page.getByRole('button', { name: '放大表格' })
+    await expand.click()
+    const dialog = page.getByRole('dialog', { name: '订单列表' })
+    const region = dialog.getByRole('region')
+    await region.evaluate(el => { el.scrollTop = el.scrollHeight })
+    await dialog.getByRole('button', { name: /右侧列/ }).click()
+    await expect.poll(() => region.evaluate(el => el.scrollTop > 0 && el.scrollLeft > 0)).toBe(true)
+    expect(await dialog.evaluate(el => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1)
+    await page.screenshot({ path: test.info().outputPath('expanded-mobile.png') })
+    await page.keyboard.press('Escape')
+    await expect(expand).toBeFocused()
+  })
+
   test('逐条核对保留链接、速览和视图偏好', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 })
     await page.goto('/orders?status=PAID')

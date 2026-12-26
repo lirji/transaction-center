@@ -113,6 +113,14 @@ export function JobsPage() {
     apply({})
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['回调接收号', 'callbackNo', () => setCallbackNo('')],
+    ['任务类型', 'jobType', () => setJobType(''), operationLabel],
+    ['状态', 'status', () => setStatus(''), operationLabel],
+    ['租约过期', 'leaseExpired', () => setLeaseExpired(''), (value) => value === 'true' ? '已过期' : '未过期'],
+    ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
+  ])
+
   return (
     <div className="workspace queue-workspace">
       <PageHeader
@@ -142,13 +150,7 @@ export function JobsPage() {
                 apply({ ...filters, status: value || undefined, leaseExpired: params.get('leaseExpired') ?? undefined })
               }}>{value ? operationLabel(value) : '全部状态'}</Button>)}
           </div>
-          <FilterBar applied={appliedFilters(params, remove, [
-            ['回调接收号', 'callbackNo', () => setCallbackNo('')],
-            ['任务类型', 'jobType', () => setJobType(''), operationLabel],
-            ['状态', 'status', () => setStatus(''), operationLabel],
-            ['租约过期', 'leaseExpired', () => setLeaseExpired(''), (value) => value === 'true' ? '已过期' : '未过期'],
-            ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
-          ])}
+          <FilterBar applied={activeFilters}
             onSubmit={submit} onReset={resetFilters} invalid={Boolean(formError) || incompleteWindow}
             activeAdvanced={[params.get('leaseExpired'), filters.createdFrom || filters.createdTo].filter(Boolean).length}
             advanced={<>
@@ -170,7 +172,7 @@ export function JobsPage() {
           <p className="invalid-filter" role="alert">当前筛选无效，请检查或清空筛选条件。</p>
         ) : (
           <>
-            <PageQueryGate query={query} emptyTitle="没有任务" emptyDetail="当前筛选没有任务记录。">
+            <PageQueryGate query={query} onResetFilters={activeFilters.length ? resetFilters : undefined} emptyTitle="没有任务" emptyDetail="当前筛选没有任务记录。">
               {(page) => <JobRows rows={page.items} />}
             </PageQueryGate>
             <NumberedPagePager numbered={query.numbered} onNumber={setPage} scope={['jobs', filters]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}

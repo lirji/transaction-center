@@ -4,7 +4,7 @@ import { ColumnNavigation } from './ColumnNavigation'
 import type { ComponentPropsWithoutRef } from 'react'
 import { lazy, Suspense, cloneElement, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactElement, type ReactNode, type TableHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Rows3, PanelsTopLeft, Archive, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Columns3, Copy, Expand, Info, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import { RotateCcw, Rows3, PanelsTopLeft, Archive, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Columns3, Copy, Expand, Info, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { rememberListScroll, restoreListScroll } from '../shared/ui/listScroll'
 import { TableQueryContext } from '../shared/ui/tableQuery'
@@ -207,7 +207,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
             {hidden.size > 0 && <span className="column-count" aria-label={`已隐藏 ${hidden.size} 列`}>{hidden.size}</span>}
           </button>
           <Button tone="ghost" title="放大表格" aria-haspopup="dialog" onClick={() => { setSettings(false); setExpanded(true) }}><Expand size={14} aria-hidden="true" /><span>放大表格</span></Button>
-          {settings && <FloatingPanel anchor={options} width={318} className="table-settings" onClose={() => setSettings(false)}>
+          {settings && <FloatingPanel anchor={options} width={348} role="group" label={label + '显示设置'} className="table-settings" onClose={() => setSettings(false)}>
             <div onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault()
@@ -215,6 +215,15 @@ export function DataTable({ label, className = '', children, tools = true, onRef
                 options.current?.focus()
               }
             }}>
+              <div className="settings-heading">
+                <strong>{columns.length ? `已显示 ${columns.length - hidden.size} / ${columns.length} 列` : '表格布局'}</strong>
+                <Button data-popup-focus={records || undefined} tone="ghost" onClick={() => {
+                  setColumnSearch('')
+                  save({ hidden: [], compact: false })
+                  setSettings(false)
+                  options.current?.focus()
+                }}><RotateCcw size={14} aria-hidden="true" />恢复默认布局</Button>
+              </div>
               <label><input data-popup-focus={!records || undefined} type="checkbox" disabled={records} checked={preferences.compact}
                 onChange={(event) => save({ ...preferences, compact: event.target.checked })} />紧凑行高</label>
               {readable && !records && <div className="pin-options">
@@ -224,9 +233,15 @@ export function DataTable({ label, className = '', children, tools = true, onRef
               </div>}
               {available.length > 0 && <fieldset>
                 <legend>显示列</legend>
-                {available.length >= 6 && <input data-popup-focus={records || undefined} className="column-search" type="text" aria-label="查找列名" placeholder="查找列名"
+                {available.length >= 6 && <input className="column-search" type="text" aria-label="查找列名" placeholder="查找列名"
                   value={columnSearch} onChange={event => setColumnSearch(event.target.value)} />}
-                {!matches.length && <p role="status">没有匹配的列</p>}
+                {!matches.length && <div className="column-no-match">
+                  <span role="status">没有匹配的列</span>
+                  <Button tone="ghost" onClick={event => {
+                    setColumnSearch('')
+                    event.currentTarget.closest('fieldset')?.querySelector('input')?.focus()
+                  }}>清除搜索</Button>
+                </div>}
                 <Suspense fallback={<span role="status">正在加载列设置…</span>}>
                   <ColumnPicker columns={matches} hidden={preferences.hidden}
                     onOrder={readable && !columnSearch.trim() ? order => save({ ...preferences, order }) : undefined}
@@ -284,7 +299,11 @@ export function CopyValue({ value, name, children }: { value: string; name: stri
 }
 
 export function EmptyState({ title, detail, action }: { title: string; detail: string; action?: ReactNode }) {
-  return <div className="empty-state"><span className="empty-icon"><Archive size={19} aria-hidden="true" /></span><h3>{title}</h3><p>{detail}</p>{action}</div>
+  return <div className="empty-state">
+    <span className="empty-icon"><Archive size={20} aria-hidden="true" /></span>
+    <div role="status"><h3>{title}</h3><p>{detail}</p></div>
+    {action}
+  </div>
 }
 
 export function Field({ label, hint, error, children, wide }: { label: string; hint?: string; error?: string; wide?: boolean; children: ReactNode }) {

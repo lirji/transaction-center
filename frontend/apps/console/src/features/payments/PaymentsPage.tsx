@@ -125,6 +125,14 @@ export function PaymentsPage() {
     apply({})
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['支付单号', 'paymentNo', () => setPaymentNo('')],
+    ['订单号', 'orderNo', () => setOrderNo('')],
+    ['会员 ID', 'memberId', () => setMemberId('')],
+    ['支付状态', 'status', () => setStatus(''), (value) => paymentLabels[value as keyof typeof paymentLabels] ?? value],
+    ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
+  ])
+
   return (
     <div className="workspace queue-workspace">
       <PageHeader
@@ -149,13 +157,7 @@ export function PaymentsPage() {
               }}>{value ? paymentLabels[value] : '全部支付'}</Button>
             ))}
           </div>
-          <FilterBar applied={appliedFilters(params, remove, [
-            ['支付单号', 'paymentNo', () => setPaymentNo('')],
-            ['订单号', 'orderNo', () => setOrderNo('')],
-            ['会员 ID', 'memberId', () => setMemberId('')],
-            ['支付状态', 'status', () => setStatus(''), (value) => paymentLabels[value as keyof typeof paymentLabels] ?? value],
-            ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
-          ])}
+          <FilterBar applied={activeFilters}
             onSubmit={submit} onReset={resetFilters} invalid={Boolean(formError) || incompleteWindow}
             activeAdvanced={[filters.createdFrom || filters.createdTo].filter(Boolean).length}
             advanced={<>
@@ -171,7 +173,7 @@ export function PaymentsPage() {
           <p className="invalid-filter" role="alert">当前筛选无效，请检查或清空筛选条件。</p>
         ) : (
           <>
-            <PageQueryGate query={query} emptyTitle="没有支付意图" emptyDetail="当前筛选没有支付记录。">
+            <PageQueryGate query={query} onResetFilters={activeFilters.length ? resetFilters : undefined} emptyTitle="没有支付意图" emptyDetail="当前筛选没有支付记录。">
               {(page) => <PaymentRows rows={page.items} />}
             </PageQueryGate>
             <NumberedPagePager numbered={query.numbered} onNumber={setPage} scope={['payments', filters]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}

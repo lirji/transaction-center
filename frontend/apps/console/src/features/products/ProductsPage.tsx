@@ -101,6 +101,13 @@ export function ProductsPage() {
     setCreateOpen(true)
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['商品编号', 'productNo', () => setProductNoFilter('')],
+    ['SKU 编码', 'skuNo', () => setSkuNoFilter('')],
+    ['商品名称', 'name', () => setNameFilter('')],
+    ['发布状态', 'status', () => setStatusFilter(''), (value) => productStatusLabels[value as keyof typeof productStatusLabels] ?? value],
+  ])
+
   return (
     <div className="workspace products-workspace">
       <PageHeader
@@ -118,12 +125,7 @@ export function ProductsPage() {
             apply({ ...filters, status: value })
           }}>{value ? productStatusLabels[productStatusSchema.parse(value)] : '全部商品'}</Button>)}
       </div>
-      <FilterBar applied={appliedFilters(params, remove, [
-          ['商品编号', 'productNo', () => setProductNoFilter('')],
-          ['SKU 编码', 'skuNo', () => setSkuNoFilter('')],
-          ['商品名称', 'name', () => setNameFilter('')],
-          ['发布状态', 'status', () => setStatusFilter(''), (value) => productStatusLabels[value as keyof typeof productStatusLabels] ?? value],
-        ])}
+      <FilterBar applied={activeFilters}
           onReset={clearFilters} onSubmit={() => apply({
         productNo: productNoFilter.trim(), skuNo: skuNoFilter.trim(), name: nameFilter.trim(), status: statusFilter,
       })}>
@@ -140,7 +142,7 @@ export function ProductsPage() {
         <div className="list-heading"><h2 className="table-title">商品目录</h2>
           {query.numbered && <span>筛选范围共 {formatInteger(query.numbered.totalCount)} 条</span>}
         </div>
-        <QueryGate query={query} emptyTitle="没有商品" emptyDetail="当前条件没有匹配的商品。">
+        <QueryGate query={query} onResetFilters={activeFilters.length ? clearFilters : undefined} emptyTitle="没有商品" emptyDetail="当前条件没有匹配的商品。">
           {(rows) => (
             <>
               <DataTable label="商品列表" className="trade-list-table pin-key">

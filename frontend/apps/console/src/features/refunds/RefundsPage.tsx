@@ -159,6 +159,16 @@ export function RefundsPage() {
     setParams({}, { replace: true })
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['状态', 'status', () => setFilterError(''), (value) => STATUSES.includes(value as typeof status) ? statusLabel(value as typeof status) : value],
+    ['审批单号', 'approvalNo', () => setApprovalNo('')],
+    ['退款单号', 'refundNo', () => setRefundNo('')],
+    ['订单号', 'orderNo', () => setOrderNo('')],
+    ['会员 ID', 'memberId', () => setMemberId('')],
+    ['申请时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo(''); setFilterError('') }],
+    ['审批截止', ['approvalDeadlineFrom', 'approvalDeadlineTo'], () => { setBusinessFrom(''); setBusinessTo(''); setFilterError('') }],
+  ])
+
   return (
     <div className="workspace queue-workspace">
       <PageHeader
@@ -174,15 +184,7 @@ export function RefundsPage() {
             <div className="queue-actions" role="group" aria-label="退款队列">
               {PRESETS.map((value) => <Button key={value} aria-pressed={status === value} onClick={() => changeStatus(value)}>{statusLabel(value)}</Button>)}
             </div>
-            <FilterBar applied={appliedFilters(params, remove, [
-                ['状态', 'status', () => setFilterError(''), (value) => STATUSES.includes(value as typeof status) ? statusLabel(value as typeof status) : value],
-                ['审批单号', 'approvalNo', () => setApprovalNo('')],
-                ['退款单号', 'refundNo', () => setRefundNo('')],
-                ['订单号', 'orderNo', () => setOrderNo('')],
-                ['会员 ID', 'memberId', () => setMemberId('')],
-                ['申请时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo(''); setFilterError('') }],
-                ['审批截止', ['approvalDeadlineFrom', 'approvalDeadlineTo'], () => { setBusinessFrom(''); setBusinessTo(''); setFilterError('') }],
-              ])} onSubmit={submitFilters} onReset={resetFilters} invalid={Boolean(filterError) || incompleteWindow}
+            <FilterBar applied={activeFilters} onSubmit={submitFilters} onReset={resetFilters} invalid={Boolean(filterError) || incompleteWindow}
               activeAdvanced={[filters.approvalNo, filters.memberId, filters.createdFrom || filters.createdTo, filters.approvalDeadlineFrom || filters.approvalDeadlineTo].filter(Boolean).length}
               advanced={<>
                 <Field label="审批单号"><input value={approvalNo} onChange={(event) => setApprovalNo(event.target.value)} /></Field>
@@ -203,7 +205,7 @@ export function RefundsPage() {
             <p className="invalid-filter" role="alert">当前筛选无效，请检查或清空筛选条件。</p>
           ) : (
             <>
-              <QueryGate query={queue} emptyTitle="队列为空" emptyDetail="当前状态下没有退款单。">
+              <QueryGate query={queue} onResetFilters={activeFilters.length ? resetFilters : undefined} emptyTitle="队列为空" emptyDetail="当前状态下没有退款单。">
                 {(rows: RefundQueueItem[]) => <RefundRows rows={rows} />}
               </QueryGate>
               <NumberedCursorPager numbered={queue.numbered} onNumber={setPage} scope={['refunds', filters]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
