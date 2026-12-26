@@ -742,11 +742,14 @@ class FoundationTest {
         var pending=request("GET",path+"?version=0","checker",null);
         assertTrue(json.readTree(pending.body()).path("canReview").asBoolean(),pending.body());
         assertEquals(409,reviewHttp(path,"maker",0,freeze,"duplicate").statusCode());
-        jdbc.execute("CREATE TRIGGER p9_audit BEFORE INSERT ON tc_operation_audit FOR EACH ROW BEGIN IF NEW.action='operations.decide' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit'; END IF; END");
+        var target=org.springframework.test.util.AopTestUtils.<AuditWriter>getUltimateTargetObject(auditWriter);
+        doThrow(new IllegalStateException("audit failed")).when(target).append(any(),eq("operations.decide"),anyString(),anyString(),anyString(),anyLong(),anyLong());
         try {
             assertTrue(reviewHttp(path,"checker",0,approve,"accept").statusCode()>=500);
             assertEquals(1,count("SELECT COUNT(*) FROM tc_operations_review WHERE tenant_id=? AND status='PENDING'",tenant));
-        } finally {jdbc.execute("DROP TRIGGER p9_audit");}
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_merchant_channel WHERE tenant_id=? AND channel_code='TEST_A' AND version=0 AND status='ACTIVE'",tenant));
+            assertEquals(0,count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='operations.decide'",tenant));
+        } finally {reset(target);}
         for(var response:parallel(6,()->reviewHttp(path,"checker",0,approve,"accept")))
             assertEquals(200,response.statusCode(),response.body());
         assertEquals(1,count("SELECT COUNT(*) FROM tc_operation_audit WHERE tenant_id=? AND action='operations.decide'",tenant));
