@@ -355,8 +355,7 @@
     display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px;
   }
   .orders-query .field-hint { grid-column: 1 / -1; }
-  .orders-query .filter-bar:not(:has([aria-expanded="true"], [aria-invalid="true"])) > .filter-fields:first-child > .field:not(:first-child),
-  .orders-query .filter-bar:not(:has([aria-expanded="true"])) .field:not(:focus-within) .field-hint { display: none; }
+  .orders-query .filter-bar:not(:has([aria-expanded="true"], [aria-invalid="true"])) > .filter-fields:first-child > .field:not(:first-child) { display: none; }
   .orders-query .filter-fields > .field:first-child { grid-column: 1 / -1; }
   .orders-query .filter-actions { gap: 2px; justify-content: space-between; }
   .orders-query .filter-actions .button { padding-inline: 6px; }
