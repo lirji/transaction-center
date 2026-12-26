@@ -12,3 +12,4 @@ else
   python3 scripts/contracts/asyncapi_contract.py
   python3 -m unittest discover -s scripts/contracts -p 'test_*.py'
 fi
+python3 -m unittest discover -s scripts/reconciliation -p "test_*.py"
