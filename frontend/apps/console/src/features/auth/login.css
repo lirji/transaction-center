@@ -22,14 +22,14 @@
   align-items: center;
   padding: 32px;
   color: #fff;
-  background: radial-gradient(ellipse at 92% -10%, #475bb4 0%, #29346f 45%, var(--navy) 82%);
+  background: var(--brand-gradient);
 }
 .login-aside p { margin: 12px 0 0; color: #d5def0; }
 .login-brand { display: flex; align-items: center; gap: 10px; }
 .login-brand .brand-mark { background: #fff; color: var(--navy); }
 .login-aside-title { margin: 0; font-size: 27px; line-height: 1.25; }
 .login-form { min-width: 0; align-self: center; padding: 34px; }
-.login-form-title { margin: 0 0 8px; font-size: 26px; line-height: 1.3; }
+.login-form-title { margin: 0 0 8px; font-size: var(--font-size-title); line-height: 1.3; }
 .login-form-sub { margin: 0 0 20px; color: var(--ink-600); }
 .login-submit {
   min-height: 44px;

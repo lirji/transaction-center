@@ -1,5 +1,5 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeftRight, Building2, ChevronDown, ChevronRight, Command, Menu, Search, X } from 'lucide-react'
+import { ArrowLeftRight, Building2, ChevronDown, ChevronRight, Command, Menu, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { navigation } from './navigation'
 import { useAuth } from '../shared/auth/useAuth'
@@ -7,6 +7,12 @@ import { ErrorBoundary } from '../components/ErrorBoundary'
 import { Button, Modal } from '../components/ui'
 
 export function AppShell() {
+  const [collapsed, setCollapsed] = useState(() => {
+    try { return localStorage.getItem('console.sidebar.collapsed') === 'true' } catch { return false }
+  })
+  const sidebar = useRef<HTMLElement>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
+  const matches = useRef<HTMLDivElement>(null)
   const [navOpen, setNavOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
@@ -38,6 +44,16 @@ export function AppShell() {
     .filter((item) => `${item.label} ${item.group}`.toLowerCase().includes(query.trim().toLowerCase()))
   const audienceOk = auth.audience.includes('transaction-center') || auth.audience.length === 0
   const restoreOrder = Boolean(location.state?.returnedOrder || location.state?.restoreListScroll)
+
+  useEffect(() => {
+    const previous = document.title
+    document.title = (current?.label ?? '控制台') + (isDetail ? '详情' : '') + ' · 交易中枢'
+    return () => { document.title = previous }
+  }, [current, isDetail])
+
+  useEffect(() => {
+    sidebar.current?.querySelector('.nav-item.active')?.scrollIntoView?.({ block: 'nearest' })
+  }, [current, collapsed, navOpen])
 
   useEffect(() => {
     setNavOpen(false)
@@ -74,9 +90,9 @@ export function AppShell() {
   }, [])
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-collapsed={collapsed}>
       {!navOpen && <a className="button primary skip-link" href="#main-content">跳至内容</a>}
-      <aside className={`sidebar ${navOpen ? 'open' : ''}`} id="console-navigation">
+      <aside ref={sidebar} className={`sidebar ${navOpen ? 'open' : ''}`} id="console-navigation">
         <div className="brand">
           <Link className="brand-home" to="/" aria-label="交易中枢工作台" onClick={() => setNavOpen(false)}>
             <span className="brand-mark"><ArrowLeftRight size={18} aria-hidden="true" /></span>
@@ -103,6 +119,14 @@ export function AppShell() {
         <header className="topbar">
           <button className="icon-button mobile-menu" ref={openMenu} type="button" aria-label="打开菜单" aria-expanded={navOpen}
             aria-controls="console-navigation" onClick={() => setNavOpen(true)}><Menu size={19} /></button>
+          <button type="button" className="icon-button sidebar-toggle" aria-controls="console-navigation"
+            aria-expanded={!collapsed} aria-label={collapsed ? '展开侧栏' : '收起侧栏'} title={collapsed ? '展开侧栏' : '收起侧栏'}
+            onClick={() => {
+              setCollapsed(!collapsed)
+              try { localStorage.setItem('console.sidebar.collapsed', String(!collapsed)) } catch { /* 仅在当前页面保留 */ }
+            }}>
+            {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
+          </button>
           <nav className="breadcrumbs" aria-label="当前位置">
             <ol>
               {group && sectionPath !== '/' && <li className="breadcrumb-group">{group.label}<ChevronRight size={14} aria-hidden="true" /></li>}
@@ -147,22 +171,38 @@ export function AppShell() {
         <Modal variant="search" title="搜索模块" onClose={() => setSearchOpen(false)}>
           <div className="command-input">
             <Search size={18} aria-hidden="true" />
-            <input data-initial-focus aria-label="模块名称" value={query} onChange={(event) => setQuery(event.target.value)}
+            <input ref={searchInput} data-initial-focus aria-label="模块名称" value={query} onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing && results.length === 1) {
+                if (event.nativeEvent.isComposing) return
+                if (results.length && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+                  event.preventDefault()
+                  const index = event.key === 'ArrowDown' ? 0 : results.length - 1
+                  matches.current?.querySelectorAll('button')[index]?.focus()
+                }
+                if (event.key === 'Enter' && results.length === 1) {
                   navigate(results[0].path)
                   setSearchOpen(false)
                 }
-              }} placeholder="输入模块名称" />
+              }} placeholder="输入模块或分组名称" />
+            <small role="status">{results.length} 个模块</small>
           </div>
-          <div className="command-results">
+          <div ref={matches} className="command-results" onKeyDown={(event) => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+            event.preventDefault()
+            const buttons = Array.from(event.currentTarget.querySelectorAll('button'))
+            const index = buttons.findIndex(button => button === event.target)
+            const next = buttons[index + (event.key === 'ArrowDown' ? 1 : -1)]
+            if (next) next.focus()
+            else searchInput.current?.focus()
+          }}>
             {results.map(({ label, path, group: groupLabel, icon: Icon }) => (
               <button key={path} type="button" onClick={() => { navigate(path); setSearchOpen(false) }}>
                 <Icon size={16} aria-hidden="true" /><span>{label}</span><small>{groupLabel}</small>
               </button>
             ))}
-            {results.length === 0 && <p role="status">没有匹配的模块</p>}
+            {results.length === 0 && <p role="status">没有匹配的模块，请尝试其他名称</p>}
           </div>
+          <footer className="command-help">↑ ↓ 选择 · Enter 打开 · Esc 关闭</footer>
         </Modal>
       )}
       {logoutOpen && (

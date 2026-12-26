@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { ArrowRight, CircleDot, ClipboardList, ShieldCheck } from 'lucide-react'
+import { ArrowRight, CircleDot, ClipboardList, Search, ShieldCheck } from 'lucide-react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Badge, Button, DataTable, PageHeader, Panel } from '../../components/ui'
 import { api, ApiProblem } from '../../shared/api/client'
 import { merchantSchema } from '../../shared/api/schemas'
@@ -39,6 +39,7 @@ function QueueRow<T>({ label, href, query, sampleDetails }: {
 }
 
 export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
+  const navigate = useNavigate()
   const [onlyActive, setOnlyActive] = useState(false)
   const layout = preview ?? 'modern'
   const orderPath = preview ? previewPath(preview, 'orders') : '/orders'
@@ -75,6 +76,12 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
   const receiptPath = '/receipts?abnormalOnly=true'
   const intakeStatus = (enabled?: boolean) => admission.isPending ? '读取中'
     : enabled === undefined ? '暂不可读' : enabled ? '接收中' : '已暂停'
+  function intake(label: string, enabled?: boolean) {
+    const known = !admission.isPending && !admission.isError
+    return <div><span>{label}</span><strong data-enabled={known ? enabled : undefined}>
+      {intakeStatus(known ? enabled : undefined)}
+    </strong></div>
+  }
   const summary = preview ? <OperationsSummary preview={preview} />
     : <TodaySummary enabled={merchant.isFetched && !merchant.isFetching} />
 
@@ -82,7 +89,16 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
   return <div className={`workspace workbench-workspace${layoutClass}`}>
     <PageHeader title={preview ? '经营工作台' : '交易运营工作台'}
       description={layout === 'analytics' ? '按期间核对订单与确认资金，查看变化对应的交易明细。' : '处理交易待办、检查受理状态，或按编号查单。'}
-      actions={<Link className="button primary" to={orderPath}><ClipboardList size={16} aria-hidden="true" />查订单</Link>} />
+      actions={preview ? <Link className="button primary" to={orderPath}><ClipboardList size={16} aria-hidden="true" />查订单</Link> :
+        <form className="quick-order" role="search" aria-label="快速查单" onSubmit={event => {
+          event.preventDefault()
+          const orderNo = String(new FormData(event.currentTarget).get('orderNo') ?? '').trim()
+          navigate({ pathname: orderPath, search: orderNo ? new URLSearchParams({ orderNo }).toString() : '' })
+        }}>
+          <label htmlFor="quick-order">订单号</label>
+          <input id="quick-order" name="orderNo" autoComplete="off" placeholder="例如 261126-1634" />
+          <Button type="submit" tone="primary"><Search size={15} aria-hidden="true" />查订单</Button>
+        </form>} />
     {layout === 'modern' && <section className="workbench-banner" aria-label="交易运营入口">
       <div>
         <p><CircleDot size={14} aria-hidden="true" /> {merchantName}</p>
@@ -94,8 +110,8 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
       </div>
       <div className="workbench-intake">
         <ShieldCheck size={25} aria-hidden="true" />
-        <div><span>订单受理</span><strong>{intakeStatus(admission.data?.orderEnabled)}</strong></div>
-        <div><span>支付受理</span><strong>{intakeStatus(admission.data?.paymentEnabled)}</strong></div>
+        {intake('订单受理', admission.data?.orderEnabled)}
+        {intake('支付受理', admission.data?.paymentEnabled)}
         {admission.isError && <button type="button" onClick={() => void admission.refetch()} disabled={admission.isFetching}>重试</button>}
       </div>
     </section>}
