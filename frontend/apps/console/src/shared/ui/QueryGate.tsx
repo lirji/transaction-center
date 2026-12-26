@@ -1,19 +1,37 @@
-import type { ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { Button, EmptyState, StateBanner } from '../../components/ui'
 import { TableQueryContext } from './tableQuery'
-import { ApiProblem, describeProblem, isVersionConflict } from '../api/client'
+import { ApiProblem, isUncertainWrite, describeProblem, isVersionConflict } from '../api/client'
 
 type QueryView<T> = Pick<UseQueryResult<T>, 'data' | 'isLoading' | 'isError' | 'error' | 'isFetching'>
   & { refetch: () => Promise<unknown> }
 
 export function QueryError({ query }: { query: QueryView<unknown> }) {
   const problem = describeProblem(query.error)
-  const retryable = query.error instanceof ApiProblem && query.error.retryable
+  const failure = query.error instanceof ApiProblem ? query.error : undefined
+  const limited = failure?.status === 429 && failure.retryable
+  const deadline = limited ? failure.receivedAt + (failure.retryAfterSeconds ?? 1) * 1000 : 0
+  const [now, setNow] = useState(Date.now)
+  const remaining = Math.max(0, Math.ceil((deadline - now) / 1000))
+  useEffect(() => {
+    if (!deadline) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => {
+      setNow(Date.now())
+      if (Date.now() >= deadline) window.clearInterval(timer)
+    }, 500)
+    return () => window.clearInterval(timer)
+  }, [deadline])
   return (
     <>
-      <StateBanner tone="error" title={problem.title} detail={problem.detail} />
-      {retryable ? <div className="state-actions"><Button disabled={query.isFetching} onClick={() => void query.refetch()}>重试</Button></div> : null}
+      <StateBanner tone="error" title={problem.title} detail={limited
+        ? failure.message + (failure.traceId ? ' 追踪编号 ' + failure.traceId : '') : problem.detail} />
+      {failure?.retryable && <div className="state-actions">
+        <Button disabled={query.isFetching || remaining > 0} onClick={() => void query.refetch()}>
+          {query.isFetching ? '正在读取…' : remaining ? `${remaining} 秒后重试` : '重试'}
+        </Button>
+      </div>}
     </>
   )
 }
@@ -63,7 +81,7 @@ export function MutationBanner({ error, success, accepted, readOnly }: {
 }) {
   if (error) {
     const problem = describeProblem(error)
-    if (!readOnly && error instanceof ApiProblem && [0, 502, 504].includes(error.status)) {
+    if (!readOnly && error instanceof ApiProblem && isUncertainWrite(error)) {
       return <StateBanner tone="warn" title="提交结果待核对"
         detail={`${problem.title}。请先查询原记录，确认未生效后再提交。${error.traceId ? '追踪编号 ' + error.traceId : ''}`} />
     }

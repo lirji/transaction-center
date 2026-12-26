@@ -1,3 +1,4 @@
+import { HistoryLink } from '../../components/ChangeSummary'
 import { operationLabel } from '../../shared/ui/operationLabels'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
@@ -9,9 +10,8 @@ import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Field, Modal, PageHeader, Panel, StateBanner, DataTable } from '../../components/ui'
-import { api, type OutboxPublication } from '../../shared/api/client'
+import { api, ApiProblem, isUncertainWrite, isVersionConflict, type OutboxPublication } from '../../shared/api/client'
 import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
-import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
 import { useAuth } from '../../shared/auth/useAuth'
 import { TRADE_EVENTS_REPLAY } from '../../shared/auth/auth-context'
 import { formatBeijingTime } from '../../shared/ui/display'
@@ -42,8 +42,17 @@ export function OutboxPage() {
       await queryClient.invalidateQueries({ queryKey: ['outbox'] })
       await queryClient.invalidateQueries({ queryKey: ['outbox-tasks'] })
     },
-    onError: (error) => void invalidateIfVersionConflict(queryClient, error, ['outbox']),
+    onError: async error => {
+      if (isVersionConflict(error) || isUncertainWrite(error)) {
+        await Promise.all(['outbox', 'outbox-tasks'].map(key => queryClient.invalidateQueries({ queryKey: [key] })))
+      }
+    },
   })
+
+  const current = selected && publications.data?.find(row => row.eventId === selected.eventId)
+  const stale = !current || current.version !== selected?.version || current.status !== 'REVIEW'
+  const checkFirst = stale || isUncertainWrite(replay.error) || isVersionConflict(replay.error)
+  const blocked = !canReplay || checkFirst || publications.isFetching || publications.isError || replay.isPending
 
   return (
     <div className="workspace queue-workspace">
@@ -53,7 +62,11 @@ export function OutboxPage() {
       />
       <WorkSections sections={[{ id: 'outbox-queue', label: '发布事件' }, { id: 'outbox-history', label: '维护任务' }]} />
       {!canReplay ? <StateBanner tone="warn" title="当前令牌不能重放" detail="缺少 trade.events.replay。仍可查看队列。" /> : null}
-      <MutationBanner accepted error={replay.error} success={replay.data ? `已受理重放，事件编号 ${replay.data.eventId}，累计重放 ${replay.data.replayCount}` : undefined} />
+      <MutationBanner accepted error={selected ? null : replay.error} success={replay.data ? `已受理重放，事件编号 ${replay.data.eventId}，累计重放 ${replay.data.replayCount}` : undefined} />
+      {replay.data && <div className="lookup-scope">
+        <span>受理版本 {replay.data.version} · 发布结果请在事件队列和维护任务中核对。</span>
+        <HistoryLink type="OUTBOX" id={replay.data.eventId} />
+      </div>}
       <Panel className="table-panel queue-results" id="outbox-queue" tabIndex={-1}>
         <div className="queue-heading"><h2 className="table-title">发布事件</h2><p>按发布状态筛选后核对事件与业务对象。</p></div>
         <div className="queue-filter queue-filter-inline">
@@ -82,7 +95,7 @@ export function OutboxPage() {
                           tone="ghost"
                           aria-haspopup="dialog"
                           disabled={!canReplay || row.status !== 'REVIEW'}
-                          onClick={() => { setSelected(row); setReason(''); setTicketRef('') }}
+                          onClick={() => { replay.reset(); setSelected(row); setReason(''); setTicketRef('') }}
                         >
                           重放
                         </Button>
@@ -135,14 +148,24 @@ export function OutboxPage() {
         <Modal title="受控重放" description={`事件编号 ${selected.eventId} · 版本 ${selected.version}。请引用已有工单，系统不会自动开单。`} pending={replay.isPending} onClose={() => setSelected(undefined)}>
           <form onSubmit={(event) => {
             event.preventDefault()
+            if (blocked || !reason.trim() || !ticketRef.trim()) return
             replay.mutate({ eventId: selected.eventId, expectedVersion: selected.version, reason: reason.trim(), ticketRef: ticketRef.trim() })
           }}>
-            <MutationBanner error={replay.error} />
-            <Field label="原因"><textarea value={reason} onChange={(event) => setReason(event.target.value)} required /></Field>
-            <Field label="工单引用"><input value={ticketRef} onChange={(event) => setTicketRef(event.target.value)} required /></Field>
+            <div className="review-context">
+              <strong>{selected.eventType} · 业务对象 {selected.aggregateId}</strong>
+              <p>失败 {selected.failureCount} 次 · 已重放 {selected.replayCount} 次</p>
+              <p>最近错误 · {selected.lastError ?? '—'}</p>
+            </div>
+            {checkFirst && !replay.isPending ? <StateBanner tone="warn"
+              title={isUncertainWrite(replay.error) ? '重放结果待核对' : '请重新核对发布记录'}
+              detail={`请核对事件队列和重放日志。确认仍需重放后，从最新记录重新发起。${replay.error instanceof ApiProblem && replay.error.traceId ? ' 追踪编号 ' + replay.error.traceId : ''}`} />
+              : <MutationBanner error={replay.error} />}
+            <Field label="原因"><textarea maxLength={255} readOnly={checkFirst || replay.isPending} value={reason} onChange={(event) => setReason(event.target.value)} required /></Field>
+            <Field label="工单引用"><input maxLength={128} readOnly={checkFirst || replay.isPending} value={ticketRef} onChange={(event) => setTicketRef(event.target.value)} required /></Field>
             <div className="modal-actions">
               <Button onClick={() => setSelected(undefined)} disabled={replay.isPending}>取消</Button>
-              <Button tone="primary" type="submit" loading={replay.isPending}>确认重放</Button>
+              {checkFirst && !replay.isPending ? <HistoryLink type="OUTBOX" id={selected.eventId} />
+                : <Button tone="primary" type="submit" loading={replay.isPending} disabled={blocked || !reason.trim() || !ticketRef.trim()}>确认重放</Button>}
             </div>
           </form>
         </Modal>
