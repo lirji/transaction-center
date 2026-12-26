@@ -158,6 +158,7 @@ test.describe('transaction console', () => {
     await expect(dialog.getByText(/申请已变化/)).toBeVisible()
     await expect(dialog.getByRole('button', { name: '确认通过' })).toHaveCount(0)
     await dialog.getByRole('button', { name: '驳回申请' }).click()
+    await expect(dialog.getByRole('button', { name: '取消决定' })).toBeFocused()
     await dialog.getByRole('button', { name: '取消决定' }).click()
     expect(writes).toBe(0)
     await dialog.getByRole('button', { name: '通过申请' }).click()
@@ -167,6 +168,89 @@ test.describe('transaction console', () => {
     await confirm.click()
     await expect(dialog.getByText(/对象状态或版本已变化/)).toBeVisible()
     await expect(confirm).toHaveCount(0)
+    expect(writes).toBe(1)
+  })
+
+  test('复核工单变更取消旧决定，超时保留原申请并按渠道查日志', async ({ page }) => {
+    const reviewNo = '461081f3-7472-493a-97ec-0436a2ae33dc'
+    let ticket = 'OPS-42'
+    let writes = 0
+    await page.route('**/admin/payment-channels?**', route => route.fulfill({ json: [{
+      channelId: '8', merchantNo: 'M-1', channelCode: 'TEST_A', channelMerchantNo: 'shop-18',
+      currency: 'CNY', returnUrlId: 'return', status: 'ACTIVE', version: 3,
+    }] }))
+    await page.route('**/admin/operations-reviews/CHANNEL/8**', route => {
+      const req = route.request()
+      if (req.method() === 'POST') {
+        writes++
+        expect(req.postDataJSON()).toEqual({ action: 'REJECTED', reviewNo, expectedVersion: 3 })
+        return route.fulfill({ status: 504, json: { code: 'TIMEOUT', message: '待核对', retryable: false, traceId: 'check-42' } })
+      }
+      return route.fulfill({ json: { canRequest: false, canReview: true, reviewNo, ticket, action: 'FREEZE', status: 'PENDING' } })
+    })
+    await page.goto('/payment-channels?size=10')
+    await page.getByRole('button', { name: '启停复核' }).click()
+    const modal = page.getByRole('dialog')
+    await expect(modal.getByText(ticket)).toBeVisible()
+    ticket = 'OPS-43'
+    await modal.getByRole('button', { name: '通过申请' }).click()
+    await expect(modal).toContainText('申请已变化')
+    await expect(modal.getByRole('button', { name: '确认通过' })).toHaveCount(0)
+    await modal.getByRole('button', { name: '驳回申请' }).click()
+    await modal.getByRole('button', { name: '确认驳回' }).click()
+    await expect(modal).toContainText('提交结果待核对')
+    await expect(modal).toContainText('驳回 · 冻结')
+    await expect(modal.getByRole('button', { name: '复制原申请号' })).toBeVisible()
+    ticket = 'OPS-44'
+    await modal.getByRole('button', { name: '重新核对申请' }).click()
+    await expect(modal.locator('dl').filter({ hasText: '处置工单' })).toContainText('OPS-44')
+    await expect(modal.locator('dl').filter({ hasText: '原工单' })).toContainText('OPS-43')
+    await expect(modal.getByRole('button', { name: /驳回申请|通过申请/ })).toHaveCount(0)
+    await modal.screenshot({ animations: 'disabled', path: test.info().outputPath('review-timeout.png') })
+    await modal.getByRole('link', { name: '查看操作日志' }).click()
+    await expect(page.getByLabel('对象编号', { exact: true })).toHaveValue('8')
+    await expect(page).toHaveURL(/resourceType=PAYMENT_CHANNEL/)
+    expect(writes).toBe(1)
+  })
+
+  test('差异复核保护意见与工单，冲突后核对原提交不重复写入', async ({ page }) => {
+    const caseNo = '461081f3-7472-493a-97ec-0436a2ae33dc'
+    let writes = 0
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/admin/reconciliation-cases?**', route => route.fulfill({ json: [{
+      id: '1', caseNo, channelId: '8', statementDate: '2026-01-01', differenceType: 'AMOUNT', status: 'OPEN', version: 1,
+    }] }))
+    await page.route('**/admin/operations-reviews/CASE/**', route => {
+      const req = route.request()
+      if (req.method() === 'POST') {
+        writes++
+        expect(req.postDataJSON()).toEqual({ action: 'VERIFIED', ticket: 'OPS-87', expectedVersion: 1 })
+        return route.fulfill({ status: 409, json: { code: 'STATE_CONFLICT', message: '已变化', retryable: false, traceId: 'test' } })
+      }
+      return route.fulfill({ json: { canRequest: true, canReview: false } })
+    })
+    await page.goto('/reconciliation')
+    await page.getByRole('button', { name: '差异复核' }).click()
+    const modal = page.getByRole('dialog', { name: '差异复核' })
+    await choose(modal.getByRole('combobox', { name: '复核意见' }), '已核对证据')
+    const input = modal.getByLabel('处置工单号')
+    const submit = modal.getByRole('button', { name: '提交意见' })
+    await input.fill('ops')
+    await submit.click()
+    await expect(input).toBeFocused()
+    await expect(input).toHaveAttribute('aria-invalid', 'true')
+    await input.fill('OPS-87')
+    await page.keyboard.press('Escape')
+    const discard = page.getByRole('dialog', { name: '放弃差异复核意见？' })
+    await expect(discard).not.toContainText('OPS-87')
+    await discard.getByRole('button', { name: '继续编辑' }).click()
+    await expect(input).toHaveValue('OPS-87')
+    await modal.screenshot({ animations: 'disabled', path: test.info().outputPath('case-request.png') })
+    await submit.click()
+    await expect(modal).toContainText('复核记录已变化')
+    await expect(modal).toContainText('OPS-87')
+    await expect(submit).toHaveCount(0)
+    await expect(modal.getByRole('link', { name: '查看操作日志' })).toHaveAttribute('href', '/operation-logs?resourceType=RECONCILIATION_CASE&resourceRef=' + caseNo)
     expect(writes).toBe(1)
   })
 
@@ -1973,6 +2057,11 @@ test('渠道冻结申请保留强版本并按服务端权限隐藏自审', async
   })
   await page.goto('/payment-channels')
   await page.getByRole('button', { name: '启停复核' }).click()
+  await page.getByLabel('处置工单号').fill('OPS-17')
+  await page.getByRole('button', { name: '取消', exact: true }).click()
+  await page.getByRole('button', { name: '放弃修改' }).click()
+  await page.getByRole('button', { name: '启停复核' }).click()
+  await expect(page.getByLabel('处置工单号')).toHaveValue('')
   await page.getByLabel('处置工单号').fill('OPS-18')
   await page.getByRole('button', { name: '申请冻结' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)

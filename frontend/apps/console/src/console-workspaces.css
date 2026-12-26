@@ -524,3 +524,7 @@
 }
 .policy-comparison > div:last-child { background: var(--accent-soft); }
 .policy-comparison > div:last-child strong { color: var(--accent); }
+.review-original { background: var(--surface); border-radius: var(--radius-md); padding-inline: 12px; }
+.review-facts .copy-value { max-width: 100%; min-width: 0; }
+.review-facts .copy-value .mono { min-width: 0; overflow-wrap: anywhere; }
+.review-body .state-banner { overflow-wrap: anywhere; }
