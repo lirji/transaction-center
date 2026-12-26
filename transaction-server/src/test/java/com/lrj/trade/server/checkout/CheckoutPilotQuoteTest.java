@@ -246,6 +246,9 @@ class CheckoutPilotQuoteTest {
         STORE_VERSION.incrementAndGet();
         assertEquals(409, sendOrder(reference, warehouse, "buyer", "stale").statusCode());
         STORE_VERSION.decrementAndGet();
+        assertEquals(409, sendOrder(reference, warehouse, "buyer", "no-route").statusCode());
+        assertEquals(0, total("tc_order", tenant));
+        registerRoute(reference, ELIGIBLE_QUOTE);
         var noStock = sendOrder(reference, empty, "buyer", "needs-stock");
         assertEquals("INSUFFICIENT_STOCK", json.readTree(noStock.body()).path("code").asString(), noStock.body());
         assertEquals(0, total("tc_quote", tenant));
@@ -334,6 +337,13 @@ class CheckoutPilotQuoteTest {
         assertEquals("CANCELLED", json.readTree(http.send(cancel, HttpResponse.BodyHandlers.ofString()).body()).path("status").asString());
         assertEquals(0, inventory.balances(tenant, 0, 5).getFirst().reserved());
         assertEquals(5, inventory.balances(tenant, 0, 5).getFirst().available());
+    }
+
+    private void registerRoute(String reference, String quote) {
+        jdbc.update("INSERT INTO tc_checkout_pilot_authority(commerce_tenant,commerce_quote_id,tenant_id,quote_ref,"
+            + "merchant_id,store_id,scope_version,authority,evidence_ref,recorded_at) "
+            + "VALUES('lc02-pilot',?,?,?,'lc02-merchant','lc02-store-a','lc02-store-r1','TRADE',?,UTC_TIMESTAMP(3))",
+            quote,Long.parseLong(TENANT),reference,"test-"+quote);
     }
 
     private String assertFundingReceipt(String reference, tools.jackson.databind.JsonNode facts) throws Exception {

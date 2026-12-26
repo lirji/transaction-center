@@ -98,13 +98,16 @@ public class CheckoutPilotPriceService {
     }
 
     /** 创建原生报价前按真实商城与当前信任配置重验已冻结的逐行分值。 */
-    List<PricedLine> checkoutLines(long tenant, QuoteReference row, SourceEvidence source, FrozenPrice frozen) {
+    CheckoutBasket checkoutLines(long tenant, QuoteReference row, SourceEvidence source, FrozenPrice frozen) {
         if (!CheckoutPriceProof.sha256(frozen.proof()).equals(frozen.proofHash())) throw conflict();
         var claimed = verify(frozen.proof(), tenant, row, clock.instant());
         var checked = price(row, source, claimed, frozen.proofHash(), frozen.proof());
         if (!frozen.equals(checked.frozen())) throw conflict();
-        return checked.lines();
+        return new CheckoutBasket(checked.lines(),claimed.get("campaignId"),claimed.get("funderId"));
     }
+
+    /** 只使用已验签的历史活动和出资方，不从退款时的当前配置反推。 */
+    record CheckoutBasket(List<PricedLine> lines,String campaign,String funder) { }
 
     private CheckedPrice price(QuoteReference row, SourceEvidence source, Map<String, String> claims,
             String proofHash, String token) {

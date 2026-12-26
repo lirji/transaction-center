@@ -24,7 +24,7 @@ import tools.jackson.databind.ObjectMapper;
 /** 将已核验商城报价变成属于同一买家的唯一原生交易订单。 */
 @Service
 @ConditionalOnProperty(name = {"trade.checkout-pilot.enabled", "trade.checkout-pilot.freeze-enabled",
-    "trade.checkout-pilot.order-enabled"}, havingValue = "true")
+    "trade.checkout-pilot.order-enabled", "trade.checkout-pilot.funding-enabled"}, havingValue = "true")
 public class CheckoutPilotOrderService {
     private static final String OPERATION = "checkout-pilot.order";
     private static final String OWNER_SCOPE = "commerce-checkout-owner-v1";
@@ -99,7 +99,8 @@ public class CheckoutPilotOrderService {
         if (bound.isPresent()) return orders.read(actor, replay(bound.get(), hash));
         var frozen = mapper.findFrozen(tenant, reference).orElseThrow(CheckoutPilotOrderService::invalid);
         var source = quotes.revalidate(row);
-        var lines = prices.checkoutLines(tenant, row, source, frozen).stream().map(line -> {
+        var basket = prices.checkoutLines(tenant, row, source, frozen);
+        var lines = basket.lines().stream().map(line -> {
             var sku = skuLinks.get(line.commerceSkuId());
             if (sku == null || sku.commerceRevision() != line.commerceRevision()) throw invalid();
             return new CheckoutPrice.Line(sku.tradeSkuId(), sku.tradeRevision(), line.quantity(), line.unitPrice(), line.payable());
@@ -111,9 +112,13 @@ public class CheckoutPilotOrderService {
             var prior = mapper.findBoundOrder(tenant, reference);
             if (prior.isPresent()) return replay(prior.get(), hash);
             quotes.requireCurrentScope(locked);
+            // 仅首次创建检查归属。原订单重放不能因切流改走另一条支付链路。
+            if (!mapper.authorized(tenant, reference, source)) {
+                throw new TradeException(CheckoutPilotQuoteService.CONFLICT, "商城报价未授权交易中心收款");
+            }
             var order = orders.createCheckout(actor, price, warehouse, address, nativeMerchant);
             var binding = new NativeBinding(reference, Long.parseLong(order.orderId()), hash, frozen.proofHash(),
-                clock.instant().truncatedTo(ChronoUnit.MILLIS));
+                clock.instant().truncatedTo(ChronoUnit.MILLIS), basket.campaign(), basket.funder(), source.eligibleSkuId());
             if (mapper.bindOrder(tenant, binding) != 1) throw invalid();
             return order.orderNo();
         });

@@ -23,6 +23,10 @@ public interface CheckoutPilotQuoteMapper {
     /** 按引用加锁串行化原生订单创建，外部商城核验在持锁前完成。 */
     Optional<QuoteReference> lockByReference(@Param("tenant") long tenant, @Param("reference") String reference);
 
+    /** 精确核对商城已登记的唯一支付归属；无凭据或商城旧路由不得新建交易订单。 */
+    boolean authorized(@Param("tenant") long tenant, @Param("reference") String reference,
+                       @Param("source") CheckoutPilotQuoteService.SourceEvidence source);
+
     /** 固化首个原生订单关联以及买家命令摘要，与下单和库存事务一起提交。 */
     int bindOrder(@Param("tenant") long tenant, @Param("binding") NativeBinding binding);
 
@@ -49,7 +53,8 @@ public interface CheckoutPilotQuoteMapper {
                        long payableMinor, Instant expiresAt) { }
 
     /** 命令摘要和首份凭证关联都留存，重试无需重新占库存。 */
-    record NativeBinding(String quoteRef, long orderId, String requestHash, String proofHash, Instant boundAt) { }
+    record NativeBinding(String quoteRef, long orderId, String requestHash, String proofHash, Instant boundAt,
+                         String campaign, String funder, String eligibleSku) { }
 
     /** 受控查询所需的报价与原生订单事实。 */
     record BoundOrder(String orderId, String orderNo, String nativeQuoteId, String requestHash, String scopeVersion,

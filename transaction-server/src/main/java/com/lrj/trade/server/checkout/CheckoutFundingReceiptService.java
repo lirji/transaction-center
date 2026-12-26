@@ -87,6 +87,9 @@ public class CheckoutFundingReceiptService {
             int changed = mapper.acceptFunding(caller.tenantId(), new FundingBinding(reference, orderId, application, hash, until));
             if (changed != 1) throw invalid();
             return new Accepted(reference, application, until);
+        } catch (org.springframework.dao.DuplicateKeyException reusedApplication) {
+            // 同一预留不能同时担保另一笔订单，保留首次绑定。
+            throw invalid();
         } catch (IllegalArgumentException | DateTimeParseException malformed) {
             throw invalid();
         }
