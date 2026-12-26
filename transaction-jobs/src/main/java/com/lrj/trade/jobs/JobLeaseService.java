@@ -170,6 +170,18 @@ public class JobLeaseService implements JobSchedulerPort,OutboxReplaySchedulePor
         if(rows!=1) throw new TradeException("JOB_LEASE_LOST","任务租约已失效或被接管");
     }
 
+    /** 普通读排除所有既有任务，唯一键处理读写之间的竞争。重复键影响行数因驱动而异。 */
+    @Override @Transactional(propagation=Propagation.MANDATORY)
+    public void backfillPublications(long tenant, List<String> eventIds) {
+        Checks.positive(tenant);
+        if (eventIds.isEmpty() || eventIds.size() > 100)
+            throw new TradeException("INVALID_ARGUMENT", "补漏任务批次数量无效");
+        for (var id : eventIds) Checks.text(id,36);
+        var existing = new java.util.HashSet<>(mapper.existingPublications(tenant,eventIds));
+        var missing = eventIds.stream().filter(id -> !existing.contains(id)).toList();
+        if (!missing.isEmpty()) mapper.backfillPublications(tenant,missing,TraceContext.currentParent());
+    }
+
     /** 仅新增本事务创建的事件任务，历史事件补漏仍使用可重放的单项入队。 */
     @Override
     @Transactional(propagation = Propagation.MANDATORY)

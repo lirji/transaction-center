@@ -1,7 +1,7 @@
 package com.lrj.trade.server.auditarchive;
 
 /** 档案写入和恢复只支持固定对象版本，业务层不持有存储凭据。 */
-interface RefundArchiveObjects {
+interface ArchiveObjects {
     /** 按固定键条件写入并返回精确对象版本。 */
     String putOnce(String key, byte[] bytes, String sha256);
 
