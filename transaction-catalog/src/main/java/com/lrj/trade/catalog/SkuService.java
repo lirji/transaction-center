@@ -4,6 +4,8 @@ import org.springframework.transaction.annotation.Isolation;
 import java.time.Instant;
 import com.lrj.trade.core.query.AdminNumberedPage;
 import com.lrj.trade.core.*;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import com.lrj.trade.catalog.mapper.SkuMapper;
@@ -66,14 +68,42 @@ public class SkuService {
     /** 报价锁定当前发布商品并读取不可变版本，使用当前读避免等待发布后读到旧事务快照。 */
     @Transactional(propagation=Propagation.MANDATORY)
     public Sku published(long tenant,long sku) {
-        Checks.positive(tenant); Checks.positive(sku);
-        var products=mapper.findProductIds(tenant,sku);
-        if(products.isEmpty()) throw new TradeException("NOT_FOUND","SKU不存在或不可售");
-        var revisions=mapper.lockPublishedRevision(tenant,products.getFirst());
-        if(revisions.isEmpty()) throw new TradeException("NOT_FOUND","SKU不存在或不可售");
-        return mapper.lockPublishedSku(tenant,sku,revisions.getFirst())
-            .stream().findFirst().orElseThrow(()->new TradeException("NOT_FOUND","SKU发布版本不存在"));
+        return publishedBatch(tenant, List.of(sku)).get(sku);
     }
+
+    /** 交易入口最多五十项。先按商品去重锁定，再按规格取当前快照，缺一项即拒绝整批。 */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public Map<Long, Sku> publishedBatch(long tenant, Collection<Long> requested) {
+        Checks.positive(tenant);
+        if (requested == null || requested.isEmpty() || requested.size() > 50)
+            throw new TradeException("INVALID_ARGUMENT", "报价必须包含1至50个不同SKU");
+        for (Long id : requested) {
+            if (id == null) throw new TradeException("INVALID_ARGUMENT", "SKU或购买数量无效");
+            Checks.positive(id);
+        }
+        var ids = requested.stream().distinct().sorted().toList();
+        if (ids.size() != requested.size())
+            throw new TradeException("INVALID_ARGUMENT", "报价不允许重复SKU");
+        var owners = mapper.findProductIds(tenant, ids);
+        if (owners.size() != ids.size()) throw unavailable();
+        var products = owners.stream().distinct().sorted().toList();
+        if (!mapper.lockPublishedProducts(tenant, products).equals(products)) throw unavailable();
+
+        var rows = mapper.lockPublishedSkus(tenant, ids);
+        if (rows.size() != ids.size()) throw new TradeException("NOT_FOUND", "SKU发布版本不存在");
+        var result = new HashMap<Long, Sku>();
+        for (int i = 0; i < ids.size(); i++) {
+            var sku = rows.get(i);
+            if (!sku.skuId().equals(ids.get(i).toString())) throw unavailable();
+            result.put(ids.get(i), sku);
+        }
+        return Map.copyOf(result);
+    }
+
+    private TradeException unavailable() {
+        return new TradeException("NOT_FOUND", "SKU不存在或不可售");
+    }
+
     private void advanceDraft(long tenant,long product,long expected) {
         Checks.positive(product);
         if(expected<0) throw new TradeException("INVALID_ARGUMENT","版本不能为负");

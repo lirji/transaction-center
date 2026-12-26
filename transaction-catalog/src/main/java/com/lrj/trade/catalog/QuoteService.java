@@ -38,8 +38,9 @@ public class QuoteService implements QuotePort {
             List<QuoteItem> priced=new ArrayList<>();
             String currency=null;
             long total=0;
+            var published = skus.publishedBatch(actor.tenantId(), items.keySet());
             for(var item:items.entrySet()) {
-                Sku sku=skus.published(actor.tenantId(),item.getKey());
+                Sku sku = published.get(item.getKey());
                 if(currency!=null && !currency.equals(sku.currency()))
                     throw new TradeException("INVALID_ARGUMENT","同一报价不能混合币种");
                 currency=sku.currency();
@@ -77,7 +78,8 @@ public class QuoteService implements QuotePort {
         Quote quote=load(actor.tenantId(),member,quoteId);
         if (CheckoutPrice.POLICY.equals(quote.pricingPolicy()))
             throw new TradeException("CHECKOUT_PILOT_SOURCE_CONFLICT", "试点报价只能通过原结算入口创建订单");
-        for(QuoteItem item:quote.items()) skus.published(actor.tenantId(),Long.parseLong(item.skuId()));
+        // 当前发布信息只裁决可售性，订单金额继续采用原报价。
+        skus.publishedBatch(actor.tenantId(), quote.items().stream().map(item -> Long.parseLong(item.skuId())).toList());
         if(!clock.instant().isBefore(quote.expiresAt()))
             throw new TradeException("QUOTE_EXPIRED","报价已过期，请重新获取报价");
         return quote;
@@ -91,8 +93,12 @@ public class QuoteService implements QuotePort {
         long member = members.requireActive(actor);
         List<QuoteItem> items = new ArrayList<>();
         long payable = 0;
-        for (var line : price.lines().stream().sorted(Comparator.comparingLong(CheckoutPrice.Line::skuId)).toList()) {
-            var sku = skus.published(tenant, line.skuId());
+        var sorted = price.lines().stream().sorted(Comparator.comparingLong(CheckoutPrice.Line::skuId)).toList();
+        if (sorted.isEmpty())
+            throw new TradeException("CHECKOUT_PILOT_SOURCE_CONFLICT", "试点报价已失效或应付校验失败");
+        var published = skus.publishedBatch(tenant, sorted.stream().map(CheckoutPrice.Line::skuId).toList());
+        for (var line : sorted) {
+            var sku = published.get(line.skuId());
             if (line.skuRevision() != sku.revision() || !price.currency().equals(sku.currency()) || line.unitPrice() != sku.unitPrice())
                 throw new TradeException("CHECKOUT_PILOT_SOURCE_CONFLICT", "原生商品规格版本或价格已变化，请重新报价");
             items.add(new QuoteItem(sku.skuId(), sku.revision(), sku.title(), sku.specification(), sku.stockType(),
@@ -100,7 +106,7 @@ public class QuoteService implements QuotePort {
             payable = Math.addExact(payable, line.payableAmount());
         }
         var created = clock.instant().truncatedTo(ChronoUnit.MILLIS);
-        if (items.isEmpty() || payable <= 0 || payable != price.payableAmount() || !created.isBefore(price.expiresAt()))
+        if (payable <= 0 || payable != price.payableAmount() || !created.isBefore(price.expiresAt()))
             throw new TradeException("CHECKOUT_PILOT_SOURCE_CONFLICT", "试点报价已失效或应付校验失败");
         String number=insertQuote(tenant, member, payable, price.currency(), CheckoutPrice.POLICY, created, price.expiresAt());
         long quote = mapper.lastInsertedQuoteId(tenant);

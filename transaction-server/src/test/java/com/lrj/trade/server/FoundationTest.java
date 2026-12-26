@@ -5674,6 +5674,54 @@ class FoundationTest {
 
     @Autowired StatementProbe probe;
 
+    @Test void publishedBatchUsesEachCurrentProductEvenWithAnOlderTransactionSnapshot() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long product = Long.parseLong(catalog.list(tenant, 0, 10, true).getFirst().productId());
+        long other = publishedSku(actor, "other", 120, "CNY");
+        var read = new TransactionTemplate(transactions);
+        read.setIsolationLevel(org.springframework.transaction.TransactionDefinition.ISOLATION_REPEATABLE_READ);
+        var writer = new TransactionTemplate(transactions);
+        writer.setPropagationBehavior(org.springframework.transaction.TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        read.executeWithoutResult(status -> {
+            // 先建立旧快照，另一个连接提交新版本，再验证批量读取走当前读。
+            assertEquals(1, count("SELECT published_revision FROM tc_product WHERE tenant_id=? AND id=?", tenant, product));
+            writer.executeWithoutResult(inner -> {
+                catalog.unpublish(actor, "off", product, 1);
+                catalog.edit(actor, "edit", product, 2, "新价格", 300, "CNY");
+                catalog.publish(actor, "on", product, 3);
+            });
+            var batch = probe.measure(() -> skus.publishedBatch(tenant, List.of(other, f.sku())));
+            assertEquals(3, batch.statements());
+            assertEquals(4, batch.value().get(f.sku()).revision());
+            assertEquals(300, batch.value().get(f.sku()).unitPrice());
+            assertEquals(1, batch.value().get(other).revision());
+            assertEquals(120, batch.value().get(other).unitPrice());
+        });
+    }
+
+    @Test void batchRejectsForeignOrUnpublishedSkuAndSupportsSharedProduct() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long product = Long.parseLong(catalog.list(tenant, 0, 10, true).getFirst().productId());
+        catalog.unpublish(actor, "off", product, 1);
+        var other = publishedSku(actor, "other", 200, "CNY");
+        var one = new QuoteSelection(Long.toString(f.sku()), 1L);
+        var two = new QuoteSelection(Long.toString(other), 1L);
+        assertCode("NOT_FOUND", () -> quotes.create(actor, "off-quote", List.of(two, one)));
+        var foreign = fixture(1);
+        assertCode("NOT_FOUND", () -> quotes.create(actor, "foreign", List.of(two,
+            new QuoteSelection(Long.toString(foreign.sku()), 1L))));
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_quote WHERE tenant_id=?", tenant));
+        var second = skus.add(actor, "add", product, 2, "second", 250, "CNY", "SERVICE", Map.of());
+        catalog.publish(actor, "on", product, 3);
+        var quote = quotes.create(actor, "shared", List.of(new QuoteSelection(second, 1L), one, two));
+        assertEquals(550, quote.payableAmount());
+        assertEquals(3, quote.items().size());
+    }
+
     @Test void skuStatementBudget() {
         var f = orderFixture(10);
         var selections = new ArrayList<QuoteSelection>();
