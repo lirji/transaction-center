@@ -1,5 +1,6 @@
 # 交易中心文档导航
 
+[交易中心性能与架构改造](TRADE_OPTIMIZATION.md)
 [P4 商城支付归属、资金回执与逐行退款冲正](CHECKOUT_PILOT.md#p4-支付归属与退款冲正)
 
 [P3 风控网关、跨任务出站许可与健康准入](PAYMENT_RISK_WORKER.md)
