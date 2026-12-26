@@ -42,6 +42,8 @@ CASES = {
         'worker': [(FOUNDATION, 'workerWindowMeasuresSparseQueuesAndFindsDueWorkPastHotBoundary'),
                    (FOUNDATION, 'tenantDiscoveryIsInternalBoundedIndexedAndCannotJoinOuterTransaction'),
                    (FOUNDATION, 'runtimeRotatesRealDatabaseLeasesAndCommitsEachTypeWithoutProcessingOtherTests'),
+                   (SERVER + 'WorkerRuntimeTest', 'emptyTailAfterFailureCannotMarkBlockedSlotHealthy'),
+                   (SERVER + 'WorkerRuntimeTest', 'probeRequiresEverySlotAndSurvivesIdleTenantDiscovery'),
                    (SERVER + 'WorkerRuntimeTest', 'slotsShareOneWindowAndRestartDropsUnconsumedHints')],
         'contracts': [(SERVER + 'MapperContractTest', 'xmlStatementsAndTypedMethodsMatchExactly'),
                       (SERVER + 'OpenApiTest', 'everyControllerEndpointHasExactlyOneDocumentedOperation')],

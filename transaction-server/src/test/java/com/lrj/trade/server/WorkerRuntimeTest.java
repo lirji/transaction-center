@@ -293,6 +293,31 @@ class WorkerRuntimeTest {
         }
     }
 
+    @Test void emptyTailAfterFailureCannotMarkBlockedSlotHealthy() throws Exception {
+        var type=JobType.PAYMENT_RECOVER;
+        var attempts=new AtomicInteger();
+        var blocked=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var map=batches();
+        map.put(type,(tenant,owner)->{
+            if (attempts.getAndIncrement()==0) throw new IllegalStateException("首次处理失败");
+            blocked.countDown();
+            try { release.await(5,TimeUnit.SECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            return 1;
+        });
+        // 唯一线程首次失败后必然先遇到空尾页，第二次进入处理器前不能获得成功心跳。
+        try (var runtime=new WorkerRuntime(discovery(1),map,settings())) {
+            runtime.start();
+            try {
+                assertTrue(blocked.await(5,TimeUnit.SECONDS));
+                assertEquals(0,runtime.statistics(type).polls());
+                assertFalse(runtime.healthy(type));
+            } finally { release.countDown(); }
+            await(()->runtime.healthy(type));
+        }
+    }
+
     @Test void slotsShareOneWindowAndRestartDropsUnconsumedHints() throws Exception {
         var source=discovery(0);
         var type=JobType.PAYMENT_CALLBACK;

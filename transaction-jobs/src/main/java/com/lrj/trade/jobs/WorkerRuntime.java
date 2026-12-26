@@ -242,27 +242,33 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
             handledAtLastWrap = handled.sum();
         }
 
+        private void discover() {
+            discoveries.increment();
+            candidates.addAll(discovery.window(type, cursor));
+        }
+
         private synchronized Visit next() {
-            // 同一通道的槽位只共享发现提示，不预领任务，不跨业务调用持有发现锁或数据库连接。
+            // 共享页只保存到期提示，不预领任务，处理器不持发现锁或发现连接。
+            if (candidates.isEmpty()) discover();
+            boolean idle = false;
             if (candidates.isEmpty()) {
-                discoveries.increment();
-                candidates.addAll(discovery.window(type, cursor));
-                if (candidates.isEmpty()) {
-                    long completed = handled.sum();
-                    boolean idle = completed == handledAtLastWrap;
-                    handledAtLastWrap = completed;
+                long completed = handled.sum();
+                idle = completed == handledAtLastWrap;
+                handledAtLastWrap = completed;
+                // 游标到尾不等于整个通道空闲。必须在同一轮询中回到队首，防止仅凭空尾页刷新槽位心跳。
+                if (cursor != 0 && running) {
                     cursor = 0;
-                    // 休眠前不预读下一页，避免在唤醒后使用休眠前的到期提示。
-                    return new Visit(OptionalLong.empty(), idle);
+                    discover();
                 }
+                if (candidates.isEmpty()) return new Visit(OptionalLong.empty(), idle);
             }
             var candidate = candidates.removeFirst();
             cursor = candidate.tenant();
             if (!candidate.due()) {
                 deferred.increment();
-                return new Visit(OptionalLong.empty(), false);
+                return new Visit(OptionalLong.empty(), idle);
             }
-            return new Visit(OptionalLong.of(cursor), false);
+            return new Visit(OptionalLong.of(cursor), idle);
         }
     }
 }
