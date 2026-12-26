@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { RefreshCw, FilterX } from 'lucide-react'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { Button, EmptyState, StateBanner } from '../../components/ui'
 import { TableQueryContext } from './tableQuery'
@@ -36,34 +37,45 @@ export function QueryError({ query }: { query: QueryView<unknown> }) {
   )
 }
 
-export function QueryGate<T>({ query, emptyTitle, emptyDetail, children }: {
+function EmptyActions({ query, reset }: { query: QueryView<unknown>; reset?: () => void }) {
+  return <div className="empty-actions">
+    {reset && <Button onClick={reset}><FilterX size={15} aria-hidden="true" />重置条件</Button>}
+    <Button tone="ghost" loading={query.isFetching} onClick={() => void query.refetch()}>
+      {!query.isFetching && <RefreshCw size={14} aria-hidden="true" />}重新查询
+    </Button>
+  </div>
+}
+
+export function QueryGate<T>({ query, emptyTitle, emptyDetail, onResetFilters, children }: {
   query: QueryView<T>
   emptyTitle: string
   emptyDetail: string
+  onResetFilters?: () => void
   children: (data: T) => ReactNode
 }) {
   if (query.isLoading) return <QuerySkeleton />
   if (query.isError) return <QueryError query={query} />
   const data = query.data
   if (data === undefined || (Array.isArray(data) && data.length === 0)) {
-    return <EmptyState title={emptyTitle} detail={emptyDetail} action={<Button tone="ghost" loading={query.isFetching} onClick={() => void query.refetch()}>重新查询</Button>} />
+    return <EmptyState title={emptyTitle} detail={emptyDetail} action={<EmptyActions query={query} reset={onResetFilters} />} />
   }
   return <TableQueryContext.Provider value={{ refreshing: query.isFetching, refresh: () => void query.refetch() }}>
     {children(data)}
   </TableQueryContext.Provider>
 }
 
-export function PageQueryGate<T extends { items: unknown[] }>({ query, emptyTitle, emptyDetail, children }: {
+export function PageQueryGate<T extends { items: unknown[] }>({ query, emptyTitle, emptyDetail, onResetFilters, children }: {
   query: QueryView<T>
   emptyTitle: string
   emptyDetail: string
+  onResetFilters?: () => void
   children: (data: T) => ReactNode
 }) {
   if (query.isLoading) return <QuerySkeleton />
   if (query.isError) return <QueryError query={query} />
   const data = query.data
   if (!data || data.items.length === 0) {
-    return <EmptyState title={emptyTitle} detail={emptyDetail} action={<Button tone="ghost" loading={query.isFetching} onClick={() => void query.refetch()}>重新查询</Button>} />
+    return <EmptyState title={emptyTitle} detail={emptyDetail} action={<EmptyActions query={query} reset={onResetFilters} />} />
   }
   return <TableQueryContext.Provider value={{ refreshing: query.isFetching, refresh: () => void query.refetch() }}>
     {children(data)}

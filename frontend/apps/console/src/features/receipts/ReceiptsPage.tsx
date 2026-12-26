@@ -158,6 +158,17 @@ export function ReceiptsPage() {
     apply({})
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['实收单号', 'receiptNo', () => setReceiptNo('')],
+    ['支付单号', 'paymentNo', () => setPaymentNo('')],
+    ['订单号', 'orderNo', () => setOrderNo('')],
+    ['渠道', 'channelCode', () => setChannelCode('')],
+    ['实收分类', 'disposition', () => setDisposition(''), (value) => dispositionLabels[value as keyof typeof dispositionLabels] ?? value],
+    ['异常范围', 'abnormalOnly', () => setAbnormalOnly(false), () => '仅异常'],
+    ['登记时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
+    ['确认时间', ['confirmedFrom', 'confirmedTo'], () => { setBusinessFrom(''); setBusinessTo('') }],
+  ])
+
   return (
     <div className="workspace queue-workspace">
       <PageHeader
@@ -179,16 +190,7 @@ export function ReceiptsPage() {
             <Button aria-pressed={!filters.abnormalOnly && !filters.disposition} onClick={() => applyPreset(false)}>全部实收</Button>
             <Button aria-pressed={Boolean(filters.abnormalOnly && !filters.disposition)} onClick={() => applyPreset(true)}>异常实收</Button>
           </div>
-          <FilterBar applied={appliedFilters(params, remove, [
-            ['实收单号', 'receiptNo', () => setReceiptNo('')],
-            ['支付单号', 'paymentNo', () => setPaymentNo('')],
-            ['订单号', 'orderNo', () => setOrderNo('')],
-            ['渠道', 'channelCode', () => setChannelCode('')],
-            ['实收分类', 'disposition', () => setDisposition(''), (value) => dispositionLabels[value as keyof typeof dispositionLabels] ?? value],
-            ['异常范围', 'abnormalOnly', () => setAbnormalOnly(false), () => '仅异常'],
-            ['登记时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
-            ['确认时间', ['confirmedFrom', 'confirmedTo'], () => { setBusinessFrom(''); setBusinessTo('') }],
-          ])}
+          <FilterBar applied={activeFilters}
             onSubmit={submit} onReset={resetFilters} invalid={incompleteWindow || (Boolean(formError) && !conflict)}
             activeAdvanced={[filters.paymentNo, filters.channelCode, filters.createdFrom || filters.createdTo, filters.confirmedFrom || filters.confirmedTo].filter(Boolean).length}
             advanced={<>
@@ -212,7 +214,7 @@ export function ReceiptsPage() {
           <p className="invalid-filter" role="alert">当前筛选无效，请检查或清空筛选条件。</p>
         ) : (
           <>
-            <PageQueryGate query={query} emptyTitle="没有收款" emptyDetail="当前筛选没有实收记录。">
+            <PageQueryGate query={query} onResetFilters={activeFilters.length ? resetFilters : undefined} emptyTitle="没有收款" emptyDetail="当前筛选没有实收记录。">
               {(page) => <ReceiptRows rows={page.items} />}
             </PageQueryGate>
             <NumberedPagePager numbered={query.numbered} onNumber={setPage} scope={['receipts', filters]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}

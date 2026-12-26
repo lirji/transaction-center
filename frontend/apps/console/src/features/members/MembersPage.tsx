@@ -75,6 +75,12 @@ export function MembersPage() {
     apply({})
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['会员 ID', 'memberId', () => setMemberFilter('')],
+    ['会员状态', 'status', () => setStatusFilter(''), (value) => MEMBER_STATUS_LABELS[value] ?? value],
+    ['注册时间', ['registeredFrom', 'registeredTo'], () => { setRegisteredFrom(''); setRegisteredTo('') }],
+  ])
+
   return (
     <div className="workspace queue-workspace">
       <PageHeader
@@ -85,11 +91,7 @@ export function MembersPage() {
       <Panel className="table-panel queue-results">
         <div className="queue-heading"><h2 className="table-title">会员列表</h2><p>按会员状态及注册时间核对账户。</p></div>
         <div className="queue-filter">
-          <FilterBar applied={appliedFilters(params, remove, [
-              ['会员 ID', 'memberId', () => setMemberFilter('')],
-              ['会员状态', 'status', () => setStatusFilter(''), (value) => MEMBER_STATUS_LABELS[value] ?? value],
-              ['注册时间', ['registeredFrom', 'registeredTo'], () => { setRegisteredFrom(''); setRegisteredTo('') }],
-            ])}
+          <FilterBar applied={activeFilters}
               onReset={clearFilters} invalid={Boolean(filterError)} activeAdvanced={params.has('registeredFrom') || params.has('registeredTo') ? 1 : 0}
             advanced={<TimeRangeFields labelPrefix="注册" from={registeredFrom} to={registeredTo} onFrom={setRegisteredFrom} onTo={setRegisteredTo} />} onSubmit={() => {
             setFilterError('')
@@ -111,7 +113,7 @@ export function MembersPage() {
           </FilterBar>
           {filterError ? <StateBanner tone="warn" title="筛选条件无效" detail={filterError} /> : null}
         </div>
-        <QueryGate query={query} emptyTitle="没有会员" emptyDetail="当前条件没有匹配的会员。">
+        <QueryGate query={query} onResetFilters={activeFilters.length ? clearFilters : undefined} emptyTitle="没有会员" emptyDetail="当前条件没有匹配的会员。">
           {(rows) => (
             <>
               <DataTable label="会员列表" className="trade-list-table pin-key">

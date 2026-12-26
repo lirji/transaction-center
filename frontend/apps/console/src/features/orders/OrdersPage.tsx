@@ -191,6 +191,17 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
     apply({})
   }
 
+  const activeFilters = appliedFilters(params, remove, [
+    ['订单号', 'orderNo', () => setOrderNo('')],
+    ['会员 ID', 'memberId', () => setMemberId('')],
+    ['订单状态', 'status', () => setStatus(''), (value) => orderLabels[value as keyof typeof orderLabels] ?? value],
+    ['资金状态', 'financialStatus', () => setFinancialStatus(''), (value) => financialLabels[value as keyof typeof financialLabels] ?? value],
+    ['币种', 'currency', () => setCurrency('')],
+    ['仓库 ID', 'warehouseId', () => setWarehouseId('')],
+    ['排序', 'sort', () => setSort('ID_ASC'), (value) => sortOptions[value as keyof typeof sortOptions] ?? value],
+    ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
+  ])
+
   const queryPanel = (
     <Panel className="orders-query">
       {layout === 'operations'
@@ -205,16 +216,7 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
             <Button key={value} aria-pressed={filters.status === value} onClick={() => applyStatus(value)}>{orderLabels[value]}</Button>
           ))}
         </div>}
-      <FilterBar applied={appliedFilters(params, remove, [
-        ['订单号', 'orderNo', () => setOrderNo('')],
-        ['会员 ID', 'memberId', () => setMemberId('')],
-        ['订单状态', 'status', () => setStatus(''), (value) => orderLabels[value as keyof typeof orderLabels] ?? value],
-        ['资金状态', 'financialStatus', () => setFinancialStatus(''), (value) => financialLabels[value as keyof typeof financialLabels] ?? value],
-        ['币种', 'currency', () => setCurrency('')],
-        ['仓库 ID', 'warehouseId', () => setWarehouseId('')],
-        ['排序', 'sort', () => setSort('ID_ASC'), (value) => sortOptions[value as keyof typeof sortOptions] ?? value],
-        ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
-      ])}
+      <FilterBar applied={activeFilters}
         onSubmit={submit} onReset={reset} invalid={Boolean(formError) || incompleteWindow || Boolean(memberUrlError)}
         activeAdvanced={[filters.financialStatus, filters.currency, filters.warehouseId, filters.sort, filters.createdFrom || filters.createdTo].filter(Boolean).length}
         advanced={<>
@@ -243,7 +245,7 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
         <p className="invalid-filter" role="alert">当前筛选无效，未向服务器发送请求。</p>
       ) : (
         <>
-          <PageQueryGate query={query} emptyTitle="当前筛选无订单" emptyDetail="可以调整查询条件或清空筛选后重试。">
+          <PageQueryGate query={query} onResetFilters={activeFilters.length ? reset : undefined} emptyTitle="当前筛选无订单" emptyDetail="可以调整查询条件或清空筛选后重试。">
             {(page) => <OrderRows rows={page.items} recent={filters.sort === 'CREATED_DESC'} onSort={toggleSort}
               orderBase={orderBase} selected={selectedOrder?.orderNo} onPreview={layout === 'operations'
                 ? (number) => setPreviewOrderNo(previewOrderNo === number ? undefined : number) : undefined} />}
