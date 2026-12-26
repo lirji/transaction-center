@@ -156,4 +156,9 @@
     UPDATE tc_product SET image_url=#{imageUrl,jdbcType=VARCHAR},version=version+1
     WHERE tenant_id=#{tenant} AND id=#{product} AND version=#{version}
   </update>
+  <select id="countPublishedSkus" resultType="int" useCache="false">
+    SELECT COUNT(*) FROM tc_sku s JOIN tc_product p ON p.tenant_id=s.tenant_id AND p.id=s.product_id
+    WHERE s.tenant_id=#{tenant} AND p.status='PUBLISHED' AND s.id IN
+    <foreach collection="skus" item="sku" open="(" separator="," close=")">#{sku}</foreach>
+  </select>
 </mapper>

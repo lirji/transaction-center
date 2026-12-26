@@ -53,4 +53,7 @@ public interface CatalogMapper {
     /** 更新运营展示元数据，已冻结报价和 SKU 版本保持各自原有事实。 */
     int setImage(@Param("tenant") long tenant, @Param("product") long product, @Param("version") long version,
             @Param("imageUrl") String imageUrl);
+
+    /** 规格编号在租户内唯一，缺失、重复或未发布都会导致数量不匹配。 */
+    int countPublishedSkus(@Param("tenant") long tenant, @Param("skus") List<Long> skus);
 }

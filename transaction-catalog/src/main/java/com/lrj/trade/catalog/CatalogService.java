@@ -117,6 +117,16 @@ public class CatalogService implements CatalogPort {
         Integer count=mapper.countEligibleSku(tenant,sku,published);
         if(count==null || count!=1) throw new TradeException("NOT_FOUND","SKU不存在或不可售");
     }
+
+    /** 库存预占前再次按租户核对整批可售性。商品锁由上游报价校验按商品编号获取。 */
+    @Override
+    public void requirePublishedSkus(long tenant, List<Long> skus) {
+        if (skus.isEmpty() || skus.size() > 50)
+            throw new TradeException("INVALID_ARGUMENT", "订单预占规格数量无效");
+        if (mapper.countPublishedSkus(tenant, skus) != skus.size())
+            throw new TradeException("NOT_FOUND", "SKU不存在或不可售");
+    }
+
     private void validatePrice(long price,String currency) {
         if(price<0 || price>9007199254740991L || currency==null || !currency.matches("[A-Z]{3}"))
             throw new TradeException("INVALID_ARGUMENT","金额或币种不合法");

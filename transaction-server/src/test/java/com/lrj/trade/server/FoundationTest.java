@@ -5818,10 +5818,10 @@ class FoundationTest {
                 Long.parseLong(quoted.value().quoteId()), f.warehouse(), shipping()));
             System.out.printf("SKU_BUDGET n=%d quote=%d order=%d%n", size, quoted.statements(), placed.statements());
             assertTrue(quoted.statements() > 0 && placed.statements() > 0);
-            // 沿用同口径 27f199f 基线。单行不变，多行流水、快照、事件和入队各一条。
+            // 沿用同口径 27f199f 基线。单行不变，多行可售校验、流水、快照、事件和入队各一条。
             assertTrue(quoted.statements() <= 14, "报价查询不应随 SKU 数线性增长");
             int baseline = Map.of(1, 36, 5, 63, 10, 98, 50, 378).get(size);
-            int budget = size == 1 ? baseline : baseline - 5 * size + 4;
+            int budget = size == 1 ? baseline : baseline - 6 * size + 5;
             assertTrue(placed.statements() <= budget, "订单 SQL 超出预算 " + budget);
             assertEquals(size, placed.value().items().size());
             assertEquals(100L * size, placed.value().payableAmount());
@@ -5839,6 +5839,27 @@ class FoundationTest {
         assertEquals(List.of(200L,600L),order.items().stream().map(line->line.payableAmount()).toList());
         assertEquals(List.of(2L,3L),order.items().stream().map(line->line.quantity()).toList());
         assertEquals(2,count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=? AND status='RESERVED'",f.actor().tenantId()));
+    }
+
+    @Test void batchChecksEverySkuBeforeAnyDeduction() {
+        var f = orderFixture(10);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        long other = publishedSku(actor, "batch-unpublish", 100, "CNY");
+        long foreign = fixture(5).sku();
+        var valid = List.of(f.sku(), other);
+        catalog.requirePublishedSkus(tenant, valid);
+        assertCode("NOT_FOUND", () -> catalog.requirePublishedSkus(tenant, List.of(f.sku(), foreign)));
+        assertCode("NOT_FOUND", () -> catalog.requirePublishedSkus(tenant, List.of(f.sku(), f.sku())));
+        var product = catalog.list(tenant, 0, 20, true).stream()
+            .filter(p -> Long.parseLong(p.skuId()) == other).findFirst().orElseThrow();
+        catalog.unpublish(actor, "offline", Long.parseLong(product.productId()), product.version());
+        var lines = List.of(new com.lrj.trade.inventory.InventoryTradingPort.Allocation("available", f.sku(), 1),
+            new com.lrj.trade.inventory.InventoryTradingPort.Allocation("offline", other, 1));
+        assertCode("NOT_FOUND", () -> new TransactionTemplate(transactions)
+            .executeWithoutResult(tx -> inventory.reserveForOrder(actor, f.warehouse(), lines)));
+        assertEquals(10, balance(f).available());
+        assertEquals(0, count("SELECT COUNT(*) FROM tc_inventory_reservation WHERE tenant_id=?", tenant));
     }
 
     @Test void batchPublicationFailureRollsBackEveryFactAndAllowsRetry() {

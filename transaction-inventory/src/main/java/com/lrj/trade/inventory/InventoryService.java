@@ -92,6 +92,7 @@ public class InventoryService implements InventoryTradingPort {
         validateReservation(warehouse, sku, quantity);
         return commands.run(actor,"inventory.reserve",reservationKey,Checks.hash(warehouse,sku,quantity),()->{
             admission.acquire(actor.tenantId(), warehouse, sku);
+            catalog.requireSku(actor.tenantId(), sku, true);
             deductAvailable(actor.tenantId(), warehouse, sku, quantity);
             mapper.insertReservation(actor.tenantId(),reservationKey,warehouse,sku,quantity);
             ledger(actor,warehouse,sku,"RESERVE",-quantity,quantity,0,0,reservationKey);
@@ -118,6 +119,7 @@ public class InventoryService implements InventoryTradingPort {
         long tenant = actor.tenantId();
         commands.runNewBatch(actor, "inventory.reserve", pending, () -> {
             for (var line : lines) admission.acquire(tenant, warehouse, line.sku());
+            catalog.requirePublishedSkus(tenant, lines.stream().map(Allocation::sku).toList());
             for (var line : lines) deductAvailable(tenant, warehouse, line.sku(), line.quantity());
             if (mapper.insertReservations(tenant, warehouse, lines) != lines.size())
                 throw new TradeException("STATE_CONFLICT", "预占记录写入不完整");
@@ -150,7 +152,6 @@ public class InventoryService implements InventoryTradingPort {
     }
 
     private void deductAvailable(long tenant, long warehouse, long sku, long quantity) {
-        catalog.requireSku(tenant, sku, true);
         if (mapper.reserveBalance(quantity, quantity, tenant, warehouse, sku, quantity) != 1)
             throw new TradeException("INSUFFICIENT_STOCK", "可售库存不足");
     }
