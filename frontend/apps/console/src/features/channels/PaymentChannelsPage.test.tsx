@@ -27,7 +27,7 @@ describe('PaymentChannelsPage', () => {
     await userEvent.type(screen.getByLabelText('回跳配置编号'), 'ret-1')
     await userEvent.type(screen.getByLabelText('回跳 HTTPS 地址'), 'https://pay.example/return')
     await userEvent.click(screen.getByRole('button', { name: '登记' }))
-    expect(await screen.findByText(/channelCode 须为/)).toBeInTheDocument()
+    expect(await screen.findByText(/渠道编码须为/)).toBeInTheDocument()
     expect(fetchMock.mock.calls.some((call) => (call[1] as RequestInit | undefined)?.method === 'POST')).toBe(false)
   })
 

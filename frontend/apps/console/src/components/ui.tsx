@@ -4,14 +4,14 @@ import { ColumnNavigation } from './ColumnNavigation'
 import type { ComponentPropsWithoutRef } from 'react'
 import { cloneElement, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactElement, type ReactNode, type TableHTMLAttributes } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Columns3, Copy, Expand, Info, LoaderCircle, RefreshCw, X } from 'lucide-react'
+import { Rows3, PanelsTopLeft, Archive, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Columns3, Copy, Expand, Info, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { rememberListScroll, restoreListScroll } from '../shared/ui/listScroll'
 import { TableQueryContext } from '../shared/ui/tableQuery'
 import { Select } from './Select'
 import { pageSizes } from '../shared/ui/usePageSize'
 import { FloatingPanel } from './FloatingPanel'
-import { applyHiddenColumns, tableColumns } from './tableColumns'
+import { applyHiddenColumns, canReadRecords, renderRecords, tableColumns } from './tableColumns'
 import { useAuth } from '../shared/auth/useAuth'
 import { nextCursor } from '../shared/api/keys'
 import { formatBeijingTime } from '../shared/ui/display'
@@ -98,7 +98,7 @@ export function Modal({ title, description, children, onClose, pending, variant 
   )
 }
 
-type TablePreferences = { hidden: string[]; compact: boolean }
+type TablePreferences = { records?: boolean; hidden: string[]; compact: boolean }
 
 function readTablePreference(key: string): TablePreferences {
   try {
@@ -134,6 +134,8 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   const available = columns.filter(({ index, label: name }) => index > 0 && name && name !== '操作')
   const hidden = new Set(available.filter(({ key }) => preferences.hidden.includes(key)).map(({ index }) => index))
   const matches = available.filter(column => column.label.toLowerCase().includes(columnSearch.trim().toLowerCase()))
+  const readable = tools && canReadRecords(children, columns)
+  const records = readable && preferences.records === true && !expanded
   const fixedAction = columns.at(-1)?.label === '操作'
 
   useLayoutEffect(() => {
@@ -141,7 +143,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
     try { left = Number(sessionStorage.getItem(scrollKey)) || 0 } catch { /* 允许使用不保存滚动位置的浏览器 */ }
     if (scroller.current) scroller.current.scrollLeft = left
     scroll.current = left
-  }, [scrollKey, expanded])
+  }, [scrollKey, expanded, records])
 
   useLayoutEffect(() => {
     // 等表格挂载后再恢复文档滚动，避免加载占位高度把目标位置截断。
@@ -165,12 +167,13 @@ export function DataTable({ label, className = '', children, tools = true, onRef
         scroll.current = left
         try { sessionStorage.setItem(scrollKey, String(left)) } catch { /* 存储关闭时使用正常滚动 */ }
       }}>
+      {records ? renderRecords({ columns, hidden, children }) :
       <table className={`data-table ${className} ${preferences.compact && tools ? 'data-table-compact' : ''} ${fixedAction ? 'pin-actions' : ''}`}
         {...props} style={hidden.size ? { ...props.style, minWidth: Math.max(460, (columns.length - hidden.size) * 105) } : props.style}>
         {applyHiddenColumns(children, hidden)}
-      </table>
+      </table>}
     </div>
-    <ColumnNavigation target={scroller} label={label} />
+    {!records && <ColumnNavigation target={scroller} label={label} />}
     </>
   )
 
@@ -178,6 +181,9 @@ export function DataTable({ label, className = '', children, tools = true, onRef
     <div className="table-view">
       {tools && (
         <div className="table-tools" role="group" aria-label={`${label}工具`}>
+          {readable && <Button tone="ghost" className="view-toggle" onClick={() => save({ ...preferences, records: !records })}>
+            {records ? <><Rows3 size={15} aria-hidden="true" />表格视图</> : <><PanelsTopLeft size={15} aria-hidden="true" />逐条核对</>}
+          </Button>}
           {query && <Button tone="ghost" loading={query.refreshing} onClick={query.refresh}><RefreshCw size={14} aria-hidden="true" />刷新</Button>}
           <button ref={options} type="button" className="button ghost" aria-expanded={settings}
             onClick={() => { setColumnSearch(''); setSettings(!settings) }}><Columns3 size={14} aria-hidden="true" />显示设置
@@ -192,11 +198,11 @@ export function DataTable({ label, className = '', children, tools = true, onRef
                 options.current?.focus()
               }
             }}>
-              <label><input data-popup-focus type="checkbox" checked={preferences.compact}
+              <label><input data-popup-focus={!records || undefined} type="checkbox" disabled={records} checked={preferences.compact}
                 onChange={(event) => save({ ...preferences, compact: event.target.checked })} />紧凑行高</label>
               {available.length > 0 && <fieldset>
                 <legend>显示列</legend>
-                {available.length >= 6 && <input className="column-search" type="text" aria-label="查找列名" placeholder="查找列名"
+                {available.length >= 6 && <input data-popup-focus={records || undefined} className="column-search" type="text" aria-label="查找列名" placeholder="查找列名"
                   value={columnSearch} onChange={event => setColumnSearch(event.target.value)} />}
                 {!matches.length && <p role="status">没有匹配的列</p>}
                 {matches.map(({ key, label: name }) => <label key={key}><input type="checkbox" checked={!preferences.hidden.includes(key)}

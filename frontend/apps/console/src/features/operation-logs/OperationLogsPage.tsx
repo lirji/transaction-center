@@ -3,7 +3,7 @@ import { useNumberedList, auditProjection } from '../../shared/ui/useNumberedLis
 import { operationAuditEntrySchema } from '../../shared/api/schemas'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { Badge, Field, PageHeader, Panel, DataTable } from '../../components/ui'
 import { api } from '../../shared/api/client'
 import type { OperationAuditEntry } from '../../shared/api/schemas'
@@ -74,9 +74,10 @@ const actionLabels: Record<string, string> = {
 }
 
 function ResourceReference({ row }: { row: OperationAuditEntry }) {
+  const { search } = useLocation()
   const route = detailRoutes.get(row.resourceType)
   return route && row.resourceId
-    ? <Link to={`${route}/${encodeURIComponent(row.resourceId)}`} className="mono">{row.resourceId}</Link>
+    ? <Link state={{ fromAudit: search }} to={`${route}/${encodeURIComponent(row.resourceId)}`} className="mono">{row.resourceId}</Link>
     : <span className="mono">{dash(row.resourceId)}</span>
 }
 

@@ -1,3 +1,4 @@
+import { operationLabel } from '../../shared/ui/operationLabels'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
@@ -25,8 +26,8 @@ export function JobRows({ rows }: { rows: AdminJobView[] }) {
         {rows.map((row) => (
           <tr key={row.jobId}>
             <td><CopyValue value={row.jobId} name="任务编号"><Link to={`/jobs/${encodeURIComponent(row.jobId)}`} state={listState} className="mono">{row.jobId}</Link></CopyValue></td>
-            <td className="mono">{row.jobType}</td>
-            <td><Badge tone={statusTone(row.status)}>{row.status}</Badge></td>
+            <td className="mono">{operationLabel(row.jobType)}</td>
+            <td><Badge tone={statusTone(row.status)}>{operationLabel(row.status)}</Badge></td>
             <td>{row.attempts}</td>
             <td>{row.leaseExpired ? '是' : '否'}</td>
             <td className="time-cell">{formatBeijingTime(row.nextRunAt)}</td><td>{row.lastError ?? '—'}</td><td className="time-cell">{formatBeijingTime(row.updatedAt)}</td>
@@ -113,8 +114,8 @@ export function JobsPage() {
           </div>
           <FilterBar applied={appliedFilters(params, remove, [
             ['回调接收号', 'callbackNo', () => setCallbackNo('')],
-            ['任务类型', 'jobType', () => setJobType('')],
-            ['状态', 'status', () => setStatus('')],
+            ['任务类型', 'jobType', () => setJobType(''), operationLabel],
+            ['状态', 'status', () => setStatus(''), operationLabel],
             ['租约过期', 'leaseExpired', () => setLeaseExpired(''), (value) => value === 'true' ? '已过期' : '未过期'],
             ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
           ])}
@@ -131,8 +132,8 @@ export function JobsPage() {
               <TimeRangeFields from={from} to={to} onFrom={setFrom} onTo={setTo} error={formError} />
             </>}>
             <Field label="回调接收号"><input value={callbackNo} onChange={(event) => setCallbackNo(event.target.value)} /></Field>
-            <Field label="任务类型"><EmptySelect value={jobType} onChange={setJobType} options={JOB_TYPES} /></Field>
-            <Field label="状态"><EmptySelect value={status} onChange={setStatus} options={JOB_STATUSES} /></Field>
+            <Field label="任务类型"><EmptySelect value={jobType} onChange={setJobType} options={JOB_TYPES} optionLabel={operationLabel} /></Field>
+            <Field label="状态"><EmptySelect value={status} onChange={setStatus} options={JOB_STATUSES} optionLabel={operationLabel} /></Field>
           </FilterBar>
         </div>
         {incompleteWindow ? (

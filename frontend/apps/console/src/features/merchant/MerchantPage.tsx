@@ -40,7 +40,7 @@ export function MerchantPage() {
         title="逻辑商户"
         description="管理当前租户的商户资料和接单状态，按需冻结或恢复新订单受理。"
       />
-      <MutationBanner error={create.error ?? change.error} success={create.data ? `已创建 resourceId=${create.data.resourceId}` : change.data ? `已变更 resourceId=${change.data.resourceId}` : undefined} />
+      <MutationBanner error={create.error ?? change.error} success={create.data ? `已创建，记录编号 ${create.data.resourceId}` : change.data ? `已变更，记录编号 ${change.data.resourceId}` : undefined} />
       {query.isLoading ? <StateBanner tone="loading" title="正在读取" detail="正在获取当前租户的商户资料。" /> : null}
       {query.isError && !missing ? <StateBanner tone="error" title="无法读取商户" detail={query.error instanceof Error ? query.error.message : '读取失败'} /> : null}
       {query.data ? (

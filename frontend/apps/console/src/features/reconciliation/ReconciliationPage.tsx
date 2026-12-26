@@ -1,3 +1,4 @@
+import { operationLabel } from '../../shared/ui/operationLabels'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { reconciliationCaseSchema, reconciliationOperationSchema } from '../../shared/api/schemas'
@@ -55,7 +56,7 @@ export function ReconciliationPage() {
       />
       <WorkSections sections={[{ id: 'reconciliation-queue', label: '差异队列' }, { id: 'reconciliation-history', label: '查单作业' }]} />
       {!canQuery ? <StateBanner tone="warn" title="当前令牌不能只查单" detail="仍可浏览差异列表。写入需要 trade.reconciliation.query。" /> : null}
-      <MutationBanner error={queryCase.error} success={queryCase.data ? `已排队 operationNo=${queryCase.data.businessNo ?? queryCase.data.operationNo}，状态 QUEUED` : undefined} />
+      <MutationBanner error={queryCase.error} success={queryCase.data ? `查询已排队，操作编号 ${queryCase.data.businessNo ?? queryCase.data.operationNo}` : undefined} />
       <Panel className="table-panel queue-results" id="reconciliation-queue" tabIndex={-1}>
         <div className="queue-heading"><h2 className="table-title">差异队列</h2><p>按差异状态查看待处置记录，或使用编号精确定位。</p></div>
         <div className="queue-filter queue-filter-inline">
@@ -72,9 +73,9 @@ export function ReconciliationPage() {
           </form>
           <Field label="差异状态">
             <Select value={state} onChange={(value) => { setParams({ state: value }, { replace: true }); setAfter(0) }}>
-              <option value="OPEN">OPEN</option>
-              <option value="PROCESSING">PROCESSING</option>
-              <option value="CLOSED">CLOSED</option>
+              <option value="OPEN">{operationLabel('OPEN')}</option>
+              <option value="PROCESSING">{operationLabel('PROCESSING')}</option>
+              <option value="CLOSED">{operationLabel('CLOSED')}</option>
             </Select>
           </Field>
         </div>
@@ -88,7 +89,7 @@ export function ReconciliationPage() {
                     <tr key={row.id}>
                       <td className="mono">{row.businessNo ?? row.caseNo}</td><td>{row.statementDate}</td>
                       <td className="mono">{row.channelId}</td>
-                      <td><Badge>{row.status}</Badge></td>
+                      <td><Badge>{operationLabel(row.status)}</Badge></td>
                       <td><Badge>{row.differenceType}</Badge></td>
                       <td>
                         <Button tone="ghost" aria-haspopup="dialog" disabled={!canQuery} onClick={() => { setSelected(row); setReason(''); setTicketRef('') }}>只查单</Button>
@@ -103,15 +104,17 @@ export function ReconciliationPage() {
         <NumberedCursorPager numbered={cases.numbered} onNumber={setPage} scope={['recon-cases', state, number]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
           rows={cases.isSuccess ? cases.data : undefined} getCursor={(row) => row.id} />
       </Panel>
-      <Panel className="table-panel" id="reconciliation-history" tabIndex={-1}>
+      <Panel className="table-panel queue-results" id="reconciliation-history" tabIndex={-1}>
         <h2 className="table-title">查单作业</h2>
-        <div className="panel-inset">
-          <Select value={opState} onChange={(value) => { setOpState(value as typeof opState); setOpAfter(0) }}>
-            <option value="REVIEW">REVIEW</option>
-            <option value="QUEUED">QUEUED</option>
-            <option value="RUNNING">RUNNING</option>
-            <option value="RESULT_ACCEPTED">RESULT_ACCEPTED</option>
-          </Select>
+        <div className="queue-filter queue-filter-inline">
+          <Field label="作业状态">
+            <Select value={opState} onChange={(value) => { setOpState(value as typeof opState); setOpAfter(0) }}>
+              <option value="REVIEW">{operationLabel('REVIEW')}</option>
+              <option value="QUEUED">{operationLabel('QUEUED')}</option>
+              <option value="RUNNING">{operationLabel('RUNNING')}</option>
+              <option value="RESULT_ACCEPTED">{operationLabel('RESULT_ACCEPTED')}</option>
+            </Select>
+          </Field>
         </div>
         {cases.isFetched ? <QueryGate query={operations} emptyTitle="没有作业" emptyDetail="当前状态下没有查单作业。">
           {(rows) => (
@@ -122,8 +125,8 @@ export function ReconciliationPage() {
                   {rows.map((row) => (
                     <tr key={row.id}>
                       <td className="mono">{row.businessNo ?? row.operationNo}</td><td className="mono">{row.caseNo}</td>
-                      <td>{row.action}</td>
-                      <td><Badge>{row.status}</Badge></td>
+                      <td>{operationLabel(row.action)}</td>
+                      <td><Badge>{operationLabel(row.status)}</Badge></td>
                       <td className="time-cell">{formatBeijingTime(row.acceptedAt)}</td><td>{row.lastCode ?? '—'}</td>
                     </tr>
                   ))}
@@ -136,7 +139,7 @@ export function ReconciliationPage() {
           rows={operations.isSuccess ? operations.data : undefined} getCursor={(row) => row.id} />
       </Panel>
       {selected && (
-        <Modal title="原渠道只查单" description={`caseNo=${selected.caseNo} · version=${selected.version}。202 只表示排队。`} pending={queryCase.isPending} onClose={() => setSelected(undefined)}>
+        <Modal title="原渠道只查单" description={`差异单号 ${selected.caseNo} · 版本 ${selected.version}。202 只表示排队。`} pending={queryCase.isPending} onClose={() => setSelected(undefined)}>
           <form onSubmit={(event) => {
             event.preventDefault()
             queryCase.mutate({
@@ -150,8 +153,8 @@ export function ReconciliationPage() {
             <MutationBanner error={queryCase.error} />
             <Field label="查单动作">
               <Select value={action} onChange={(value) => setAction(value as typeof action)}>
-                <option value="QUERY_PAYMENT">QUERY_PAYMENT</option>
-                <option value="QUERY_REFUND">QUERY_REFUND</option>
+                <option value="QUERY_PAYMENT">{operationLabel('QUERY_PAYMENT')}</option>
+                <option value="QUERY_REFUND">{operationLabel('QUERY_REFUND')}</option>
               </Select>
             </Field>
             <Field label="原因"><textarea value={reason} onChange={(event) => setReason(event.target.value)} required /></Field>

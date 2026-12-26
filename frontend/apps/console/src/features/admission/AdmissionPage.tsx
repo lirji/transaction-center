@@ -23,6 +23,9 @@ export function AdmissionPage() {
       api.updateAdmissionPolicy(payload.version, { orderEnabled: payload.orderEnabled, paymentEnabled: payload.paymentEnabled, reason: payload.reason }),
     onSuccess: async () => {
       setConfirmDisable(false)
+      setOrderEnabled(undefined)
+      setPaymentEnabled(undefined)
+      setReason('')
       await queryClient.invalidateQueries({ queryKey: ['admission'] })
     },
     onError: (error) => void invalidateIfVersionConflict(queryClient, error, ['admission']),
@@ -32,8 +35,13 @@ export function AdmissionPage() {
   const nextPayment = paymentEnabled ?? query.data?.paymentEnabled ?? true
   const disabling = Boolean(query.data && ((query.data.orderEnabled && !nextOrder) || (query.data.paymentEnabled && !nextPayment)))
 
+  const changes = query.data ? [
+    nextOrder !== query.data.orderEnabled && (nextOrder ? '开放新订单' : '暂停新订单'),
+    nextPayment !== query.data.paymentEnabled && (nextPayment ? '开放新支付' : '暂停新支付'),
+  ].filter(Boolean) : []
+
   function payload() {
-    if (!query.data) return undefined
+    if (!query.data || !canWrite || !changes.length) return undefined
     return {
       version: query.data.version,
       orderEnabled: nextOrder,
@@ -60,7 +68,7 @@ export function AdmissionPage() {
         description="查看下单与支付的生效状态，按需调整新增交易受理。"
       />
       {!canWrite ? <StateBanner tone="warn" title="当前令牌不能改策略" detail="仍可读取。保存需要 trade.admission.write。" /> : null}
-      <MutationBanner error={update.error} success={update.data ? `已保存 version=${update.data.version}` : undefined} />
+      <MutationBanner error={update.error} success={update.data ? `已保存 版本 ${update.data.version}` : undefined} />
       <div className="registry-layout">
         <Panel className="record-summary">
           <h2>订单与支付受理</h2>
@@ -76,7 +84,8 @@ export function AdmissionPage() {
           <Panel className="settings-form">
             <h2>调整新增受理</h2>
             <p>暂停后，既有恢复任务仍会继续处理。</p>
-            <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" disabled={!canWrite || update.isPending || !reason.trim()}>保存</Button>}>
+            {changes.length > 0 && <StateBanner tone={disabling ? 'warn' : 'info'} title="保存后生效" detail={changes.join('、')} />}
+            <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" disabled={!canWrite || !changes.length || update.isPending || !reason.trim()}>保存</Button>}>
               <Field label="新订单受理">
                 <Select value={String(orderEnabled ?? query.data.orderEnabled)} onChange={(value) => setOrderEnabled(value === 'true')}>
                   <option value="true">允许新订单</option>

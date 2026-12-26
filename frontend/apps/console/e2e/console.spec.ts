@@ -89,6 +89,51 @@ test.describe('transaction console', () => {
     })
   })
 
+  test('逐条核对保留链接、速览和视图偏好', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.goto('/orders?status=PAID')
+    const list = page.getByRole('region', { name: '订单列表' })
+    await page.getByRole('button', { name: '逐条核对' }).click()
+    await expect(list.getByRole('listitem')).toContainText('1.99')
+    await expect(list.getByRole('link', { name: 'ORD-1' })).toBeVisible()
+    expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+    await page.reload()
+    await list.getByRole('button', { name: '速览订单 ORD-1' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await page.getByRole('button', { name: '表格视图' }).click()
+    await expect(list.getByRole('table')).toBeVisible()
+    await expect(page).toHaveURL(/status=PAID/)
+  })
+
+  test('履约核对始终对应当前订单号', async ({ page }) => {
+    await page.route('**/api/v1/trade/admin/orders/ORD-1', route => route.fulfill({
+      json: { ...order, observedAt: order.updatedAt, items: [], fulfillment: null },
+    }))
+    await page.goto('/fulfillment?orderNo=ORD-1')
+    await page.getByRole('button', { name: '核对订单', exact: true }).click()
+    await expect(page.getByText('CNY 1.99')).toBeVisible()
+    await page.getByRole('textbox', { name: '订单号' }).fill('ORD-2')
+    await expect(page.getByText('CNY 1.99')).toHaveCount(0)
+  })
+
+  test('条款分区跳转保留查询，取消发布不发请求', async ({ page }) => {
+    const writes: string[] = []
+    page.on('request', req => { if (req.method() === 'POST') writes.push(req.url()) })
+    await page.goto('/consents?size=20')
+    await page.getByRole('link', { name: '发布新版本' }).click()
+    await expect(page).toHaveURL(/size=20#consent-form/)
+    for (const [name, value] of [['用途', '注册'], ['版本', 'v1'], ['标题', '注册须知'],
+      ['正文 HTTPS 地址', 'https://example.com/doc'], ['正文 SHA-256 摘要', 'a'.repeat(64)]]) {
+      await page.getByRole('textbox', { name }).fill(value)
+    }
+    await page.getByRole('button', { name: '发布', exact: true }).click()
+    await expect(page.getByRole('dialog')).toContainText('注册须知')
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('textbox', { name: '标题' })).toHaveValue('注册须知')
+    expect(writes).toEqual([])
+  })
+
   test('shows the admin shell and members from the API', async ({ page }) => {
     await page.goto('/')
     await expect(page.getByRole('heading', { name: '交易运营工作台' })).toBeVisible()
@@ -258,6 +303,14 @@ test.describe('transaction console', () => {
       expect(new URL((await request).url()).searchParams.has('cursor')).toBe(false)
       await expect(page.getByRole('link', { name: 'ORD-AUDIT' })).toBeVisible()
       await expect(page.getByRole('button', { name: '下一页' })).toBeDisabled()
+      const filteredUrl = page.url()
+      await page.route('**/admin/orders/ORD-AUDIT', route => route.fulfill({
+        json: { ...order, orderNo: 'ORD-AUDIT', observedAt: order.updatedAt, items: [], fulfillment: null },
+      }))
+      await page.getByRole('link', { name: 'ORD-AUDIT' }).click()
+      await page.getByRole('link', { name: '返回操作日志' }).click()
+      await expect(page).toHaveURL(filteredUrl)
+      await expect(page.getByLabel('对象编号', { exact: true })).toHaveValue('ORD-AUDIT')
       await page.getByRole('button', { name: '清空筛选' }).click()
       await expect(page).toHaveURL(/\/operation-logs$/)
       await expect(page.getByLabel('对象编号', { exact: true })).toHaveValue('')

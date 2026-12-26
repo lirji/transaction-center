@@ -12,7 +12,7 @@ export const CHANNEL_CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,63}$/
 export function parseChannelCode(raw: string): string {
   const value = raw.trim()
   if (!CHANNEL_CODE_PATTERN.test(value)) {
-    throw new FormValidationError('channelCode 须为大写字母开头，仅含 A-Z、数字和下划线，最长 64')
+    throw new FormValidationError('渠道编码须为大写字母开头，仅含 A-Z、数字和下划线，最长 64')
   }
   return value
 }

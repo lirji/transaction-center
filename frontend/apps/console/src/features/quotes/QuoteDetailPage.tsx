@@ -28,7 +28,7 @@ export function QuoteDetailPage() {
 
   return (
     <div className="workspace record-workspace">
-      <RecordHeader listPath="/quotes" listLabel="返回报价列表"
+      <RecordHeader reference={{ name: '报价号', value: row.businessNo ?? row.quoteId }} listPath="/quotes" listLabel="返回报价列表"
         title={row.businessNo ?? `报价 ${row.quoteId}`}
         description="核对冻结商品、应付金额和有效期。"
       />

@@ -19,6 +19,12 @@ import { FilterBar } from '../../shared/ui/FilterBar'
 import { useAdminListSearch } from '../../shared/ui/useAdminListSearch'
 import { formatBeijingTime } from '../../shared/ui/display'
 
+function StockDelta({ value }: { value: number }) {
+  return <span className={value > 0 ? 'stock-increase' : value < 0 ? 'stock-decrease' : undefined}>
+    {value > 0 ? '+' : ''}{value}
+  </span>
+}
+
 export function InventoryPage() {
   const [whAfter, setWhAfter, warehousePage, setWarehousePage] = useLocalListPage<number>(0)
   const [warehouseSize, setWarehouseSize] = usePageSize('warehouses', 20, () => setWhAfter(0))
@@ -141,8 +147,8 @@ export function InventoryPage() {
         title="仓库与库存"
         description="先核对库存余额和预占，再按仓库与 SKU 查看流水或登记盘点调整。"
       />
-      <WorkSections sections={[{ id: 'inventory-balances', label: '库存余额' }, { id: 'inventory-warehouses', label: '仓库' }, { id: 'inventory-ledger', label: '库存流水' }, { id: 'inventory-adjustment', label: '盘点调整' }]} />
-      <MutationBanner error={createWh.error ?? adjust.error} success={createWh.data || adjust.data ? `resourceId=${(createWh.data ?? adjust.data)?.resourceId}` : undefined} />
+      <WorkSections sections={[{ id: 'inventory-balances', label: '库存余额' }, { id: 'inventory-warehouses', label: '仓库' }, { id: 'inventory-create', label: '创建仓库' }, { id: 'inventory-adjustment', label: '盘点调整' }, { id: 'inventory-ledger', label: '库存流水' }]} />
+      <MutationBanner error={createWh.error ?? adjust.error} success={createWh.data || adjust.data ? `记录编号 ${(createWh.data ?? adjust.data)?.resourceId}` : undefined} />
       <FilterBar applied={appliedFilters(params, remove, [
           ['仓库 ID', 'warehouseId', () => setWarehouseFilter('')],
           ['SKU ID', 'skuId', () => setSkuFilter('')],
@@ -219,7 +225,7 @@ export function InventoryPage() {
             rows={warehouses.isSuccess ? warehouses.data : undefined} getCursor={(row) => row.id} />
         </Panel>
         <div className="registry-layout">
-          <Panel>
+          <Panel id="inventory-create" tabIndex={-1}>
             <h2>创建仓库</h2>
             <StackForm onSubmit={submitWarehouse} actions={<Button tone="primary" type="submit" loading={createWh.isPending}>创建</Button>}>
               <Field label="仓库编号"><input value={warehouseNo} onChange={(event) => setWarehouseNo(event.target.value)} required /></Field>
@@ -278,10 +284,10 @@ export function InventoryPage() {
                             <tr key={row.id}>
                               <td className="time-cell">{formatBeijingTime(row.occurredAt)}</td>
                               <td>{row.operationType}</td>
-                              <td>{row.availableDelta}</td>
-                              <td>{row.reservedDelta}</td>
-                              <td>{row.soldDelta}</td>
-                              <td>{row.totalDelta}</td>
+                              <td className="numeric-cell"><StockDelta value={row.availableDelta} /></td>
+                              <td className="numeric-cell"><StockDelta value={row.reservedDelta} /></td>
+                              <td className="numeric-cell"><StockDelta value={row.soldDelta} /></td>
+                              <td className="numeric-cell"><StockDelta value={row.totalDelta} /></td>
                               <td className="mono">{row.operationRef}</td>
                               <td><span className="table-long-text" title={row.reason}>{row.reason}</span></td>
                             </tr>

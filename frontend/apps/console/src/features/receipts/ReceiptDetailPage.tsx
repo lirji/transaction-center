@@ -28,7 +28,7 @@ export function ReceiptDetailPage() {
 
   return (
     <div className="workspace record-workspace">
-      <RecordHeader listPath="/receipts" listLabel="返回实收列表"
+      <RecordHeader reference={{ name: '实收单号', value: row.businessNo ?? row.receiptNo }} listPath="/receipts" listLabel="返回实收列表"
         title={row.businessNo ?? row.receiptNo}
         description="核对实际收款、资金占用和关联交易。"
       />

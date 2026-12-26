@@ -1,3 +1,4 @@
+import { paymentLabels } from './paymentLabels'
 import { RecordHeader } from '../../components/WorkspaceNavigation'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { adminAttemptViewSchema } from '../../shared/api/schemas'
@@ -53,7 +54,7 @@ export function PaymentDetailPage() {
 
   return (
     <div className="workspace record-workspace">
-      <RecordHeader listPath="/payments" listLabel="返回支付列表"
+      <RecordHeader reference={{ name: '支付单号', value: payment.businessNo ?? payment.paymentNo }} listPath="/payments" listLabel="返回支付列表"
         title={payment.businessNo ?? payment.paymentNo}
         description="核对支付进度与渠道尝试。待确认的尝试需要渠道结果。"
       />
@@ -61,7 +62,7 @@ export function PaymentDetailPage() {
         <Panel className="record-summary">
           <h2>支付摘要</h2>
           <dl className="summary-fields">
-            <div><dt>状态</dt><dd><Badge tone={statusTone(payment.status)}>{payment.status}</Badge></dd></div>
+            <div><dt>状态</dt><dd><Badge tone={statusTone(payment.status)}>{paymentLabels[payment.status]}</Badge></dd></div>
             <div><dt>期望金额</dt><dd className="summary-amount">{formatMinor(payment.expectedAmount, payment.currency)} <small className="mono">最小单位 {payment.expectedAmount}</small></dd></div>
             <div><dt>订单</dt><dd><Link className="mono" to={`/orders/${encodeURIComponent(payment.orderNo)}`}>{payment.orderBusinessNo ?? payment.orderNo}</Link></dd></div>
             <div><dt>会员</dt><dd className="mono">{payment.memberId}</dd></div>

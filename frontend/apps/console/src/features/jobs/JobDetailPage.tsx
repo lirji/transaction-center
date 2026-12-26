@@ -1,3 +1,4 @@
+import { operationLabel } from '../../shared/ui/operationLabels'
 import { RecordHeader } from '../../components/WorkspaceNavigation'
 import { Link, useParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
@@ -34,15 +35,15 @@ export function JobDetailPage() {
 
   return (
     <div className="workspace record-workspace">
-      <RecordHeader listPath="/jobs" listLabel="返回任务列表"
+      <RecordHeader reference={{ name: '任务编号', value: row.jobId }} listPath="/jobs" listLabel="返回任务列表"
         title={row.jobId}
         description="追踪任务运行结果、租约和业务引用。"
       />
       <Panel className="record-summary">
         <h2>运行摘要</h2>
         <dl className="summary-fields">
-          <div><dt>状态</dt><dd><Badge tone={statusTone(row.status)}>{row.status}</Badge></dd></div>
-          <div><dt>类型</dt><dd className="mono">{row.jobType}</dd></div>
+          <div><dt>状态</dt><dd><Badge tone={statusTone(row.status)}>{operationLabel(row.status)}</Badge></dd></div>
+          <div><dt>类型</dt><dd className="mono">{operationLabel(row.jobType)}</dd></div>
           <div><dt>尝试</dt><dd>{row.attempts}</dd></div>
           <div><dt>下次运行（北京时间）</dt><dd className="mono">{formatBeijingTime(row.nextRunAt)}</dd></div>
           <div><dt>租约到期（北京时间）</dt><dd className="mono">{formatBeijingTime(row.leaseUntil)}</dd></div>
