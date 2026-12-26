@@ -1,0 +1,126 @@
+rule_files:
+  - financial-alerts.yml
+evaluation_interval: 15s
+tests:
+  - name: stale-peer-cannot-mask-recovery-or-be-hidden-by-healthy-peer
+    interval: 15s
+    input_series:
+      - series: 'up{job="transaction-center-worker",instance="a"}'
+        values: '1+0x16'
+      - series: 'up{job="transaction-center-worker",instance="b"}'
+        values: '1+0x16'
+      - series: 'trade_financial_observed_at_seconds{job="transaction-center-worker",instance="a",domain="payment"}'
+        values: '0+15x16'
+      - series: 'trade_financial_observed_at_seconds{job="transaction-center-worker",instance="a",domain="refund"}'
+        values: '0+15x16'
+      - series: 'trade_financial_observed_at_seconds{job="transaction-center-worker",instance="a",domain="reconciliation"}'
+        values: '0+15x16'
+      - series: 'trade_financial_observed_at_seconds{job="transaction-center-worker",instance="b",domain="payment"}'
+        values: '0 15+0x15'
+      - series: 'trade_financial_backlog_count_lower_bound{job="transaction-center-worker",instance="b",domain="payment",state="callback_review"}'
+        values: '10001+0x16'
+      - series: 'trade_financial_backlog_count_lower_bound{job="transaction-center-worker",instance="a",domain="payment",state="callback_review"}'
+        values: '10001+0x8 0+0x7'
+    promql_expr_test:
+      - expr: trade:financial_backlog_lower_bound:max
+        eval_time: 30s
+        exp_samples:
+          - labels: 'trade:financial_backlog_lower_bound:max{domain="payment",state="callback_review"}'
+            value: 10001
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: TradeFinancialCallbackReview
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: TradeFinancialCallbackReview
+        exp_alerts:
+          - exp_labels: {domain: payment, state: callback_review, severity: warning}
+            exp_annotations:
+              summary: 资金回调待人工复核
+              description: 核对回调审计和渠道凭证，避免重复入账。
+      - eval_time: 2m
+        alertname: TradeFinancialBacklogSaturated
+        exp_alerts:
+          - exp_labels: {domain: payment, state: callback_review, severity: critical}
+            exp_annotations:
+              summary: 资金积压达到计数上限
+              description: 该状态至少积压 10001 条，检查处理吞吐和数据库容量。
+      - eval_time: 3m
+        alertname: TradeFinancialWorkerDegraded
+        exp_alerts:
+          - exp_labels: {job: transaction-center-worker, instance: b, severity: warning}
+            exp_annotations:
+              summary: Worker 抓取失败或资金域采样不完整
+              description: 核对抓取授权、各域采样失败计数、数据库时钟及慢查询。
+      - eval_time: 3m
+        alertname: TradeFinancialDomainBlind
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TradeFinancialCallbackReview
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TradeFinancialBacklogSaturated
+        exp_alerts: []
+  - name: domain-loss-clock-skew-and-recovery
+    interval: 15s
+    input_series:
+      - series: 'up{job="transaction-center-worker",instance="a"}'
+        values: '1+0x16'
+      - series: 'trade_financial_observed_at_seconds{job="transaction-center-worker",instance="a",domain="payment"}'
+        values: '0+15x16'
+      - series: 'trade_financial_observed_at_seconds{job="transaction-center-worker",instance="a",domain="reconciliation"}'
+        values: '0+15x16'
+      - series: 'trade_financial_observed_at_seconds{job="transaction-center-worker",instance="a",domain="refund"}'
+        values: '0 NaN 900+0x9 165+15x5'
+      - series: 'trade_financial_backlog_oldest_age_seconds{job="transaction-center-worker",instance="a",domain="refund",state="callback_pending"}'
+        values: '900+0x16'
+      - series: 'trade_financial_backlog_oldest_age_seconds{job="transaction-center-worker",instance="a",domain="payment",state="refund_submitted"}'
+        values: '301+0x16'
+      - series: 'trade_financial_backlog_oldest_age_seconds{job="transaction-center-worker",instance="a",domain="payment",state="refund_held"}'
+        values: '86400+0x16'
+      - series: 'trade_financial_backlog_oldest_age_seconds{job="transaction-center-worker",instance="a",domain="reconciliation",state="difference_open"}'
+        values: '3600+0x16'
+    alert_rule_test:
+      - eval_time: 2m30s
+        alertname: TradeFinancialDomainBlind
+        exp_alerts:
+          - exp_labels: {domain: refund, severity: critical}
+            exp_annotations:
+              summary: 资金域在全部 Worker 上失去有效观测
+              description: 检查服务发现与采样，恢复前不能将缺失解读为零积压。
+      - eval_time: 2m30s
+        alertname: TradeFinancialBacklogDelayed
+        exp_alerts:
+          - exp_labels: {domain: payment, state: refund_submitted, severity: warning}
+            exp_annotations:
+              summary: 资金状态等待超时
+              description: 按域和状态核查审批、渠道查询或对账记录，禁止仅凭超时释放预占。
+      - eval_time: 3m
+        alertname: TradeFinancialDomainBlind
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: TradeFinancialWorkerDegraded
+        exp_alerts: []
+  - name: failed-scrape-excludes-even-recent-values
+    interval: 15s
+    input_series:
+      - series: 'up{job="transaction-center-worker",instance="a"}'
+        values: '0+0x12'
+      - series: 'trade_financial_observed_at_seconds{job="transaction-center-worker",instance="a",domain="payment"}'
+        values: '0+15x12'
+    promql_expr_test:
+      - expr: trade:financial_fresh_timestamp_seconds
+        eval_time: 2m
+        exp_samples: []
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TradeFinancialDomainBlind
+        exp_alerts:
+          - exp_labels: {domain: refund, severity: critical}
+            exp_annotations: &blind
+              summary: 资金域在全部 Worker 上失去有效观测
+              description: 检查服务发现与采样，恢复前不能将缺失解读为零积压。
+          - exp_labels: {domain: payment, severity: critical}
+            exp_annotations: *blind
+          - exp_labels: {domain: reconciliation, severity: critical}
+            exp_annotations: *blind

@@ -31,6 +31,38 @@ class FinancialObservationTest {
             assertEquals(0,meters.get("trade.financial.backlog.oldest.age.seconds").tag("domain","refund").gauge().value());
         }
     }
+    /** 用真实域和状态名核对告警依赖的 Prometheus 文本协议。 */
+    @Test void prometheusExposesAllNineFinancialStates() {
+        var sources=List.<FinancialSnapshotPort>of(
+            mock(com.lrj.trade.payment.PaymentFinancialSnapshotService.class,CALLS_REAL_METHODS),
+            mock(com.lrj.trade.refund.RefundFinancialSnapshotService.class,CALLS_REAL_METHODS),
+            mock(com.lrj.trade.core.ReconciliationFinancialSnapshotService.class,CALLS_REAL_METHODS));
+        Instant now=Instant.ofEpochSecond(600);
+        for(var source:sources) {
+            var rows=source.keys().stream().map(key->new FinancialSnapshotPort.Row(key,1,now.minusSeconds(90),now)).toList();
+            doReturn(new FinancialSnapshotPort.Snapshot(rows)).when(source).snapshot();
+        }
+        var registry=new io.micrometer.prometheusmetrics.PrometheusMeterRegistry(
+                io.micrometer.prometheusmetrics.PrometheusConfig.DEFAULT);
+        try(var observer=new FinancialObservation(sources,registry,Clock.fixed(now,ZoneOffset.UTC),15000)) {
+            observer.refresh();
+            String scrape=registry.scrape();
+            var expected=Map.of("payment",List.of("payment_unknown","refund_held","refund_submitted","callback_pending","callback_review"),
+                "refund",List.of("callback_pending","callback_review"),
+                "reconciliation",List.of("difference_open","difference_processing"));
+            expected.forEach((domain,states)->{
+                String tag="domain=\""+domain+"\"";
+                assertTrue(scrape.contains("trade_financial_observed_at_seconds{"+tag+"} 600"),scrape);
+                for(String state:states) {
+                    String labels="{"+tag+",state=\""+state+"\"} ";
+                    assertTrue(scrape.contains("trade_financial_backlog_count_lower_bound"+labels+"1"),scrape);
+                    assertTrue(scrape.contains("trade_financial_backlog_oldest_age_seconds"+labels+"90"),scrape);
+                }
+            });
+        } finally {
+            registry.close();
+        }
+    }
     @Test void lifecycleHasOneWorkerAndCanStopAndRestart() throws Exception {
         var source=mock(FinancialSnapshotPort.class);when(source.domain()).thenReturn("payment");when(source.keys()).thenReturn(List.of("payment_unknown"));
         var sampled=new java.util.concurrent.CountDownLatch(1);

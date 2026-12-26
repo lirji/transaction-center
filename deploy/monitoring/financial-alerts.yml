@@ -1,0 +1,68 @@
+groups:
+  - name: transaction-center-financial
+    interval: 15s
+    rules:
+      # 每套规则对应一个共享主库。时间戳来自主库，允许最多 5 秒正向时差。
+      - record: trade:financial_fresh_timestamp_seconds
+        expr: |
+          (trade_financial_observed_at_seconds{job="transaction-center-worker",domain=~"payment|refund|reconciliation"} > 0)
+          and (trade_financial_observed_at_seconds > time() - 45)
+          and (trade_financial_observed_at_seconds <= time() + 5)
+          and on(job,instance) (up{job="transaction-center-worker"} == 1)
+      - record: trade:financial_backlog_lower_bound:max
+        expr: |
+          max by (domain,state) (
+            trade_financial_backlog_count_lower_bound{job="transaction-center-worker"}
+            and on(job,instance,domain) trade:financial_fresh_timestamp_seconds
+          )
+      - record: trade:financial_oldest_age_seconds:max
+        expr: |
+          max by (domain,state) (
+            trade_financial_backlog_oldest_age_seconds{job="transaction-center-worker"}
+            and on(job,instance,domain) trade:financial_fresh_timestamp_seconds
+          )
+      - alert: TradeFinancialWorkerDegraded
+        expr: |
+          up{job="transaction-center-worker"}
+          unless on(job,instance) (
+            count by(job,instance) (group by(job,instance,domain) (trade:financial_fresh_timestamp_seconds)) == 3
+          )
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: Worker 抓取失败或资金域采样不完整
+          description: 核对抓取授权、各域采样失败计数、数据库时钟及慢查询。
+      - alert: TradeFinancialDomainBlind
+        expr: |
+          absent(trade:financial_fresh_timestamp_seconds{domain="payment"})
+          or absent(trade:financial_fresh_timestamp_seconds{domain="refund"})
+          or absent(trade:financial_fresh_timestamp_seconds{domain="reconciliation"})
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: 资金域在全部 Worker 上失去有效观测
+          description: 检查服务发现与采样，恢复前不能将缺失解读为零积压。
+      - alert: TradeFinancialCallbackReview
+        expr: trade:financial_backlog_lower_bound:max{state="callback_review"} > 0
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: 资金回调待人工复核
+          description: 核对回调审计和渠道凭证，避免重复入账。
+      - alert: TradeFinancialBacklogDelayed
+        expr: |
+          (trade:financial_oldest_age_seconds:max{state=~"payment_unknown|refund_submitted|callback_pending"} > 300)
+          or (trade:financial_oldest_age_seconds:max{state=~"difference_open|difference_processing"} > 3600)
+          or (trade:financial_oldest_age_seconds:max{state="refund_held"} > 86400)
+        for: 2m
+        labels: {severity: warning}
+        annotations:
+          summary: 资金状态等待超时
+          description: 按域和状态核查审批、渠道查询或对账记录，禁止仅凭超时释放预占。
+      - alert: TradeFinancialBacklogSaturated
+        expr: trade:financial_backlog_lower_bound:max >= 10001
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: 资金积压达到计数上限
+          description: 该状态至少积压 10001 条，检查处理吞吐和数据库容量。
