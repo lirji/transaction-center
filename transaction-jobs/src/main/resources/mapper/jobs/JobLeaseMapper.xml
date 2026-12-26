@@ -14,10 +14,21 @@
       AND next_run_at &lt; UTC_TIMESTAMP(3)-INTERVAL 60 SECOND)
   </select>
   <!-- 内部全租户调度唯一例外；无HTTP入口，游标每次跨过整个租户且结果至多1行。 -->
-  <select id="nextTenant" resultType="java.lang.Long" useCache="false">
-    SELECT tenant_id FROM tc_job_lease FORCE INDEX (idx_job_tenant_rotation)
-    WHERE job_type=#{type} AND runnable=1 AND tenant_id&gt;#{after}
-    ORDER BY tenant_id LIMIT 1
+  <resultMap id="candidate" type="com.lrj.trade.jobs.model.TenantCandidate">
+    <constructor>
+      <arg column="tenant_id" javaType="_long"/>
+      <arg column="due" javaType="_boolean"/>
+    </constructor>
+  </resultMap>
+  <select id="nextTenant" resultMap="candidate" useCache="false">
+    SELECT candidate.tenant_id,
+      (SELECT j.next_run_at &lt;= UTC_TIMESTAMP(3)
+       FROM tc_job_lease j FORCE INDEX (idx_job_due)
+       WHERE j.tenant_id=candidate.tenant_id AND j.job_type=candidate.job_type AND j.runnable=1
+       ORDER BY j.next_run_at,j.id LIMIT 1) AS due
+    FROM tc_job_lease candidate FORCE INDEX (idx_job_tenant_rotation)
+    WHERE candidate.job_type=#{type} AND candidate.runnable=1 AND candidate.tenant_id&gt;#{after}
+    ORDER BY candidate.tenant_id LIMIT 1
   </select>
   <resultMap id="lease" type="com.lrj.trade.jobs.model.JobLease">
     <constructor>

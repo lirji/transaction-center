@@ -4,6 +4,8 @@ import com.lrj.trade.core.JobType;
 import com.lrj.trade.core.TradeException;
 import com.lrj.trade.jobs.mapper.JobLeaseMapper;
 import java.util.OptionalLong;
+import java.util.Optional;
+import com.lrj.trade.jobs.model.TenantCandidate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.*;
 import org.springframework.transaction.annotation.*;
@@ -24,10 +26,17 @@ public class JobTenantDiscovery {
     /** 至多返回一个可运行任务租户，未来到期任务也可发现；实际领取仍检查主库时间。 */
     @Transactional(propagation=Propagation.NEVER)
     public OptionalLong next(JobType type,long after) {
+        var row = candidate(type, after);
+        return row.isEmpty() ? OptionalLong.empty() : OptionalLong.of(row.get().tenant());
+    }
+
+    /** 同一条语句定位下一租户并检查最早到期时间，保留未来租户的游标位置。 */
+    @Transactional(propagation=Propagation.NEVER)
+    public Optional<TenantCandidate> candidate(JobType type, long after) {
         if(type==null || after<0) throw new TradeException("INVALID_ARGUMENT","任务类型或租户游标无效");
         return tx.execute(status->{
             var rows=mapper.nextTenant(type.name(),after);
-            return rows.isEmpty()?OptionalLong.empty():OptionalLong.of(rows.getFirst());
+            return rows.stream().findFirst();
         });
     }
 }

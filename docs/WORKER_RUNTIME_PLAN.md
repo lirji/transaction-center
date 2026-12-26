@@ -30,7 +30,7 @@
 | TRADE_WORKER_IDLE_MILLIS | 250 | 50～60000毫秒，轮转无完成工作时空闲 |
 | TRADE_WORKER_SHUTDOWN_MILLIS | 30000 | 100～30000毫秒，全部通道合计等待预算 |
 
-`JobTenantDiscovery.next(type,after)`是内部全租户只读入口，无HTTP映射；显式NEVER边界内开启自己的10秒RC短事务，返回前释放连接。唯一SQL在`JobLeaseMapper.xml`，索引`idx_job_tenant_rotation(job_type,runnable,tenant_id)`通过V011新增，按游标跳过整个租户、LIMIT 1，无OFFSET／全租户集合驻留。租户发现包括未来任务与有效租约，实际领取再按数据库时间检查到期，DONE／REVIEW不参与。
+`JobTenantDiscovery.next(type,after)`是内部全租户只读入口，无HTTP映射；显式NEVER边界内开启自己的10秒RC短事务，返回前释放连接。唯一SQL在`JobLeaseMapper.xml`，索引`idx_job_tenant_rotation(job_type,runnable,tenant_id)`通过V011新增，按游标跳过整个租户、LIMIT 1，无OFFSET／全租户集合驻留。租户发现包括未来任务与有效租约。运行时使用同一查询的 candidate 结果，按 idx_job_due 读取该租户、该类型最早的 next_run_at，以数据库时间判断。未到期只推进游标并累计 trade.worker.deferred，跳过领取事务。已到期仍须在领取时重新检查时间和锁，DONE／REVIEW 不参与。
 
 每次业务处理后继续游标，空探测每64次让出1毫秒；绕回时比较该通道自上次绕回以来累计处理数，无新增完成且当前也未领取才等待空闲间隔。不能仅凭绕回首租户为空就睡眠。多槽位共享计数与游标，在途未完成不计工作，迟到完成将在后续轮转抑制空闲等待；这不是全通道轮次屏障或严格延迟保证。大量未来租户仍消耗数据库探测，尚无全局SQL QPS上限或生产容量证据。
 

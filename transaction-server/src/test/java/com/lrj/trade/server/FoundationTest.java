@@ -4157,6 +4157,11 @@ class FoundationTest {
         assertTrue(tenantDiscovery.next(JobType.PAYMENT_CALLBACK,running).isEmpty());
         assertEquals(OptionalLong.of(done),tenantDiscovery.next(JobType.PAYMENT_RECOVER,done-1));
         assertTrue(jobLeases.claim(future,JobType.PAYMENT_CALLBACK,"early",1,30000).isEmpty());
+        assertFalse(tenantDiscovery.candidate(JobType.PAYMENT_CALLBACK, done-1).orElseThrow().due());
+        assertFalse(tenantDiscovery.candidate(JobType.PAYMENT_CALLBACK, future).orElseThrow().due());
+        new TransactionTemplate(transactions).executeWithoutResult(s ->
+            jobLeases.enqueue(future,JobType.PAYMENT_CALLBACK,"already-due"));
+        assertTrue(tenantDiscovery.candidate(JobType.PAYMENT_CALLBACK, done-1).orElseThrow().due());
         assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(jdbc.getDataSource()));
     }
 
@@ -4169,7 +4174,11 @@ class FoundationTest {
         long tenant=TENANTS.incrementAndGet(); enqueueJob(tenant,"indexed-discovery");
         var statement=sqlSessions.getConfiguration().getMappedStatement("com.lrj.trade.jobs.mapper.JobLeaseMapper.nextTenant");
         var bound=statement.getBoundSql(Map.of("type","PAYMENT_RECOVER","after",tenant-1));
-        var plan=jdbc.queryForMap("EXPLAIN "+bound.getSql(),"PAYMENT_RECOVER",tenant-1);
+        var plans=jdbc.queryForList("EXPLAIN "+bound.getSql(),"PAYMENT_RECOVER",tenant-1);
+        var due=plans.stream().filter(row -> "j".equals(row.get("table"))).findFirst().orElseThrow();
+        assertEquals("idx_job_due",due.get("key"));
+        assertFalse(String.valueOf(due.get("Extra")).toLowerCase(Locale.ROOT).contains("filesort"));
+        var plan=plans.stream().filter(row -> "candidate".equals(row.get("table"))).findFirst().orElseThrow();
         assertEquals("idx_job_tenant_rotation",plan.get("key"));
         assertFalse(String.valueOf(plan.get("Extra")).toLowerCase(Locale.ROOT).contains("filesort"));
         assertEquals("range",plan.get("type"));
@@ -4182,10 +4191,10 @@ class FoundationTest {
         });
         // 测试限定本用例租户，内部仍调用真实发现SQL；不能让常驻线程消费其他用例遗留的业务任务。
         var scoped=mock(com.lrj.trade.jobs.JobTenantDiscovery.class);
-        when(scoped.next(any(),anyLong())).thenAnswer(c->{
+        when(scoped.candidate(any(),anyLong())).thenAnswer(c->{
             long after=c.getArgument(1);
-            var found=tenantDiscovery.next(c.getArgument(0),after==0?tenant-1:after);
-            return found.isPresent() && found.getAsLong()==tenant?found:OptionalLong.empty();
+            var found=tenantDiscovery.candidate(c.getArgument(0),after==0?tenant-1:after);
+            return found.filter(candidate -> candidate.tenant() == tenant);
         });
         var batches=new EnumMap<JobType,com.lrj.trade.jobs.WorkerRuntime.Batch>(JobType.class);
         var finished=new CountDownLatch(JobType.values().length);

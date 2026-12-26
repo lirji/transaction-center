@@ -1,6 +1,7 @@
 package com.lrj.trade.jobs.mapper;
 
 import com.lrj.trade.jobs.model.JobLease;
+import com.lrj.trade.jobs.model.TenantCandidate;
 import java.util.List;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
@@ -23,7 +24,7 @@ public interface JobLeaseMapper {
     /** 只重启发布隔离任务，不重置全局令牌和累计次数。 */
     int requeuePublication(@Param("tenant") long tenant,@Param("eventId") String eventId);
     /** 通过类型/可运行/租户索引直接定位下一个租户，不遍历该租户的所有任务。 */
-    List<Long> nextTenant(@Param("type") String type,@Param("after") long after);
+    List<TenantCandidate> nextTenant(@Param("type") String type,@Param("after") long after);
     /** 唯一业务键只占位，重放不重置任务历史。 */
     int insertJob(@Param("tenant") long tenant, @Param("type") String type, @Param("business") String business,@Param("traceParent") String traceParent);
     /** 首次预约，不借重复插入重启已完成任务。 */

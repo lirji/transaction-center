@@ -2,6 +2,7 @@ package com.lrj.trade.server;
 
 import com.lrj.trade.core.JobType;
 import com.lrj.trade.jobs.*;
+import com.lrj.trade.jobs.model.TenantCandidate;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.util.*;
 import java.util.concurrent.*;
@@ -46,9 +47,9 @@ class WorkerRuntimeTest {
     }
     private JobTenantDiscovery discovery(int tenants) {
         var source=mock(JobTenantDiscovery.class);
-        when(source.next(any(),anyLong())).thenAnswer(call->{
+        when(source.candidate(any(),anyLong())).thenAnswer(call->{
             long after=call.getArgument(1);
-            return after<tenants?OptionalLong.of(after+1):OptionalLong.empty();
+            return after<tenants?Optional.of(new TenantCandidate(after+1,true)):Optional.empty();
         });
         return source;
     }
@@ -103,8 +104,45 @@ class WorkerRuntimeTest {
                     .allMatch(tag->tag.getKey().equals("job_type")));
             });
         verify(callbacks,atLeastOnce()).runBatch(eq(1L),anyString(),eq(1));
-        verify(source,never()).next(eq(JobType.OUTBOX_PUBLISH),anyLong());
-        verify(source,never()).next(eq(JobType.RECON_QUERY),anyLong());
+        verify(source,never()).candidate(eq(JobType.OUTBOX_PUBLISH),anyLong());
+        verify(source,never()).candidate(eq(JobType.RECON_QUERY),anyLong());
+    }
+
+    @Test void deferredTenantsAdvanceWithoutClaimingUntilDue() throws Exception {
+        var source = discovery(0);
+        var ready = new AtomicBoolean();
+        when(source.candidate(eq(JobType.PAYMENT_CALLBACK), anyLong())).thenAnswer(call -> {
+            long after = call.getArgument(1);
+            return after == 0 ? Optional.of(new TenantCandidate(1, ready.get())) : Optional.empty();
+        });
+        var calls = new AtomicInteger();
+        var map = batches();
+        map.put(JobType.PAYMENT_CALLBACK, (tenant, owner) -> { calls.incrementAndGet(); return 0; });
+        try (var runtime = new WorkerRuntime(source, map, settings())) {
+            runtime.start();
+            await(() -> runtime.statistics(JobType.PAYMENT_CALLBACK).deferred() >= 2);
+            assertEquals(0, calls.get());
+            ready.set(true);
+            await(() -> calls.get() > 0);
+        }
+    }
+
+    @Test void onlyTheDueTenantTriggersClaimAcrossSparseQueues() throws Exception {
+        for (int deferred : List.of(10, 100, 1000)) {
+            var source = discovery(0);
+            when(source.candidate(eq(JobType.PAYMENT_CALLBACK), anyLong())).thenAnswer(call -> {
+                long after = call.getArgument(1);
+                return after <= deferred ? Optional.of(new TenantCandidate(after+1, after == deferred)) : Optional.empty();
+            });
+            var map = batches();
+            var seen = new LinkedBlockingQueue<Long>();
+            map.put(JobType.PAYMENT_CALLBACK, (tenant, owner) -> { seen.add(tenant); return 0; });
+            try (var runtime = new WorkerRuntime(source, map, settings())) {
+                runtime.start();
+                assertEquals((long) deferred+1, seen.poll(5, TimeUnit.SECONDS));
+                assertTrue(runtime.statistics(JobType.PAYMENT_CALLBACK).deferred() >= deferred);
+            }
+        }
     }
 
     @Test void manyFutureTenantsDoNotAddOneIdleDelayPerTenant() throws Exception {
@@ -159,9 +197,9 @@ class WorkerRuntimeTest {
 
     @Test void temporaryHandlerAndDiscoveryFailuresDoNotPermanentlyStopLoops() throws Exception {
         var source=discovery(1); var failDiscovery=new AtomicBoolean(true); var failHandler=new AtomicBoolean(true);
-        when(source.next(eq(JobType.PAYMENT_CALLBACK),anyLong())).thenAnswer(c->{
+        when(source.candidate(eq(JobType.PAYMENT_CALLBACK),anyLong())).thenAnswer(c->{
             if(failDiscovery.getAndSet(false)) throw new IllegalStateException("敏感测试内容不得记录");
-            return (long)c.getArgument(1)==0?OptionalLong.of(1):OptionalLong.empty();
+            return (long)c.getArgument(1)==0?Optional.of(new TenantCandidate(1,true)):Optional.empty();
         });
         var recovered=new CountDownLatch(1); var map=batches();
         map.put(JobType.PAYMENT_CALLBACK,(tenant,owner)->{
@@ -196,8 +234,8 @@ class WorkerRuntimeTest {
 
     @Test void stoppingDuringDiscoveryDoesNotInvokeAnotherBusinessBatch() throws Exception {
         var source=discovery(1); var entered=new CountDownLatch(1); var release=new CountDownLatch(1);
-        when(source.next(eq(JobType.PAYMENT_RECOVER),anyLong())).thenAnswer(c->{
-            entered.countDown(); release.await(); return OptionalLong.of(1);
+        when(source.candidate(eq(JobType.PAYMENT_RECOVER),anyLong())).thenAnswer(c->{
+            entered.countDown(); release.await(); return Optional.of(new TenantCandidate(1,true));
         });
         var invoked=new AtomicInteger(); var map=batches();
         map.put(JobType.PAYMENT_RECOVER,(tenant,owner)->{ invoked.incrementAndGet(); return 1; });
