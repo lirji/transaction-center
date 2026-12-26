@@ -95,7 +95,6 @@ class HotInventoryIT {
 
     private List<Request> seed(int id,int hot,int count) {
         var actor=new Actor(9100000L+id,ISSUER,"buyer");
-        members.register(actor,"测试会员");
         merchants.create(actor,"merchant","M"+id,"测试商户");
         long warehouse=Long.parseLong(inventory.warehouse(actor,"warehouse","W","测试仓库"));
         var skus=new ArrayList<String>();
@@ -109,8 +108,11 @@ class HotInventoryIT {
         var requests=new ArrayList<Request>();
         for(int i=0;i<count;i++) {
             String first=skus.get(i%12),second=skus.get(i*37%100<hot?24:12+i%12);
-            var quote=quotes.create(actor,"quote-"+i,List.of(new QuoteSelection(first,1L),new QuoteSelection(second,1L)));
-            requests.add(new Request(actor,warehouse,"order-"+i,Long.parseLong(quote.quoteId()),first,second));
+            // 同一会员的当前读会先排队，每笔使用独立会员才能实际竞争热点库存。
+            var buyer=new Actor(actor.tenantId(),ISSUER,"buyer-"+i);
+            members.register(buyer,"测试会员");
+            var quote=quotes.create(buyer,"quote-"+i,List.of(new QuoteSelection(first,1L),new QuoteSelection(second,1L)));
+            requests.add(new Request(buyer,warehouse,"order-"+i,Long.parseLong(quote.quoteId()),first,second));
         }
         return requests;
     }
