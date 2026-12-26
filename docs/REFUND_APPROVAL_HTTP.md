@@ -2,7 +2,7 @@
 
 ## 当前实现
 
-默认关闭的专用审批HTTP已经接通，固定verify→accept，访问与回执使用独立RSA信任集合。真实RSA→HTTP→隔离MySQL用例已存在；历史240项全量与13项专项仅证明当时版本，当前验证以拒绝审计证据目录及CODEX_PROGRESS最新检查点为准。
+默认关闭的专用审批HTTP已经接通，固定verify→accept，访问与回执使用独立RSA信任集合。真实RSA→HTTP→隔离MySQL用例已存在；历史240项全量与13项专项仅证明当时版本，本轮验证见[支付实施计划](PAYMENT_IMPLEMENTATION_PLAN.md)。
 
 ## 拒绝审计合同
 
@@ -40,4 +40,28 @@ RefundApprovalIngressTest检查关闭配置与MVC503、专用audience/HTTPS、ve
 
 FoundationTest#approvalHttpRealAccessAndReceiptSignaturesReachAtomicDatabaseAcceptance将访问JWT与回执验证委托真实Nimbus，独立RSA/JWKS密钥通过HTTP安全链到MySQL；覆盖伪签名、访问密钥冒签、跨租户、错误访问audience和合法重复。该测试使用本地JWKS，不代表生产HTTPS、真实流程身份配置或外部签署通过。
 
-真实流程/渠道联调、KMS轮换、JWKS网络预算、边界审计与告警、容量/容灾、异常退款/退货/正式资格和完整裂变仍是必需门禁。本切片不新增DDL，不修改已执行V001～V017，不部署或修改其他平台。
+真实流程/渠道联调、KMS轮换、JWKS网络预算、边界审计与告警、容量/容灾、异常退款/退货/正式资格和完整裂变仍是必需门禁。回执入口沿用 V017，流程发起单独使用 V063。
+
+## P6 流程发起与投递核查
+
+V063 新增 `tc_refund_workflow`。新版普通待审申请和异常实收全额补偿在占款事务内各写一条命令，免审不写。写入不依赖发送开关。旧版待审批行不自动补发，升级前后按租户核对在途申请，沿用原审批或原到期任务，避免已在外部处理的申请被重新发起。停发不会撤回在途消息，也不停止已批准的原路退款。
+
+### 流程平台合同
+
+|项目|取值与约束|
+|---|---|
+|发起|Kafka 固定主题及 eventType 为 `workflow.command.start.v1`，contractVersion 为 1，source 与 initiator 为 `transaction-center`，tenantId 是十进制字符串|
+|实例去重|租户、流程定义 `tradeRefundReview`、businessKey 退款号、idempotencyKey 审批关联号组成唯一键。消息按退款号分区，重投保持 eventId 及 JSON 原文|
+|变量|approvalRef、amount（最小币种单位）、currency、policyVersion、policyLimit、applicantKey（摘要）、approvalDeadline（UTC）、compensation。流程端须按截止时间关闭过期任务|
+|发起验真|流程侧配置 source 与租户白名单、Kafka ACL 及强制验签。头 `workflow-signature-v1` 为原文 UTF-8 字节的 HMAC-SHA256，采用无填充 Base64URL|
+|决定回传|流程侧须按[回执合同](REFUND_APPROVAL_RECEIPT.md)签发并调用上方 HTTP 入口。普通工作流动作消息不具备资金许可。流程端需要将审批人映射至与申请人一致的身份源|
+
+过程定义部署、实例幂等、超时关闭和签名回传需在流程平台联验。交易中心仅确认 Kafka 投递位置，无法凭此判定实例已经启动。未签收撤回协议前不开放撤回。
+
+### 开关与处置
+
+Worker 独立配置 `TRADE_REFUND_WORKFLOW_ENABLED`（默认 false）、`TRADE_REFUND_WORKFLOW_TENANT`（单一正整数）、`TRADE_REFUND_WORKFLOW_BOOTSTRAP`（专用 Kafka 接入地址）、`TRADE_REFUND_WORKFLOW_KEY`（受控注入至少 32 字节的 Base64URL 密钥）。API 不接收发起密钥。先验证流程部署、消息通道安全与回执服务，再按租户启用。当前生产者沿用仓库 Kafka 客户端配置，未配置客户端 TLS/SASL，未经传输安全与访问控制验收不得连接生产。
+
+1. 按 tenant_id、refund_no 查发起表，使用 event_id、broker_partition、broker_offset 核对流程收件箱。PENDING 包含 30 秒租约内的在途消息，过期重领使用原号。发送未确认指数退避，最多发送十次。REVIEW 需核查消息完整性和外部实例，禁止通过改审批结果或重建退款恢复。SKIPPED 表示发送前已过期或已离开待审状态。
+2. 按退款号关联 `tc_refund`、`tc_refund_approval_receipt` 和操作审计，校验审批关联、人工主体摘要、版本和证据。拒绝请求用 ARJ 编号核对。监控 `trade.refund.workflow` 的 RETRY、STALE、REVIEW、ERROR 和待审积压时长。关闭投递开关时仍需检查历史积压。
+3. 已批准后按原实收和原商户退款号核查。受理或结果未知时继续预占，拒绝与未派发过期只释放该笔。异常款使用独立 EXCESS 预算，不冲减正常消费。已有资金证据时优先核对账本和渠道流水，禁止另起退款号。

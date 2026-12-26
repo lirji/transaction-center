@@ -13,7 +13,7 @@ P4 更新。第 2 节试点下单新增支付权威登记与规则签收，第 5
 | commerce-platform | [结算试点](CHECKOUT_PILOT.md)已有报价核验和原生下单 | 商城管理商品展示与购物车。试点订单由交易中心唯一收款和退款，商城显示其结果 | 商城按引用查原订单，禁止回落到本地沙箱收款 |
 | marketing-lowcode-platform | 已有资金回执入口和营销侧交易事件解码 | 营销计算优惠、预留预算、核销及冲正；交易冻结金额、验签和提供订单证据 | 营销按引用补查，不凭支付页返回值释放 |
 | risk-platform | 已有 [PaymentRiskProvider](../transaction-payment/src/main/java/com/lrj/trade/payment/PaymentRiskProvider.java)，[P3 适配器](PAYMENT_RISK_WORKER.md) 默认关闭，正式授权待签收 | 交易调用同步决策，风控给受时效约束的结论 | 交易保留 WAIT 和任务，超期走关单流程 |
-| workflow-platform | 已有[审批回执接收](REFUND_APPROVAL_HTTP.md)，发起与流程侧回传待接 | 交易持有额度和退款状态，Flowable 处理人工审批 | 工作流重投原回执，交易按版本裁决 |
+| workflow-platform | 已有[审批回执接收](REFUND_APPROVAL_HTTP.md)，交易侧已接发起，流程定义与签名回传待联验 | 交易持有额度和退款状态，Flowable 处理人工审批 | 工作流重投原回执，交易按版本裁决 |
 | wms-platform | 已有[履约及退货入口](FULFILLMENT_OPERATIONS.md)，自动接线待接 | 交易库存管可售承诺，WMS 管实物作业。实际交付与验收证据回传 | 履约适配器去重、补查、隔离超量 |
 | recon-platform | 已有[资金事实和差异接口](RECONCILIATION_OPERATIONS.md)，渠道文件导入与双端验收待接 | 对账侧采集账单和匹配，交易侧只提供事实、受理差异、发起只查单 | 财务复核、记录证据，不自动改账 |
 | benefit-center、erp-platform | 本阶段仅设计订阅，按需求启用 | 权益中心按合格订单发放或追回，ERP 记账与核销 | 消费侧独立重试与冲销，不修改交易收款结论 |
@@ -58,7 +58,7 @@ sequenceDiagram
 
 **风控。** P3 已在 Worker 端按配置装配 RiskPlatformPaymentRiskProvider，启动断言仅一个提供方。按 [RiskEvaluation](../transaction-payment/src/main/java/com/lrj/trade/payment/model/RiskEvaluation.java) 固化 evaluationNo、tenantId、requestNo、inputHash、订单、会员、商户、金额和币种。与风控方签收实际 URL、认证和字段白名单后才开启。使用现有 3 秒预算，响应绑定原四元组，保存 decisionId、ruleVersion、modelVersion、validUntil。按 [PaymentRiskPort](../transaction-payment/src/main/java/com/lrj/trade/payment/PaymentRiskPort.java) 只接受 ALLOW、DENY、WAIT。外部 REVIEW 暂映射 WAIT 并关联人工案件，不能新增同名内部动作。首次与安全补建均须重查有效期；风控中断不阻断历史查单、收证和退款。
 
-**审批。** 提议以 tenantId + refundNo + approvalRef 为关联键，事务内登记发起任务，事务外发起 Flowable，重复提交返回原实例。冻结审批策略、金额、币种、申请人和到期时间。审批方用专用机器身份 POST /api/v1/trade/integrations/refund-approvals，提交独立签名回执。验签、事件去重、申请人与审批人分离、版本检查通过后才唤醒退款。逾期回执不得复活额度；撤回应先确认未提交并终止流程，未提供撤回契约前不开放按钮。
+**审批。** 以 tenantId + refundNo + approvalRef 为关联键，事务内登记发起命令，事务外向流程平台投递，重复提交须由平台返回原实例。冻结审批策略、金额、币种、申请人和到期时间。审批方用专用机器身份 POST /api/v1/trade/integrations/refund-approvals，提交独立签名回执。验签、事件去重、申请人与审批人分离、版本检查通过后才唤醒退款。逾期回执不得复活额度；撤回应先确认未提交并终止流程，未提供撤回契约前不开放按钮。
 
 **运行时。** 依据[配置](../transaction-server/src/main/resources/application.yml)和 [WorkerRuntimeConfiguration](../transaction-server/src/main/java/com/lrj/trade/server/WorkerRuntimeConfiguration.java)，逐环境核对下表。仅在授权环境启用，禁止批量打开全部开关。
 

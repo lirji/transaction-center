@@ -2,7 +2,7 @@
 
 ## 原要求与现有能力
 
-依据原FINAL_PLAN 6.2/6.4与TC14/17：每笔真实资金保留，多付或关单后矛盾成功不得二次履约，进入唯一原路补偿；异常退款必须审批，UNKNOWN不释放。PaymentRefundPort已支持异常来源资金预占和成功记账，RefundService尚仅提供正常本人申请。
+依据原FINAL_PLAN 6.2/6.4与TC14/17：每笔真实资金保留，多付或关单后矛盾成功不得二次履约，进入唯一原路补偿；异常退款必须审批，UNKNOWN不释放。PaymentRefundPort已支持异常来源资金预占和成功记账，RefundService 对异常实收按原收款号唯一申请，V063 同事务登记[审批发起命令](REFUND_APPROVAL_HTTP.md)。
 
 ## 本地应用实现约束
 
