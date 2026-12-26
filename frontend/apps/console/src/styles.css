@@ -460,3 +460,10 @@ body:has(.modal-card[open]) { overflow: hidden; }
 .column-navigation button:enabled:hover { background: color-mix(in srgb, currentColor 7%, transparent); }
 .column-navigation button:focus-visible, .table-scroll:focus-visible { outline: 2px solid #3274cd; outline-offset: -2px; }
 @media (pointer: coarse) { .column-navigation button { min-height: 42px; } }
+
+.product-review { max-height: 34dvh; margin: 0; padding: 0; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+.product-review li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 10px 12px; }
+.product-review li + li { border-top: 1px solid var(--line-soft); }
+.product-review li div { flex: 1 1 140px; overflow-wrap: anywhere; }
+.product-review small { display: block; margin-top: 3px; color: var(--ink-600); }
+.product-review span { white-space: nowrap; font-variant-numeric: tabular-nums; }
