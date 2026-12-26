@@ -24,12 +24,27 @@ export function FulfillmentPage() {
   const fulfill = useMutation({
     mutationFn: (payload: { orderNo: string; sourceRequestId: string; deliveryRef: string }) =>
       api.createFulfillment(payload.orderNo, { sourceRequestId: payload.sourceRequestId, deliveryRef: payload.deliveryRef }),
-    onSuccess: () => { setConfirmOpen(false); setChecked('') },
+    onSuccess: () => {
+      setConfirmOpen(false)
+      setSourceRequestId('')
+      setDeliveryRef('')
+      if (checked) void check.refetch()
+    },
   })
+
+  function changeOrder(next: string) {
+    if (next.trim() !== orderNo.trim()) {
+      setChecked('')
+      setSourceRequestId('')
+      setDeliveryRef('')
+      fulfill.reset()
+    }
+    setOrderNo(next)
+  }
 
   function submit(event: FormEvent) {
     event.preventDefault()
-    if (!canWrite || !orderNo.trim() || !sourceRequestId.trim() || !deliveryRef.trim()) return
+    if (fulfill.isPending || !canWrite || !orderNo.trim() || !sourceRequestId.trim() || !deliveryRef.trim()) return
     setConfirmOpen(true)
   }
 
@@ -41,18 +56,11 @@ export function FulfillmentPage() {
       />
       {!canWrite ? <StateBanner tone="warn" title="当前令牌不能声明履约" detail="写入需要 trade.fulfillment.write。" /> : null}
       <div className="registry-layout fulfillment-layout">
-        <Panel className="settings-form">
-          <h2>交付信息</h2>
-          <MutationBanner error={fulfill.error} success={fulfill.data ? `履约单 ${fulfill.data.resourceNo} · ${fulfill.data.status}` : undefined} />
-          <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" aria-haspopup="dialog" loading={fulfill.isPending} disabled={!orderNo.trim() || !sourceRequestId.trim() || !deliveryRef.trim() || !canWrite}>声明已交付</Button>}>
-            <Field label="订单号" hint="可从订单详情带入。"><input value={orderNo} onChange={(event) => { setChecked(''); setOrderNo(event.target.value) }} placeholder="ORD-…" required /></Field>
-            <Field label="来源请求号"><input value={sourceRequestId} onChange={(event) => setSourceRequestId(event.target.value)} required /></Field>
-            <Field label="交付凭证引用"><input value={deliveryRef} onChange={(event) => setDeliveryRef(event.target.value)} required /></Field>
-          </StackForm>
-        </Panel>
         <Panel className="record-summary">
           <h2>交付前核对</h2>
-          <p>确认订单的全部商品已实际交付，并准备可追溯的凭证引用。</p>
+          <Field label="订单号" hint="可从订单详情带入。更换订单会清空请求号与凭证。">
+            <input value={orderNo} onChange={event => changeOrder(event.target.value)} placeholder="ORD-…" required />
+          </Field>
           <Button disabled={!orderNo.trim()} loading={!!checked && check.isFetching}
             onClick={() => checked === orderNo.trim() ? void check.refetch() : setChecked(orderNo.trim())}>
             {checked ? '重新核对' : '核对订单'}
@@ -67,6 +75,15 @@ export function FulfillmentPage() {
           {orderNo.trim()
             ? <Link target="_blank" rel="noopener" title="在新标签页打开" className="button secondary" to={`/orders/${encodeURIComponent(orderNo.trim())}?section=fulfillment`}>核对订单与履约记录</Link>
             : <Link target="_blank" rel="noopener" title="在新标签页打开" className="button secondary" to="/orders">查找订单</Link>}
+        </Panel>
+        <Panel className="settings-form">
+          <h2>交付信息</h2>
+          <p>请确认整单商品均已实际交付，并填写可追溯的凭证。</p>
+          <MutationBanner error={fulfill.error} success={fulfill.data ? `履约单 ${fulfill.data.resourceNo} · ${fulfill.data.status === 'DELIVERED' ? '已交付' : fulfill.data.status}` : undefined} />
+          <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" aria-haspopup="dialog" loading={fulfill.isPending} disabled={!orderNo.trim() || !sourceRequestId.trim() || !deliveryRef.trim() || !canWrite}>声明已交付</Button>}>
+            <Field label="来源请求号"><input value={sourceRequestId} onChange={(event) => setSourceRequestId(event.target.value)} required /></Field>
+            <Field label="交付凭证引用"><input value={deliveryRef} onChange={(event) => setDeliveryRef(event.target.value)} required /></Field>
+          </StackForm>
         </Panel>
       </div>
       {confirmOpen ? (

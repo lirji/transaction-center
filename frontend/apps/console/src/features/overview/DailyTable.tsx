@@ -9,25 +9,34 @@ import {
   type OnChangeFn,
 } from '@tanstack/react-table'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '../../components/ui/table'
-import { fields, number, type Day } from './dailyFields'
+import { displayYuan, fields, number, type Day } from './dailyFields'
 
 // 金额是最小单位整数字符串，排序和展示都不能经由浮点数转换。
-const columns: ColumnDef<Day>[] = fields.map(([key, title]) => ({
+const buildColumns = (yuan: boolean): ColumnDef<Day>[] => fields.map(([key, title]) => ({
   id: key,
   header: title,
   accessorFn: (row) => (key === 'day' ? row.day : BigInt(row[key])),
   sortingFn: 'basic',
   sortDescFirst: true,
-  cell: ({ row }) => (key === 'day' ? row.original.day : number.format(BigInt(row.original[key]))),
+  cell: ({ row }) => {
+    if (key === 'day') return row.original.day
+    const value = row.original[key]
+    return yuan && typeof value === 'string' ? displayYuan(value) : number.format(BigInt(value))
+  },
 }))
 
+const yuanColumns = buildColumns(true)
+const minorColumns = buildColumns(false)
+
 export default function DailyTable({
+  yuan,
   daily,
   date,
   sorting,
   setSorting,
   select,
 }: {
+  yuan: boolean
   daily: Day[]
   date: string
   sorting: SortingState
@@ -36,7 +45,7 @@ export default function DailyTable({
 }) {
   const table = useReactTable({
     data: daily,
-    columns,
+    columns: yuan ? yuanColumns : minorColumns,
     getRowId: (row) => row.day,
     state: { sorting },
     onSortingChange: setSorting,

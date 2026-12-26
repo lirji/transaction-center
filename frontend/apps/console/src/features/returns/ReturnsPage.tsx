@@ -4,13 +4,12 @@ import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
 import { adminReturnViewSchema } from '../../shared/api/schemas'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
-import { Select } from '../../components/Select'
+import { InspectionForm } from './InspectionForm'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Badge, Button, ConfirmDialog, Field, PageHeader, Panel, StackForm, StateBanner } from '../../components/ui'
+import { Badge, Button, Field, PageHeader, Panel, StackForm, StateBanner } from '../../components/ui'
 import { api } from '../../shared/api/client'
 import { MutationBanner, PageQueryGate } from '../../shared/ui/QueryGate'
-import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
 import { parseInteger, parsePositiveId } from '../../shared/api/money'
 import { describeProblem } from '../../shared/api/client'
 import { FormValidationError, parseMemberId, parseTimeWindow } from '../../shared/api/validate'
@@ -32,12 +31,8 @@ export function ReturnsPage() {
   const [orderItemId, setOrderItemId] = useState('')
   const [warehouseId, setWarehouseId] = useState('')
   const [quantity, setQuantity] = useState('')
-  const [result, setResult] = useState<'ACCEPTED' | 'PARTIAL' | 'REJECTED'>('ACCEPTED')
-  const [restockQuantity, setRestockQuantity] = useState('0')
-  const [evidenceRef, setEvidenceRef] = useState('')
   const [formError, setFormError] = useState('')
   const [filterError, setFilterError] = useState('')
-  const [confirmInspect, setConfirmInspect] = useState(false)
   const [returnNoFilter, setReturnNoFilter] = useState(() => params.get('returnNo') ?? '')
   const [orderNo, setOrderNo] = useState(() => params.get('orderNo') ?? '')
   const [memberId, setMemberId] = useState(() => params.get('memberId') ?? '')
@@ -78,26 +73,12 @@ export function ReturnsPage() {
   const create = useMutation({
     mutationFn: api.createReturn,
     onSuccess: async (resource) => {
+      setLookup(resource.resourceNo)
       setActiveNo(resource.resourceNo)
       await queryClient.invalidateQueries({ queryKey: ['return'] })
       await queryClient.invalidateQueries({ queryKey: ['admin-returns'] })
     },
   })
-  const inspect = useMutation({
-    mutationFn: (payload: { returnNo: string; version: number; result: 'ACCEPTED' | 'PARTIAL' | 'REJECTED'; restockQuantity: number; evidenceRef: string }) =>
-      api.inspectReturn(payload.returnNo, payload.version, {
-        result: payload.result,
-        restockQuantity: payload.restockQuantity,
-        evidenceRef: payload.evidenceRef,
-      }),
-    onSuccess: async () => {
-      setConfirmInspect(false)
-      await queryClient.invalidateQueries({ queryKey: ['return', activeNo] })
-      await queryClient.invalidateQueries({ queryKey: ['admin-returns'] })
-    },
-    onError: (error) => void invalidateIfVersionConflict(queryClient, error, ['return', activeNo]),
-  })
-
   function selectReturn(returnNo: string) {
     setLookup(returnNo)
     setActiveNo(returnNo)
@@ -120,18 +101,6 @@ export function ReturnsPage() {
         warehouseId: warehouseId.trim(),
         quantity: parseInteger(quantity, '数量', { min: 1 }),
       })
-    } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : '输入无效')
-    }
-  }
-
-  function submitInspect(event: FormEvent) {
-    event.preventDefault()
-    if (!detail.data) return
-    setFormError('')
-    try {
-      parseInteger(restockQuantity, '回库数量', { min: 0 })
-      setConfirmInspect(true)
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : '输入无效')
     }
@@ -177,7 +146,7 @@ export function ReturnsPage() {
       />
       <WorkSections sections={[{ id: 'return-queue', label: '退货记录' }, { id: 'return-lookup', label: '查询与验收记录' }, { id: 'return-apply', label: '申请退货' }, { id: 'return-inspect', label: '验收退货' }]} />
       {!canWrite ? <StateBanner tone="warn" title="当前令牌不能申请或验收退货" detail="仍可查询列表与详情。写入需要 trade.return.write。" /> : null}
-      <MutationBanner error={create.error ?? inspect.error} success={create.data ? `已申请 ${create.data.resourceNo}` : inspect.data ? '已验收' : undefined} />
+      <MutationBanner error={create.error} success={create.data ? `已申请 ${create.data.resourceNo}` : undefined} />
       <Panel className="table-panel queue-results" id="return-queue" tabIndex={-1}>
         <div className="queue-heading"><h2 className="table-title">退货结果</h2><p>按退货单号、订单或验收状态定位记录。</p></div>
         <div className="queue-filter">
@@ -254,39 +223,12 @@ export function ReturnsPage() {
         </Panel>
         <Panel id="return-inspect" tabIndex={-1}>
           <h2>验收</h2>
-          {detail.data ? <StackForm onSubmit={submitInspect} actions={<Button tone="primary" type="submit" aria-haspopup="dialog" loading={inspect.isPending} disabled={!canWrite}>提交验收</Button>}>
-            <Field label="验收结果">
-              <Select value={result} onChange={(value) => setResult(value as typeof result)}>
-                <option value="ACCEPTED">验收通过</option>
-                <option value="PARTIAL">部分通过</option>
-                <option value="REJECTED">拒绝验收</option>
-              </Select>
-            </Field>
-            <Field label="回库数量"><input value={restockQuantity} onChange={(event) => setRestockQuantity(event.target.value)} /></Field>
-            <Field label="验收凭证"><input value={evidenceRef} onChange={(event) => setEvidenceRef(event.target.value)} required /></Field>
-          </StackForm> : <p>选择一笔退货记录后填写验收结果。</p>}
+          {detail.data && !detail.isError
+            ? <InspectionForm key={JSON.stringify([detail.data.returnNo, detail.data.version])}
+              row={detail.data} lookup={activeNo} canWrite={canWrite} />
+            : <p>选择一笔退货记录后填写验收结果。</p>}
         </Panel>
       </div>
-      {confirmInspect && detail.data ? (
-        <ConfirmDialog
-          title="确认验收"
-          description={`returnNo=${detail.data.businessNo ?? detail.data.returnNo} · expectedVersion=${detail.data.version}。验收才会产生实收事实。`}
-          confirmLabel="确认验收"
-          tone="primary"
-          pending={inspect.isPending}
-          onClose={() => setConfirmInspect(false)}
-          onConfirm={() => inspect.mutate({
-            returnNo: detail.data.returnNo,
-            version: detail.data.version,
-            result,
-            restockQuantity: parseInteger(restockQuantity, '回库数量', { min: 0 }),
-            evidenceRef: evidenceRef.trim(),
-          })}
-        >
-          <MutationBanner error={inspect.error} />
-          <p>结论 {result} · 回库 {restockQuantity}</p>
-        </ConfirmDialog>
-      ) : null}
     </div>
   )
 }

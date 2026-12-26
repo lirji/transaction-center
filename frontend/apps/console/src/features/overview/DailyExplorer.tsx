@@ -10,6 +10,8 @@ const DailyTable = lazy(() => import('./DailyTable'))
 
 export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
   const { daily, currency } = analysis
+  const [minor, setMinor] = useState(false)
+  const yuan = currency === 'CNY' && !minor
   const [date, setDate] = useState<string>()
   const [sorting, setSorting] = useState<SortingState>([{ id: 'day', desc: true }])
   const [view, setView] = useState('trend')
@@ -115,13 +117,13 @@ export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
             >
               <ChevronRight size={16} />
             </button>
-            <small>{currency === 'CNY' ? '金额单位 · 元' : `${currency} · 最小单位`}</small>
+            <small>{yuan ? '金额单位 · 元' : `${currency} · 最小单位`}</small>
           </div>
           <dl>
             {fields.map(([key, title]) => key !== 'day' && (
               <div key={key}>
                 <dt>{title}</dt>
-                <dd>{currency === 'CNY' && typeof day[key] === 'string'
+                <dd>{yuan && typeof day[key] === 'string'
                   ? displayYuan(day[key]) : number.format(BigInt(day[key]))}</dd>
               </div>
             ))}
@@ -129,9 +131,14 @@ export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
         </aside>
       </TabsContent>
       <TabsContent value="details">
-        <p className="panel-note">北京时间 · 金额按 {currency} 最小单位展示</p>
+        <div className="explorer-tools">
+          <p className="panel-note">北京时间 · {yuan ? '金额单位为人民币元' : `金额按 ${currency} 最小单位展示`}</p>
+          {currency === 'CNY' && <button className="button secondary" type="button"
+            onClick={() => setMinor(!minor)}>{yuan ? '按分查看' : '按元查看'}</button>}
+        </div>
         <Suspense fallback={<p role="status">正在加载每日明细…</p>}>
           <DailyTable
+            yuan={yuan}
             daily={daily}
             date={day.day}
             sorting={sorting}

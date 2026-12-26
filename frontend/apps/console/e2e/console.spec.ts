@@ -864,6 +864,8 @@ test('新版经营分析按日联动，金额精确排序且经典版仍可用',
   const table = page.getByRole('table', { name: '每日订单与资金明细' })
   const sort = table.getByRole('button', { name: '净收款' })
   await sort.click()
+  await expect(table.locator('tbody tr').first()).toContainText('90,071,992,547,409.93')
+  await page.getByRole('button', { name: '按分查看' }).click()
   await expect(table.locator('tbody tr').first()).toContainText('9,007,199,254,740,993')
   await sort.click()
   await expect(table.locator('tbody tr').first()).toContainText('-99')
