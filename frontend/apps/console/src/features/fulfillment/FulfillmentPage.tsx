@@ -16,7 +16,7 @@ export function FulfillmentPage() {
   const [orderNo, setOrderNo] = useState(() => params.get('orderNo') ?? '')
   const [checked, setChecked] = useState('')
   const check = useQuery({
-    queryKey: ['admin-order', checked], queryFn: () => api.order(checked), enabled: !!checked, retry: false,
+    queryKey: ['admin-order', checked], queryFn: ({ signal }) => api.order(checked, signal), enabled: !!checked, retry: false,
   })
   const [sourceRequestId, setSourceRequestId] = useState('')
   const [deliveryRef, setDeliveryRef] = useState('')

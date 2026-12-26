@@ -18,7 +18,7 @@ export function JobDetailPage() {
   const { jobId = '' } = useParams()
   const detail = useQuery({
     queryKey: ['admin-job', jobId],
-    queryFn: () => api.job(jobId),
+    queryFn: ({ signal }) => api.job(jobId, signal),
     retry: false,
     enabled: Boolean(jobId),
   })

@@ -59,7 +59,7 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
   const listSearch = typeof location.state?.ordersSearch === 'string' ? location.state.ordersSearch : ''
   const detail = useQuery({
     queryKey: ['admin-order', orderNo],
-    queryFn: () => api.order(orderNo),
+    queryFn: ({ signal }) => api.order(orderNo, signal),
     retry: false,
     enabled: Boolean(orderNo),
   })

@@ -160,7 +160,8 @@ async function request<T>(path: string, init: RequestInit | undefined, parse: (v
   const timeout = window.setTimeout(() => controller.abort(), runtimeConfig.requestTimeoutMs)
   const parentAbort = init?.signal
   const onAbort = () => controller.abort()
-  parentAbort?.addEventListener('abort', onAbort)
+  if (parentAbort?.aborted) controller.abort()
+  else parentAbort?.addEventListener('abort', onAbort)
   try {
     const response = await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
       ...init,
@@ -182,6 +183,7 @@ async function request<T>(path: string, init: RequestInit | undefined, parse: (v
     if (!text) return parse(undefined)
     return parse(JSON.parse(text) as unknown)
   } catch (cause) {
+    if (parentAbort?.aborted) throw parentAbort.reason
     if (cause instanceof ApiProblem) throw cause
     if (cause instanceof Error && cause.name === 'ContractMismatch') {
       throw new ApiProblem(fallbackFailure(502, 'Bad Gateway', '接口返回与 OpenAPI 合同不符'), 502)
@@ -301,8 +303,8 @@ export const api = {
 
   searchProducts: (query: { after?: string; limit?: number; productNo?: string; skuNo?: string; name?: string; status?: string } = {}) =>
     request(`${admin}/products/search${pageQuery(query)}`, undefined, (value) => parseArray(adminProductSchema, value)),
-  product: (id: string) =>
-    request(`${admin}/products/${encodeURIComponent(id)}`, undefined, (value) => parseWith(productSchema, value)),
+  product: (id: string, signal?: AbortSignal) =>
+    request(`${admin}/products/${encodeURIComponent(id)}`, { signal }, (value) => parseWith(productSchema, value)),
   createProduct: (body: { productNo: string; name: string; skuNo: string; unitPrice: number; currency: string }) =>
     request(`${admin}/products`, {
       method: 'POST',
@@ -405,8 +407,8 @@ export const api = {
     }, (value) => parseWith(refundPolicySchema, value)),
   refunds: (query: RefundQueueQuery = {}, signal?: AbortSignal) =>
     request(`${admin}/refunds${refundQueueQuery(query)}`, { signal }, (value) => parseArray(refundQueueItemSchema, value)),
-  refund: (refundNo: string) =>
-    request(`${admin}/refunds/${encodeURIComponent(refundNo)}`, undefined, (value) => parseWith(adminRefundDetailSchema, value)),
+  refund: (refundNo: string, signal?: AbortSignal) =>
+    request(`${admin}/refunds/${encodeURIComponent(refundNo)}`, { signal }, (value) => parseWith(adminRefundDetailSchema, value)),
   operationAudits: (query: { limit?: number; cursor?: string; resourceType?: string; resourceRef?: string; createdFrom?: string; createdTo?: string }, signal?: AbortSignal) => {
     const search = new URLSearchParams()
     for (const [key, value] of Object.entries(query)) {
@@ -524,12 +526,12 @@ export const api = {
       throw cause
     }
   },
-  order: (orderNo: string) =>
-    request(`${admin}/orders/${encodeURIComponent(orderNo)}`, undefined, (value) => parseWith(adminOrderDetailSchema, value)),
+  order: (orderNo: string, signal?: AbortSignal) =>
+    request(`${admin}/orders/${encodeURIComponent(orderNo)}`, { signal }, (value) => parseWith(adminOrderDetailSchema, value)),
   payments: (query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
     request(`${admin}/payments${pageQuery(query)}`, { signal }, (value) => parsePage(adminPaymentViewSchema, value)),
-  payment: (paymentNo: string) =>
-    request(`${admin}/payments/${encodeURIComponent(paymentNo)}`, undefined, (value) => parseWith(adminPaymentDetailSchema, value)),
+  payment: (paymentNo: string, signal?: AbortSignal) =>
+    request(`${admin}/payments/${encodeURIComponent(paymentNo)}`, { signal }, (value) => parseWith(adminPaymentDetailSchema, value)),
   paymentAttempts: (paymentNo: string, query: Record<string, QueryScalar> = {}) =>
     request(`${admin}/payments/${encodeURIComponent(paymentNo)}/attempts${pageQuery(query)}`, undefined, (value) => parsePage(adminAttemptViewSchema, value)),
   paymentReceipts: (query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
@@ -538,12 +540,12 @@ export const api = {
     request(`${admin}/payment-receipts/${encodeURIComponent(receiptNo)}`, undefined, (value) => parseWith(adminReceiptDetailSchema, value)),
   quotes: (query: Record<string, QueryScalar> = {}) =>
     request(`${admin}/quotes${pageQuery(query)}`, undefined, (value) => parsePage(adminQuoteViewSchema, value)),
-  quote: (quoteId: string) =>
-    request(`${admin}/quotes/${encodeURIComponent(quoteId)}`, undefined, (value) => parseWith(adminQuoteDetailSchema, value)),
+  quote: (quoteId: string, signal?: AbortSignal) =>
+    request(`${admin}/quotes/${encodeURIComponent(quoteId)}`, { signal }, (value) => parseWith(adminQuoteDetailSchema, value)),
   jobs: (query: Record<string, QueryScalar> = {}) =>
     request(`${admin}/jobs${pageQuery(query)}`, undefined, (value) => parsePage(adminJobViewSchema, value)),
-  job: (jobId: string) =>
-    request(`${admin}/jobs/${encodeURIComponent(jobId)}`, undefined, (value) => parseWith(adminJobDetailSchema, value)),
+  job: (jobId: string, signal?: AbortSignal) =>
+    request(`${admin}/jobs/${encodeURIComponent(jobId)}`, { signal }, (value) => parseWith(adminJobDetailSchema, value)),
   orderReferralEvidence: (orderNo: string, signal?: AbortSignal) =>
     request(`${admin}/orders/${encodeURIComponent(orderNo)}/referral-evidence`, { signal }, (value) => parseWith(adminOrderEvidenceSchema, value)),
   queryMemberEligibility: (memberId: string, body: { policyVersion: 'REGISTERED_DURING_CAMPAIGN_V1' | 'NEVER_CONFIRMED_PAID_V1'; campaignStartAt?: string; evaluatedAt?: string }) =>

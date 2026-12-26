@@ -32,7 +32,7 @@ export function PaymentDetailPage() {
   const [status, setStatus] = useState('')
   const detail = useQuery({
     queryKey: ['admin-payment', paymentNo],
-    queryFn: () => api.payment(paymentNo),
+    queryFn: ({ signal }) => api.payment(paymentNo, signal),
     retry: false,
     enabled: Boolean(paymentNo),
   })

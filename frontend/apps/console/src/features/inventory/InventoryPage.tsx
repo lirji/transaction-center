@@ -88,9 +88,11 @@ export function InventoryPage() {
       setConfirmation(undefined)
       setDelta('')
       setReason('')
-      await queryClient.invalidateQueries({ queryKey: ['inventories'] })
-      await queryClient.invalidateQueries({ queryKey: ['inventory-alerts'] })
-      await queryClient.invalidateQueries({ queryKey: ['ledgers'] })
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['inventories'] }),
+        queryClient.invalidateQueries({ queryKey: ['inventory-alerts'] }),
+        queryClient.invalidateQueries({ queryKey: ['ledgers'] }),
+      ])
     },
   })
 
