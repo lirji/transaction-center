@@ -21,14 +21,15 @@
     </constructor>
   </resultMap>
   <select id="nextTenant" resultMap="candidate" useCache="false">
-    SELECT candidate.tenant_id,
-      (SELECT j.next_run_at &lt;= UTC_TIMESTAMP(3)
-       FROM tc_job_lease j FORCE INDEX (idx_job_due)
-       WHERE j.tenant_id=candidate.tenant_id AND j.job_type=candidate.job_type AND j.runnable=1
-       ORDER BY j.next_run_at,j.id LIMIT 1) AS due
-    FROM tc_job_lease candidate FORCE INDEX (idx_job_tenant_rotation)
-    WHERE candidate.job_type=#{type} AND candidate.runnable=1 AND candidate.tenant_id&gt;#{after}
-    ORDER BY candidate.tenant_id LIMIT 1
+    SELECT j.tenant_id, j.next_run_at &lt;= UTC_TIMESTAMP(3) AS due
+    FROM tc_job_lease j FORCE INDEX (idx_job_due)
+    WHERE j.job_type=#{type} AND j.runnable=1 AND j.tenant_id=(
+      SELECT candidate.tenant_id
+      FROM tc_job_lease candidate FORCE INDEX (idx_job_tenant_rotation)
+      WHERE candidate.job_type=#{type} AND candidate.runnable=1 AND candidate.tenant_id&gt;#{after}
+      ORDER BY candidate.tenant_id LIMIT 1
+    )
+    ORDER BY j.next_run_at,j.id LIMIT 1
   </select>
   <resultMap id="lease" type="com.lrj.trade.jobs.model.JobLease">
     <constructor>

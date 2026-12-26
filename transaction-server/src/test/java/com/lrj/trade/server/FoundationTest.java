@@ -4174,7 +4174,8 @@ class FoundationTest {
         long tenant=TENANTS.incrementAndGet(); enqueueJob(tenant,"indexed-discovery");
         var statement=sqlSessions.getConfiguration().getMappedStatement("com.lrj.trade.jobs.mapper.JobLeaseMapper.nextTenant");
         var bound=statement.getBoundSql(Map.of("type","PAYMENT_RECOVER","after",tenant-1));
-        var plans=jdbc.queryForList("EXPLAIN "+bound.getSql(),"PAYMENT_RECOVER",tenant-1);
+        var plans=jdbc.queryForList("EXPLAIN "+bound.getSql(),"PAYMENT_RECOVER","PAYMENT_RECOVER",tenant-1);
+        System.out.println("WORKER_PLAN "+plans);
         var due=plans.stream().filter(row -> "j".equals(row.get("table"))).findFirst().orElseThrow();
         assertEquals("idx_job_due",due.get("key"));
         assertFalse(String.valueOf(due.get("Extra")).toLowerCase(Locale.ROOT).contains("filesort"));
