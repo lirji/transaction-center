@@ -1852,7 +1852,7 @@ class FoundationTest {
 
     @Test void memberV1OutboxFailureRollsBackRegistrationAndRejectsMissingTransaction() {
         Actor actor=actor(); var outbox=application.getBean(Outbox.class);
-        assertThrows(org.springframework.transaction.IllegalTransactionStateException.class,()->outbox.memberRegistered(actor.tenantId(),1,clock.instant()));
+        assertThrows(org.springframework.transaction.IllegalTransactionStateException.class,()->outbox.memberRegistered(MemberRegisteredEvent.create(actor.tenantId(),1,clock.instant())));
         var failedMapper=mock(com.lrj.trade.core.mapper.OutboxMapper.class);
         when(failedMapper.insertV1Event(anyLong(),anyString(),anyString(),anyString(),anyString())).thenThrow(new org.springframework.dao.DataIntegrityViolationException("模拟事件持久化失败"));
         var service=new MemberService(memberMapper,application.getBean(Commands.class),new Outbox(failedMapper,jobLeases),auditWriter,clock);

@@ -47,7 +47,7 @@ public class MemberService implements MemberTradingPort {
             mapper.insertMember(actor.tenantId(),actor.key(),actor.issuer(),actor.subject(),displayName,registeredAt);
             long id = mapper.findIdByIdentity(actor.tenantId(),actor.key());
             mapper.insertTradeFact(actor.tenantId(),id);
-            outbox.memberRegistered(actor.tenantId(),id,registeredAt);
+            outbox.memberRegistered(MemberRegisteredEvent.create(actor.tenantId(), id, registeredAt));
             return Long.toString(id);
         });
     }
