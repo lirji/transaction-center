@@ -13812,6 +13812,260 @@
           }
         }
       }
+    },
+    "/api/v1/trade/admin/operations-reviews/{kind}/{target}": {
+      "get": {
+        "summary": "读取指定版本最近复核及本人可执行操作",
+        "parameters": [
+          {
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CHANNEL",
+                "CASE"
+              ]
+            },
+            "in": "path"
+          },
+          {
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          },
+          {
+            "name": "version",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "canRequest": {
+                      "type": "boolean"
+                    },
+                    "canReview": {
+                      "type": "boolean"
+                    },
+                    "reviewNo": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "action": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "status": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "ticket": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "canRequest",
+                    "canReview"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "权限、版本、状态或参数不符合要求"
+          }
+        }
+      },
+      "post": {
+        "summary": "申请或独立复核渠道启停、差异意见",
+        "description": "trade.admin 加 trade.channel 或 trade.reconciliation 下的 .request 或 .review。申请带 ticket，决定带 reviewNo。默认关闭。",
+        "parameters": [
+          {
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "CHANNEL",
+                "CASE"
+              ]
+            },
+            "in": "path"
+          },
+          {
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "description": "单个强版本标签，必须与正文expectedVersion一致；相同命令重放保留原条件。",
+            "schema": {
+              "type": "string",
+              "pattern": "^\"(0|[1-9][0-9]{0,18})\"$",
+              "maxLength": 21
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "FREEZE",
+                      "REOPEN",
+                      "ESCALATE",
+                      "VERIFIED",
+                      "APPROVED",
+                      "REJECTED"
+                    ]
+                  },
+                  "expectedVersion": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "ticket": {
+                    "type": "string",
+                    "pattern": "^[A-Z][A-Z0-9]{1,15}-[0-9]{1,12}$"
+                  },
+                  "reviewNo": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "required": [
+                  "expectedVersion",
+                  "action"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "reviewNo": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "reviewNo"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "权限、版本、状态或参数不符合要求"
+          }
+        }
+      }
+    },
+    "/api/v1/trade/admin/orders/{orderNo}/funds": {
+      "get": {
+        "summary": "汇总原订单全部收款，金额为最小单位十进制字符串",
+        "parameters": [
+          {
+            "name": "orderNo",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "成功",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "currency": {
+                      "type": "string"
+                    },
+                    "normal": {
+                      "type": "string"
+                    },
+                    "abnormal": {
+                      "type": "string"
+                    },
+                    "refunded": {
+                      "type": "string"
+                    },
+                    "reserved": {
+                      "type": "string"
+                    },
+                    "available": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "currency",
+                    "normal",
+                    "abnormal",
+                    "refunded",
+                    "reserved",
+                    "available"
+                  ]
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "权限、版本、状态或参数不符合要求"
+          }
+        }
+      }
     }
   },
   "components": {

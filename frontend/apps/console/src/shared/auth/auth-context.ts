@@ -53,6 +53,7 @@ export const unauthenticatedState: AuthState = {
 }
 
 const TEST_SCOPES = [
+  "trade.channel.request", "trade.channel.review", "trade.reconciliation.request", "trade.reconciliation.review",
   TRADE_ADMIN,
   TRADE_EVENTS_REPLAY,
   TRADE_RECONCILIATION_QUERY,

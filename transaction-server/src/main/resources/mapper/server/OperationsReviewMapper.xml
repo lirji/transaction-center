@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lrj.trade.server.mapper.OperationsReviewMapper">
+  <select id="channel" resultType="com.lrj.trade.server.mapper.OperationsReviewMapper$Guard" useCache="false">
+    SELECT version,status FROM tc_merchant_channel WHERE tenant_id=#{tenant} AND id=#{id} FOR UPDATE
+  </select>
+  <select id="incident" resultType="com.lrj.trade.server.mapper.OperationsReviewMapper$Guard" useCache="false">
+    SELECT version,status FROM tc_reconciliation_case WHERE tenant_id=#{tenant} AND case_no=#{target} FOR UPDATE
+  </select>
+  <select id="latest" resultType="com.lrj.trade.server.mapper.OperationsReviewMapper$Review" useCache="false" timeout="3">
+    SELECT review_no AS reviewNo,action_code AS action,ticket,requester,status FROM tc_operations_review
+    WHERE tenant_id=#{tenant} AND kind=#{kind} AND target_no=#{target} AND target_version=#{version}
+    ORDER BY id DESC LIMIT 1 FOR SHARE
+  </select>
+  <insert id="submit">
+    INSERT INTO tc_operations_review(tenant_id,kind,target_no,target_version,review_no,action_code,ticket,requester,requested_at)
+    VALUES(#{tenant},#{kind},#{target},#{version},#{row.reviewNo},#{row.action},#{row.ticket},#{row.requester},UTC_TIMESTAMP(3))
+  </insert>
+  <update id="decide">
+    UPDATE tc_operations_review SET status=#{status},reviewer=#{actor},reviewed_at=UTC_TIMESTAMP(3)
+    WHERE tenant_id=#{tenant} AND review_no=#{number} AND status='PENDING' AND requester&lt;&gt;#{actor}
+  </update>
+  <update id="change">
+    UPDATE tc_merchant_channel SET status=#{after},version=version+1,updated_at=UTC_TIMESTAMP(3)
+    WHERE tenant_id=#{tenant} AND id=#{id} AND version=#{version} AND status=#{before}
+  </update>
+  <select id="funds" resultType="com.lrj.trade.server.mapper.OperationsReviewMapper$Funds" useCache="false" timeout="3">
+    SELECT o.currency,
+      COALESCE(SUM(IF(r.disposition='NORMAL',r.amount,0)),0) AS normal,
+      COALESCE(SUM(IF(r.disposition&lt;&gt;'NORMAL',r.amount,0)),0) AS abnormal,
+      COALESCE(SUM(r.refunded_amount),0) AS refunded,
+      COALESCE(SUM(r.refund_reserved_amount),0) AS reserved,
+      COALESCE(SUM(IF(r.disposition='NORMAL',r.amount-r.refunded_amount-r.refund_reserved_amount,0)),0) AS available
+    FROM tc_order o LEFT JOIN tc_payment_receipt r ON r.tenant_id=o.tenant_id AND r.order_id=o.id
+    WHERE o.tenant_id=#{tenant} AND o.order_no=#{orderNo} GROUP BY o.id,o.currency
+  </select>
+</mapper>

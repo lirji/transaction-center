@@ -916,3 +916,54 @@ test('新版分析首屏展示趋势与转化，可按北京时间切换期间�
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
   }
 })
+
+test('渠道冻结申请保留强版本并按服务端权限隐藏自审', async ({ page }) => {
+  let submitted = false
+  const reviewNo = '461081f3-7472-493a-97ec-0436a2ae33dc'
+  await page.route('**/admin/payment-channels?**', route => route.fulfill({ json: [{
+    channelId: '8', merchantNo: 'M-1', channelCode: 'TEST_A', channelMerchantNo: 'demo',
+    currency: 'CNY', returnUrlId: 'return', status: 'ACTIVE', version: 3,
+  }] }))
+  await page.route('**/admin/operations-reviews/CHANNEL/8**', async route => {
+    const request = route.request()
+    if (request.method() === 'POST') {
+      expect(request.headers()['if-match']).toBe('"3"')
+      expect(request.headers()['idempotency-key']).toBeTruthy()
+      expect(request.postDataJSON()).toEqual({ action: 'FREEZE', ticket: 'OPS-18', expectedVersion: 3 })
+      submitted = true
+      return route.fulfill({ json: { reviewNo } })
+    }
+    return route.fulfill({ json: submitted
+      ? { canRequest: false, canReview: false, reviewNo, ticket: 'OPS-18', action: 'FREEZE', status: 'PENDING' }
+      : { canRequest: true, canReview: false } })
+  })
+  await page.goto('/payment-channels')
+  await page.getByRole('button', { name: '启停复核' }).click()
+  await page.getByLabel('处置工单号').fill('OPS-18')
+  await page.getByRole('button', { name: '申请冻结' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.reload()
+  await page.getByRole('button', { name: '启停复核' }).click()
+  await expect(page.getByText(/等待其他有权限的人员复核/)).toBeVisible()
+  await expect(page.getByRole('button', { name: '确认通过' })).toHaveCount(0)
+})
+
+test('订单资金汇总失败不显示零，重试可核对异常实收', async ({ page }) => {
+  await page.route('**/admin/orders/ORD-1', route => route.fulfill({
+    json: { ...order, observedAt: order.updatedAt, items: [], fulfillment: null },
+  }))
+  let failed = false
+  await page.route('**/admin/orders/ORD-1/funds', route => {
+    if (failed) return route.fulfill({ json: { currency: 'CNY', normal: '100', abnormal: '80', refunded: '10', reserved: '30', available: '60' } })
+    failed = true
+    return route.fulfill({ status: 503 })
+  })
+  await page.goto('/orders/ORD-1')
+  const toggle = page.getByText('核对实收与退款余额')
+  await toggle.click()
+  await expect(page.getByText(/资金汇总暂未获取/)).toBeVisible()
+  await toggle.click()
+  await toggle.click()
+  await expect(page.getByText('CNY 0.60')).toBeVisible()
+  await expect(page.getByText(/含异常实收/)).toBeVisible()
+})

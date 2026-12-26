@@ -1,3 +1,4 @@
+import { OperationsReview } from '../OperationsReview'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { channelViewSchema } from '../../shared/api/schemas'
@@ -73,7 +74,7 @@ export function PaymentChannelsPage() {
                         <td className="mono">{row.channelMerchantNo}</td>
                         <td>{row.currency}</td>
                         <td className="mono">{row.returnUrlId}</td>
-                        <td><Badge tone={row.status === 'ACTIVE' ? 'good' : 'danger'}>{row.status === 'ACTIVE' ? '已启用' : '已冻结'}</Badge></td>
+                        <td><Badge tone={row.status === 'ACTIVE' ? 'good' : 'danger'}>{row.status === 'ACTIVE' ? '已启用' : '已冻结'}</Badge> v{row.version}<OperationsReview kind="CHANNEL" target={row.channelId} version={row.version} status={row.status} /></td>
                       </tr>
                     ))}
                   </tbody>

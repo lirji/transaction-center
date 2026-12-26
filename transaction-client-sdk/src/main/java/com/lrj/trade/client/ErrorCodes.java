@@ -80,6 +80,7 @@ public final class ErrorCodes {
     /** 服务端稳定错误标识，不依赖展示文案判断。 */
     public static final String NOT_FOUND = "NOT_FOUND";
     /** 服务端稳定错误标识，不依赖展示文案判断。 */
+    public static final String OPERATIONS_REVIEW_DENIED = "OPERATIONS_REVIEW_DENIED";
     public static final String ORDER_ADMISSION_PAUSED = "ORDER_ADMISSION_PAUSED";
     /** 服务端稳定错误标识，不依赖展示文案判断。 */
     public static final String ORDER_EXPIRED = "ORDER_EXPIRED";

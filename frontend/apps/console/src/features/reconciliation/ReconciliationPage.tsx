@@ -1,3 +1,4 @@
+import { OperationsReview } from '../OperationsReview'
 import { operationLabel } from '../../shared/ui/operationLabels'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
@@ -92,7 +93,8 @@ export function ReconciliationPage() {
                       <td><Badge>{operationLabel(row.status)}</Badge></td>
                       <td><Badge>{row.differenceType}</Badge></td>
                       <td>
-                        <Button tone="ghost" aria-haspopup="dialog" disabled={!canQuery} onClick={() => { setSelected(row); setReason(''); setTicketRef('') }}>只查单</Button>
+                        <Button tone="ghost" aria-haspopup="dialog" disabled={!canQuery || row.status === 'CLOSED'} onClick={() => { setSelected(row); setReason(''); setTicketRef('') }}>只查单</Button>
+                        <OperationsReview kind="CASE" target={row.caseNo} version={row.version} status={row.status} />
                       </td>
                     </tr>
                   ))}

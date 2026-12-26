@@ -32,6 +32,8 @@ server:
   address: ${TRADE_BIND:127.0.0.1}
   shutdown: graceful
 trade:
+  operations:
+    review-enabled: ${TRADE_OPERATIONS_REVIEW_ENABLED:false}
   wechat:
     simulator:
       enabled: ${TRADE_WECHAT_SIMULATOR_ENABLED:false}

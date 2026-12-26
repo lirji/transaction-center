@@ -76,6 +76,7 @@ class FoundationTest {
         r.add("trade.fulfillment.allowed-delivery-actor-keys",()->Checks.hash("https://identity.test","fulfillment-admin"));
         r.add("trade.fulfillment.allowed-completion-actor-keys",()->Checks.hash("https://identity.test","fulfillment-service"));
         r.add("trade.fulfillment.allowed-return-actor-keys",()->Checks.hash("https://identity.test","warehouse-admin"));
+        r.add("trade.operations.review-enabled",()->"true");
         r.add("trade.reconciliation.query-enabled",()->"true");
         r.add("trade.reconciliation.report-enabled",()->"true");
         r.add("trade.reconciliation.report-allowed-actor-keys",()->Checks.hash("https://identity.test","recon-reporter"));
@@ -722,6 +723,71 @@ class FoundationTest {
         assertEquals(0,count("SELECT COUNT(*) FROM tc_command WHERE tenant_id=? AND operation='admission.update'",f.actor().tenantId()));
         assertTrue(service.read(f.actor().tenantId()).orderEnabled());
     }
+    @Test void operationsReviewsEnforceSeparationAndAtomicFreeze() throws Exception {
+        var json=tools.jackson.databind.json.JsonMapper.builder().build();
+        var f=paymentFixture(5);
+        long tenant=f.actor().tenantId();
+        var order=factOrder(f,"p9");
+        String path="/api/v1/trade/admin/operations-reviews/CHANNEL/"+reconciliationChannel(f,"TEST_A");
+        jwt("maker","trade.admin trade.channel.request trade.channel.review",tenant);
+        jwt("checker","trade.admin trade.channel.review",tenant);
+        jwt("other","trade.admin trade.channel.request",tenant+1000000);
+        String freeze="\"action\":\"FREEZE\",\"ticket\":\"OPS-123\"";
+        assertEquals(403,reviewHttp(path,"checker",0,freeze,"no").statusCode());
+        assertEquals(404,reviewHttp(path,"other",0,freeze,"foreign").statusCode());
+        var first=reviewHttp(path,"maker",0,freeze,"create");
+        assertEquals(200,first.statusCode(),first.body());
+        String approve="\"action\":\"APPROVED\",\"reviewNo\":\""+json.readTree(first.body()).path("reviewNo").asString()+"\"";
+        assertEquals(403,reviewHttp(path,"maker",0,approve,"self").statusCode());
+        var pending=request("GET",path+"?version=0","checker",null);
+        assertTrue(json.readTree(pending.body()).path("canReview").asBoolean(),pending.body());
+        assertEquals(409,reviewHttp(path,"maker",0,freeze,"duplicate").statusCode());
+        jdbc.execute("CREATE TRIGGER p9_audit BEFORE INSERT ON tc_operation_audit FOR EACH ROW BEGIN IF NEW.action='operations.decide' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='audit'; END IF; END");
+        try {
+            assertTrue(reviewHttp(path,"checker",0,approve,"accept").statusCode()>=500);
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_operations_review WHERE tenant_id=? AND status='PENDING'",tenant));
+        } finally {jdbc.execute("DROP TRIGGER p9_audit");}
+        for(var response:parallel(6,()->reviewHttp(path,"checker",0,approve,"accept")))
+            assertEquals(200,response.statusCode(),response.body());
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_operation_audit WHERE tenant_id=? AND action='operations.decide'",tenant));
+        assertEquals(412,reviewHttp(path,"checker",0,approve,"stale").statusCode());
+        assertCode("CHANNEL_UNAVAILABLE",()->payments.create(f.actor(),"new",order.orderNo(),"TEST_A","return"));
+        var reopen=reviewHttp(path,"maker",1,freeze.replace("FREEZE","REOPEN"),"reopen");
+        assertEquals(200,reopen.statusCode(),reopen.body());
+        String second="\"action\":\"APPROVED\",\"reviewNo\":\""+json.readTree(reopen.body()).path("reviewNo").asString()+"\"";
+        assertEquals(409,reviewHttp(path,"checker",1,approve,"wrong").statusCode());
+        assertEquals(200,reviewHttp(path,"checker",1,second,"restore").statusCode());
+        payments.create(f.actor(),"new",order.orderNo(),"TEST_A","return");
+    }
+
+    @Test void operationsReviewsKeepCaseAndReceiptsIndependent() throws Exception {
+        var json=tools.jackson.databind.json.JsonMapper.builder().build();
+        var f=paymentFixture(5);
+        long tenant=f.actor().tenantId();
+        String path="/api/v1/trade/admin/operations-reviews/CASE/"+queryCase(f,"op");
+        jwt("op","trade.admin trade.reconciliation.request",tenant);
+        jwt("finance","trade.admin trade.reconciliation.review",tenant);
+        var first=reviewHttp(path,"op",0,"\"action\":\"ESCALATE\",\"ticket\":\"OPS-1\"","case");
+        assertEquals(200,first.statusCode(),first.body());
+        String approve="\"action\":\"APPROVED\",\"reviewNo\":\""+json.readTree(first.body()).path("reviewNo").asString()+"\"";
+        assertEquals(200,reviewHttp(path,"finance",0,approve,"confirm").statusCode());
+        assertEquals(1,count("SELECT COUNT(*) FROM tc_reconciliation_case WHERE tenant_id=? AND version=0 AND status='OPEN'",tenant));
+        var order=paidRefundOrder(f,"p9-paid",1);
+        requestRefund(f,order,"p9-held",40);
+        var funds=request("GET","/api/v1/trade/admin/orders/"+order.orderNo()+"/funds","finance",null);
+        assertEquals(200,funds.statusCode(),funds.body());
+        var record=json.readTree(funds.body());
+        assertEquals("40",record.path("reserved").asString());
+        assertEquals(record.path("normal").asLong()-40,record.path("available").asLong());
+    }
+
+    private HttpResponse<String> reviewHttp(String path,String token,long version,String fields,String key) throws Exception {
+        var builder=HttpRequest.newBuilder(URI.create("http://127.0.0.1:"+port+path))
+            .header("Authorization","Bearer "+token).header("Content-Type","application/json").header("Idempotency-Key",key)
+            .header("If-Match","\""+version+"\"");
+        return HttpClient.newHttpClient().send(builder.POST(HttpRequest.BodyPublishers.ofString("{\"expectedVersion\":"+version+","+fields+"}")).build(),HttpResponse.BodyHandlers.ofString());
+    }
+
     @Test void admissionHttpRequiresBothScopesAndStrongVersion() throws Exception {
         Fixture f=paymentFixture(1);long tenant=f.actor().tenantId();String body="{\"orderEnabled\":false,\"paymentEnabled\":false,\"reason\":\"暂停\"}";
         jwt("operator","trade.admin",tenant);assertEquals(403,admissionPatch(body,"\"0\"","pause").statusCode());

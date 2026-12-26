@@ -117,6 +117,7 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
             <div><dt>报价编号</dt><dd><Link className="mono" to={`/quotes/${encodeURIComponent(order.quoteId)}`}>{order.quoteBusinessNo ?? order.quoteId}</Link></dd></div>
             <div><dt>仓库 ID</dt><dd className="mono">{dash(order.warehouseId)}</dd></div>
           </dl>
+          <OrderFunds orderNo={order.orderNo} />
           <details className="order-metadata">
             <summary>更多订单信息</summary>
             <dl className="kv">
@@ -274,4 +275,26 @@ function OrderEvidence({ orderNo }: { orderNo: string }) {
       </QueryGate>
     </Panel>
   )
+}
+
+function OrderFunds({ orderNo }: { orderNo: string }) {
+  const [open, setOpen] = useState(false)
+  const auth = useAuth()
+  const query = useQuery({
+    queryKey: ['order-funds', auth.tenantId, auth.subject, orderNo],
+    queryFn: ({ signal }) => api.orderFunds(orderNo, signal),
+    enabled: open, retry: false, staleTime: 0,
+  })
+  const row = query.data
+  const labels = { normal: '正常实收', abnormal: '异常实收', refunded: '累计已退', reserved: '退款占用', available: '正常收款可退余额' }
+  return <details className="order-metadata" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>核对实收与退款余额</summary>
+    {open && (query.isFetching ? <p>正在核对全部收款…</p> : query.isError || !row
+      ? <p>资金汇总暂未获取，请重新展开。</p>
+      : <><dl className="summary-fields">{(Object.keys(labels) as Array<keyof typeof labels>).map(key => {
+        const amount = row[key].padStart(3, '0')
+        return <div key={key}><dt>{labels[key]}</dt><dd>{row.currency} {amount.slice(0, -2)}.{amount.slice(-2)}</dd></div>
+      })}</dl>
+      {BigInt(row.abnormal) > 0n && <p>含异常实收。请核对原收款、补偿任务及原路退款记录，不要补发商品。</p>}</>)}
+  </details>
 }
