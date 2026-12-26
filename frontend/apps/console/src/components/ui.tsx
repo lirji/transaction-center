@@ -337,14 +337,14 @@ type PagerNavigation<T> = {
   onPageSize?: (size: number) => void
 }
 
-export function CursorPager<Row>({ pageSize, rows, getCursor, ...navigation }: PagerNavigation<number> & {
+export function CursorPager<Row>({ pageSize, rows, getCursor, ...navigation }: PagerNavigation<string> & {
   pageSize: number
   rows?: readonly Row[]
   getCursor: (row: Row) => string
 }) {
   const last = rows?.at(-1)
   const next = nextCursor(last === undefined ? undefined : getCursor(last), rows?.length ?? 0, pageSize)
-  return <Pager first={0} count={rows?.length} next={next} pageSize={pageSize} {...navigation} />
+  return <Pager first="0" count={rows?.length} next={next} pageSize={pageSize} {...navigation} />
 }
 
 type CursorResult = { items: readonly unknown[] } & (

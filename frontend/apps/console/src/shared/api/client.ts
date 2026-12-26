@@ -287,8 +287,8 @@ export const api = {
       body: JSON.stringify(body),
     }, (value) => parseWith(resourceSchema, value)),
 
-  consentDocuments: (after = 0, limit = 20) =>
-    request(`/api/v1/trade/consent-documents${cursorQuery(after, limit)}`, undefined, (value) => parseArray(consentDocumentSchema, value)),
+  consentDocuments: (after = '0', limit = 20, signal?: AbortSignal) =>
+    request(`/api/v1/trade/consent-documents${cursorQuery(after, limit)}`, { signal }, (value) => parseArray(consentDocumentSchema, value)),
   publishConsentDocument: (body: { purpose: string; documentVersion: string; title: string; contentUrl: string; contentHash: string }) =>
     request(`${admin}/consent-documents`, {
       method: 'POST',
@@ -356,8 +356,8 @@ export const api = {
       headers: commandHeaders(`product:unpublish:${id}:${expectedVersion}`, { expectedVersion }, expectedVersion),
       body: JSON.stringify({ expectedVersion }),
     }, (value) => parseWith(resourceSchema, value)),
-  productSkus: (id: string, after = 0, limit = 20) =>
-    request(`${admin}/products/${encodeURIComponent(id)}/skus${cursorQuery(after, limit)}`, undefined, (value) => parseArray(skuSchema, value)),
+  productSkus: (id: string, after = '0', limit = 20, signal?: AbortSignal) =>
+    request(`${admin}/products/${encodeURIComponent(id)}/skus${cursorQuery(after, limit)}`, { signal }, (value) => parseArray(skuSchema, value)),
   addSku: (id: string, body: { expectedVersion: number; skuNo: string; unitPrice: number; currency: string; stockType: 'PHYSICAL' | 'SERVICE'; specification: Record<string, string> }) =>
     request(`${admin}/products/${encodeURIComponent(id)}/skus`, {
       method: 'POST',
@@ -371,8 +371,8 @@ export const api = {
       body: JSON.stringify(body),
     }, (value) => parseWith(resourceSchema, value)),
 
-  warehouses: (after = 0, limit = 20) =>
-    request(`${admin}/warehouses${cursorQuery(after, limit)}`, undefined, (value) => parseArray(warehouseSchema, value)),
+  warehouses: (after = '0', limit = 20, signal?: AbortSignal) =>
+    request(`${admin}/warehouses${cursorQuery(after, limit)}`, { signal }, (value) => parseArray(warehouseSchema, value)),
   createWarehouse: (body: { warehouseNo: string; name: string }) =>
     request(`${admin}/warehouses`, {
       method: 'POST',
@@ -389,8 +389,8 @@ export const api = {
     }, (value) => parseWith(updateVersionSchema, value)),
   inventories: (query: { after?: string; limit?: number; warehouseId?: string; skuId?: string; maxAvailable?: string } = {}) =>
     request(`${admin}/inventories${pageQuery(query)}`, undefined, (value) => parseArray(balanceSchema, value)),
-  inventoryLedgers: (warehouseId: number, skuId: number, after = 0, limit = 20) =>
-    request(`${admin}/inventory-ledgers${cursorQuery(after, limit)}&warehouseId=${warehouseId}&skuId=${skuId}`, undefined, (value) => parseArray(ledgerEntrySchema, value)),
+  inventoryLedgers: (warehouseId: number, skuId: number, after = '0', limit = 20, signal?: AbortSignal) =>
+    request(`${admin}/inventory-ledgers${cursorQuery(after, limit)}&warehouseId=${warehouseId}&skuId=${skuId}`, { signal }, (value) => parseArray(ledgerEntrySchema, value)),
   adjustInventory: async (
     body: { warehouseId: number; skuId: number; delta: number; reason: string },
     actor: { tenantId: string; subject: string },
@@ -434,8 +434,8 @@ export const api = {
       { signal }, (value) => parseWith(refundAuditHistorySchema, value))
   },
 
-  paymentChannels: (after = 0, limit = 20) =>
-    request(`${admin}/payment-channels${cursorQuery(after, limit)}`, undefined, (value) => parseArray(channelViewSchema, value)),
+  paymentChannels: (after = '0', limit = 20, signal?: AbortSignal) =>
+    request(`${admin}/payment-channels${cursorQuery(after, limit)}`, { signal }, (value) => parseArray(channelViewSchema, value)),
   createPaymentChannel: (body: {
     channelCode: string
     channelMerchantNo: string
@@ -474,10 +474,10 @@ export const api = {
       body: JSON.stringify(body),
     }, (value) => parseWith(commandResourceSchema, value)),
 
-  outboxPublications: (state: 'PENDING' | 'SENT' | 'REVIEW' = 'REVIEW', after = 0, limit = 50) =>
-    request(`${admin}/outbox-publications${cursorQuery(after, limit)}&state=${state}`, undefined, (value) => parseArray(outboxPublicationSchema, value)),
-  outboxTasks: (state: 'READY' | 'RUNNING' | 'DONE' | 'REVIEW' = 'REVIEW', after = 0, limit = 50) =>
-    request(`${admin}/outbox-publications/tasks${cursorQuery(after, limit)}&state=${state}`, undefined, (value) => parseArray(outboxTaskSchema, value)),
+  outboxPublications: (state: 'PENDING' | 'SENT' | 'REVIEW' = 'REVIEW', after = '0', limit = 50, signal?: AbortSignal) =>
+    request(`${admin}/outbox-publications${cursorQuery(after, limit)}&state=${state}`, { signal }, (value) => parseArray(outboxPublicationSchema, value)),
+  outboxTasks: (state: 'READY' | 'RUNNING' | 'DONE' | 'REVIEW' = 'REVIEW', after = '0', limit = 50, signal?: AbortSignal) =>
+    request(`${admin}/outbox-publications/tasks${cursorQuery(after, limit)}&state=${state}`, { signal }, (value) => parseArray(outboxTaskSchema, value)),
   replayOutbox: (eventId: string, body: { expectedVersion: number; reason: string; ticketRef: string }) =>
     request(`${admin}/outbox-publications/${encodeURIComponent(eventId)}:replay`, {
       method: 'POST',
@@ -485,10 +485,10 @@ export const api = {
       body: JSON.stringify(body),
     }, (value) => parseWith(outboxReplayResultSchema, value)),
 
-  reconciliationCases: (state: 'OPEN' | 'PROCESSING' | 'CLOSED' = 'OPEN', after = 0, limit = 50, number?: string) =>
-    request(`${admin}/reconciliation-cases${cursorQuery(after, limit)}&state=${state}${number ? `&number=${encodeURIComponent(number)}` : ""}`, undefined, (value) => parseArray(reconciliationCaseSchema, value)),
-  reconciliationOperations: (state: 'QUEUED' | 'RUNNING' | 'RESULT_ACCEPTED' | 'REVIEW' = 'REVIEW', after = 0, limit = 50, number?: string) =>
-    request(`${admin}/reconciliation-operations${cursorQuery(after, limit)}&state=${state}${number ? `&number=${encodeURIComponent(number)}` : ""}`, undefined, (value) => parseArray(reconciliationOperationSchema, value)),
+  reconciliationCases: (state: 'OPEN' | 'PROCESSING' | 'CLOSED' = 'OPEN', after = '0', limit = 50, number?: string, signal?: AbortSignal) =>
+    request(`${admin}/reconciliation-cases${cursorQuery(after, limit)}&state=${state}${number ? `&number=${encodeURIComponent(number)}` : ""}`, { signal }, (value) => parseArray(reconciliationCaseSchema, value)),
+  reconciliationOperations: (state: 'QUEUED' | 'RUNNING' | 'RESULT_ACCEPTED' | 'REVIEW' = 'REVIEW', after = '0', limit = 50, number?: string, signal?: AbortSignal) =>
+    request(`${admin}/reconciliation-operations${cursorQuery(after, limit)}&state=${state}${number ? `&number=${encodeURIComponent(number)}` : ""}`, { signal }, (value) => parseArray(reconciliationOperationSchema, value)),
   queryReconciliationCase: (caseNo: string, body: { expectedVersion: number; action: 'QUERY_PAYMENT' | 'QUERY_REFUND'; reason: string; ticketRef: string }) =>
     request(`${admin}/reconciliation-cases/${encodeURIComponent(caseNo)}:query`, {
       method: 'POST',

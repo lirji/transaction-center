@@ -232,8 +232,8 @@ function OrderRecords<T>({ orderNo, resource, numberedPath, schema, title, empty
 }
 
 function OrderRefunds({ orderNo }: { orderNo: string }) {
-  const [after, setAfter, refundPage, setRefundPage] = useLocalListPage<number>(0)
-  const [pageSize, setPageSize] = usePageSize('order-detail-refunds', 20, () => setAfter(0))
+  const [after, setAfter, refundPage, setRefundPage] = useLocalListPage<string>('0')
+  const [pageSize, setPageSize] = usePageSize('order-detail-refunds', 20, () => setAfter('0'))
   const query = useNumberedList({
     queryKey: ['admin-refunds', orderNo, 'ALL', after, pageSize],
     queryFn: ({ signal }) => api.refunds({ orderNo, status: 'ALL', after, limit: pageSize }, signal),

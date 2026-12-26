@@ -1,3 +1,4 @@
+import { validCursor } from '../../shared/api/keys'
 import { Link, useLocation } from 'react-router-dom'
 import { useAdminListSearch } from '../../shared/ui/useAdminListSearch'
 import { OperationsReview } from '../OperationsReview'
@@ -15,7 +16,7 @@ import { parseChannelCode, parseCurrencyCode, parseHttpsUrl } from '../../shared
 export function PaymentChannelsPage() {
   const { search } = useLocation()
   const { after: cursor, setAfter, page, setPage, pageSize, setPageSize } = useAdminListSearch('payment-channels')
-  const after = /^\d+$/.test(cursor) && Number.isSafeInteger(Number(cursor)) ? Number(cursor) : 0
+  const after = validCursor(cursor) ? cursor : '0'
   const [channelCode, setChannelCode] = useState('')
   const [channelMerchantNo, setChannelMerchantNo] = useState('')
   const [currency, setCurrency] = useState('CNY')
@@ -24,7 +25,7 @@ export function PaymentChannelsPage() {
   const [returnUrl, setReturnUrl] = useState('')
   const [formError, setFormError] = useState<{ field: string; message: string }>()
   const queryClient = useQueryClient()
-  const query = useNumberedList({ queryKey: ['payment-channels', after, pageSize], queryFn: () => api.paymentChannels(after, pageSize) }, { path: 'numbered-pages/payment-channels', schema: channelViewSchema, after: after, page: page, pageSize: pageSize }, pageItems)
+  const query = useNumberedList({ queryKey: ['payment-channels', after, pageSize], queryFn: ({ signal }) => api.paymentChannels(after, pageSize, signal) }, { path: 'numbered-pages/payment-channels', schema: channelViewSchema, after: after, page: page, pageSize: pageSize }, pageItems)
   const create = useMutation({
     mutationFn: api.createPaymentChannel,
     onSuccess: async () => { setCredentialRef(''); await queryClient.invalidateQueries({ queryKey: ['payment-channels'] }) },
@@ -96,7 +97,7 @@ export function PaymentChannelsPage() {
               </>
             )}
           </QueryGate>
-          <NumberedCursorPager numbered={query.numbered} onNumber={setPage} scope={['payment-channels']} after={after} onPage={value => setAfter(String(value))} pageSize={pageSize} onPageSize={setPageSize}
+          <NumberedCursorPager numbered={query.numbered} onNumber={setPage} scope={['payment-channels']} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
             rows={query.isSuccess ? query.data : undefined} getCursor={(row) => row.channelId} />
         </Panel>
         <Panel id="channel-form" tabIndex={-1} className="settings-form">

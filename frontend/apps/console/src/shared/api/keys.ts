@@ -2,10 +2,14 @@ export function strongEtag(version: number): string {
   return `"${version}"`
 }
 
-export function cursorQuery(after: number, limit = 20): string {
-  const bounded = Math.min(Math.max(limit, 1), 100)
-  const search = new URLSearchParams({ after: String(Math.max(after, 0)), limit: String(bounded) })
-  return `?${search.toString()}`
+const MAX_CURSOR = '9223372036854775807'
+
+export function validCursor(id: string): boolean {
+  return /^[1-9][0-9]{0,18}$/.test(id) && (id.length < MAX_CURSOR.length || id <= MAX_CURSOR)
+}
+
+export function cursorQuery(after: string, limit = 20): string {
+  return pageQuery({ after: validCursor(after) ? after : '0', limit })
 }
 
 export type QueryScalar = string | number | boolean | undefined
@@ -69,12 +73,8 @@ export function refundQueueQuery(query: RefundQueueQuery = {}): string {
   return `?${search.toString()}`
 }
 
-export function nextCursor(id: string | undefined, pageLength: number, limit: number): number | undefined {
-  if (!id || pageLength < limit) return undefined
-  if (!/^[1-9][0-9]{0,18}$/.test(id)) return undefined
-  const value = Number(id)
-  if (!Number.isSafeInteger(value)) return undefined
-  return value
+export function nextCursor(id: string | undefined, pageLength: number, limit: number): string | undefined {
+  return id && pageLength >= limit && validCursor(id) ? id : undefined
 }
 
 const KEY_PREFIX = 'tc.idem.'

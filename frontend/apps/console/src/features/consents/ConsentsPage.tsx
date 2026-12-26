@@ -11,8 +11,8 @@ import { api } from '../../shared/api/client'
 import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
 
 export function ConsentsPage() {
-  const [after, setAfter, page, setPage] = useLocalListPage<number>(0)
-  const [pageSize, setPageSize] = usePageSize('consent-documents', 20, () => setAfter(0))
+  const [after, setAfter, page, setPage] = useLocalListPage<string>('0')
+  const [pageSize, setPageSize] = usePageSize('consent-documents', 20, () => setAfter('0'))
   const [purpose, setPurpose] = useState('')
   const [documentVersion, setDocumentVersion] = useState('')
   const [title, setTitle] = useState('')
@@ -21,7 +21,7 @@ export function ConsentsPage() {
   const [formError, setFormError] = useState<{ field: string; message: string }>()
   const [draft, setDraft] = useState<Parameters<typeof api.publishConsentDocument>[0]>()
   const queryClient = useQueryClient()
-  const query = useNumberedList({ queryKey: ['consent-documents', after, pageSize], queryFn: () => api.consentDocuments(after, pageSize) }, { path: 'numbered-pages/consent-documents', schema: consentDocumentSchema, after: after, page: page, pageSize: pageSize }, pageItems)
+  const query = useNumberedList({ queryKey: ['consent-documents', after, pageSize], queryFn: ({ signal }) => api.consentDocuments(after, pageSize, signal) }, { path: 'numbered-pages/consent-documents', schema: consentDocumentSchema, after: after, page: page, pageSize: pageSize }, pageItems)
   const publish = useMutation({
     mutationFn: api.publishConsentDocument,
     onSuccess: async () => {

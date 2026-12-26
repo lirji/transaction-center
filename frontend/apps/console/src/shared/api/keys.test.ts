@@ -10,7 +10,10 @@ describe('strongEtag', () => {
 
 describe('nextCursor', () => {
   it('uses the last id only when the page is full', () => {
-    expect(nextCursor('15', 20, 20)).toBe(15)
+    expect(nextCursor('15', 20, 20)).toBe('15')
+    expect(nextCursor('9223372036854775807', 20, 20)).toBe('9223372036854775807')
+    expect(nextCursor('9223372036854775808', 20, 20)).toBeUndefined()
+    expect(nextCursor('0', 20, 20)).toBeUndefined()
     expect(nextCursor('15', 3, 20)).toBeUndefined()
     expect(nextCursor('abc', 20, 20)).toBeUndefined()
   })

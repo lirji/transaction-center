@@ -24,9 +24,9 @@ export function ProductDetailPage() {
 function ProductDetail({ id }: { id: string }) {
   const queryClient = useQueryClient()
   const product = useQuery({ queryKey: ['product', id], queryFn: ({ signal }) => api.product(id, signal), enabled: Boolean(id) })
-  const [skuAfter, setSkuAfter, page, setPage] = useLocalListPage<number>(0)
-  const [pageSize, setPageSize] = usePageSize('product-skus', 20, () => setSkuAfter(0))
-  const skus = useNumberedList({ queryKey: ['product-skus', id, skuAfter, pageSize], queryFn: () => api.productSkus(id, skuAfter, pageSize), enabled: Boolean(id) }, { path: `numbered-pages/product-skus/${encodeURIComponent(id)}`, schema: skuSchema, after: skuAfter, page: page, pageSize: pageSize }, pageItems)
+  const [skuAfter, setSkuAfter, page, setPage] = useLocalListPage<string>('0')
+  const [pageSize, setPageSize] = usePageSize('product-skus', 20, () => setSkuAfter('0'))
+  const skus = useNumberedList({ queryKey: ['product-skus', id, skuAfter, pageSize], queryFn: ({ signal }) => api.productSkus(id, skuAfter, pageSize, signal), enabled: Boolean(id) }, { path: `numbered-pages/product-skus/${encodeURIComponent(id)}`, schema: skuSchema, after: skuAfter, page: page, pageSize: pageSize }, pageItems)
   const [name, setName] = useState('')
   const [unitPrice, setUnitPrice] = useState('')
   const [currency, setCurrency] = useState('')

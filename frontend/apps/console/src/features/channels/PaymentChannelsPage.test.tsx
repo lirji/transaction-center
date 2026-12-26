@@ -31,8 +31,8 @@ describe('PaymentChannelsPage', () => {
     expect(fetchMock.mock.calls.some((call) => (call[1] as RequestInit | undefined)?.method === 'POST')).toBe(false)
   })
 
-  it('jumps using the last numeric cursor and can return from a terminal page', async () => {
-    const channel = (id: number) => ({
+  it('jumps using the exact 64-bit cursor and can return from a terminal page', async () => {
+    const channel = (id: string | number) => ({
       channelId: String(id),
       merchantNo: 'M-1',
       channelCode: `CHANNEL_${id}`,
@@ -44,15 +44,15 @@ describe('PaymentChannelsPage', () => {
     })
     vi.mocked(fetch).mockImplementation(async (input) => {
       if (/\/admin\/numbered-(pages|operations)\//.test(String(input))) return new Response(null, { status: 404 })
-      return json(String(input).includes('after=20')
-        ? [channel(21)]
-        : Array.from({ length: 20 }, (_, index) => channel(index + 1)))
+      return json(String(input).includes('after=9007199254740993')
+        ? [channel('9007199254740994')]
+        : Array.from({ length: 20 }, (_, index) => channel(index === 19 ? '9007199254740993' : index + 1)))
     })
     renderWithApp(<PaymentChannelsPage />)
     expect(await screen.findByText('CHANNEL_1')).toBeInTheDocument()
     await userEvent.click(screen.getByRole('combobox', { name: '跳转页码' }))
     await userEvent.click(screen.getByRole('option', { name: '第 2 页' }))
-    expect(await screen.findByText('CHANNEL_21')).toBeInTheDocument()
+    expect(await screen.findByText('CHANNEL_9007199254740994')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: '下一页' })).toBeDisabled()
     await userEvent.click(screen.getByRole('button', { name: '上一页' }))
     expect(await screen.findByText('CHANNEL_1')).toBeInTheDocument()

@@ -41,8 +41,8 @@ function StockProjection({ balance, delta }: { balance?: Balance; delta: number 
 
 export function InventoryPage() {
   const { tenantId, subject } = useAuth()
-  const [whAfter, setWhAfter, warehousePage, setWarehousePage] = useLocalListPage<number>(0)
-  const [warehouseSize, setWarehouseSize] = usePageSize('warehouses', 20, () => setWhAfter(0))
+  const [whAfter, setWhAfter, warehousePage, setWarehousePage] = useLocalListPage<string>('0')
+  const [warehouseSize, setWarehouseSize] = usePageSize('warehouses', 20, () => setWhAfter('0'))
   const { params, after: balAfter, page: balPage, setPage: setBalPage, apply, remove, setAfter: setBalAfter, pageSize, setPageSize } = useAdminListSearch()
   const balanceFilters = {
     warehouseId: params.get('warehouseId') || undefined,
@@ -61,8 +61,8 @@ export function InventoryPage() {
   const [reason, setReason] = useState('')
   const [ledgerWarehouse, setLedgerWarehouse] = useState('')
   const [ledgerSku, setLedgerSku] = useState('')
-  const [ledgerAfter, setLedgerAfter, ledgerPage, setLedgerPage] = useLocalListPage<number>(0)
-  const [ledgerSize, setLedgerSize] = usePageSize('inventory-ledger', 20, () => setLedgerAfter(0))
+  const [ledgerAfter, setLedgerAfter, ledgerPage, setLedgerPage] = useLocalListPage<string>('0')
+  const [ledgerSize, setLedgerSize] = usePageSize('inventory-ledger', 20, () => setLedgerAfter('0'))
   const [ledgerSelection, setLedgerSelection] = useState<{ warehouseId: number; skuId: number }>()
   const [ledgerError, setLedgerError] = useState('')
   const [reasonError, setReasonError] = useState('')
@@ -70,11 +70,11 @@ export function InventoryPage() {
   const [confirmation, setConfirmation] = useState<{ payload: Parameters<typeof api.adjustInventory>[0]; balance?: Balance }>()
   const queryClient = useQueryClient()
   const balances = useNumberedList({ queryKey: ['inventories', balAfter, pageSize, balanceFilters], queryFn: () => api.inventories({ after: balAfter, limit: pageSize, ...balanceFilters }) }, { path: 'numbered-pages/inventories', schema: balanceSchema, after: balAfter, page: balPage, pageSize: pageSize, filters: balanceFilters }, pageItems)
-  const warehouses = useNumberedList({ queryKey: ['warehouses', whAfter, warehouseSize], enabled: balances.isFetched, queryFn: () => api.warehouses(whAfter, warehouseSize) }, { path: 'numbered-pages/warehouses', schema: warehouseSchema, after: whAfter, page: warehousePage, pageSize: warehouseSize }, pageItems)
+  const warehouses = useNumberedList({ queryKey: ['warehouses', whAfter, warehouseSize], enabled: balances.isFetched, queryFn: ({ signal }) => api.warehouses(whAfter, warehouseSize, signal) }, { path: 'numbered-pages/warehouses', schema: warehouseSchema, after: whAfter, page: warehousePage, pageSize: warehouseSize }, pageItems)
   const ledgers = useNumberedList({
     queryKey: ['ledgers', ledgerSelection, ledgerAfter, ledgerSize],
-    queryFn: () => ledgerSelection
-      ? api.inventoryLedgers(ledgerSelection.warehouseId, ledgerSelection.skuId, ledgerAfter, ledgerSize)
+    queryFn: ({ signal }) => ledgerSelection
+      ? api.inventoryLedgers(ledgerSelection.warehouseId, ledgerSelection.skuId, ledgerAfter, ledgerSize, signal)
       : Promise.reject(new Error('请先选择仓库和 SKU')),
     enabled: Boolean(ledgerSelection),
   }, { path: 'numbered-pages/inventory-ledger', schema: ledgerEntrySchema, after: ledgerAfter, page: ledgerPage, pageSize: ledgerSize, filters: ledgerSelection }, pageItems)
@@ -138,11 +138,11 @@ export function InventoryPage() {
     setLedgerError('')
     try {
       const selection = { warehouseId: parsePositiveId(warehouseId, '仓库 ID'), skuId: parsePositiveId(skuId, 'SKU ID') }
-      if (ledgerAfter === 0 && ledgerSelection?.warehouseId === selection.warehouseId && ledgerSelection.skuId === selection.skuId) {
+      if (ledgerAfter === '0' && ledgerSelection?.warehouseId === selection.warehouseId && ledgerSelection.skuId === selection.skuId) {
         void ledgers.refetch()
       }
       setLedgerSelection(selection)
-      setLedgerAfter(0)
+      setLedgerAfter('0')
     } catch (cause) {
       setLedgerError(cause instanceof Error ? cause.message : '输入无效')
     }

@@ -61,13 +61,13 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
     ...queueOptions, enabled: refunds.isFetched && !refunds.isFetching,
   })
   const reconciliation = useQuery({
-    queryKey: ['recon-cases', OPEN_CASE, 0, SAMPLE_LIMIT],
-    queryFn: () => api.reconciliationCases(OPEN_CASE, 0, SAMPLE_LIMIT),
+    queryKey: ['recon-cases', OPEN_CASE, '0', SAMPLE_LIMIT],
+    queryFn: ({ signal }) => api.reconciliationCases(OPEN_CASE, '0', SAMPLE_LIMIT, undefined, signal),
     ...queueOptions, enabled: receipts.isFetched && !receipts.isFetching,
   })
   const publications = useQuery({
-    queryKey: ['outbox', PUBLICATION_REVIEW, 0, SAMPLE_LIMIT],
-    queryFn: () => api.outboxPublications(PUBLICATION_REVIEW, 0, SAMPLE_LIMIT),
+    queryKey: ['outbox', PUBLICATION_REVIEW, '0', SAMPLE_LIMIT],
+    queryFn: ({ signal }) => api.outboxPublications(PUBLICATION_REVIEW, '0', SAMPLE_LIMIT, signal),
     ...queueOptions, enabled: reconciliation.isFetched && !reconciliation.isFetching,
   })
 

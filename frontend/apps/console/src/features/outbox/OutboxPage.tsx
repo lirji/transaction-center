@@ -24,16 +24,16 @@ export function OutboxPage() {
   const [params, setParams] = useSearchParams()
   const state = queueStates.find((value) => value === params.get('state')) ?? 'REVIEW'
   const [taskState, setTaskState] = useState<'READY' | 'RUNNING' | 'DONE' | 'REVIEW'>('REVIEW')
-  const [after, setAfter, page, setPage] = useLocalListPage<number>(0)
-  const [pageSize, setPageSize] = usePageSize('outbox', 50, () => setAfter(0))
-  const [taskAfter, setTaskAfter, taskPage, setTaskPage] = useLocalListPage<number>(0)
-  const [taskSize, setTaskSize] = usePageSize('outbox-tasks', 50, () => setTaskAfter(0))
+  const [after, setAfter, page, setPage] = useLocalListPage<string>('0')
+  const [pageSize, setPageSize] = usePageSize('outbox', 50, () => setAfter('0'))
+  const [taskAfter, setTaskAfter, taskPage, setTaskPage] = useLocalListPage<string>('0')
+  const [taskSize, setTaskSize] = usePageSize('outbox-tasks', 50, () => setTaskAfter('0'))
   const [selected, setSelected] = useState<OutboxPublication>()
   const [reason, setReason] = useState('')
   const [ticketRef, setTicketRef] = useState('')
   const queryClient = useQueryClient()
-  const publications = useNumberedList({ queryKey: ['outbox', state, after, pageSize], queryFn: () => api.outboxPublications(state, after, pageSize) }, { path: 'numbered-operations/outbox-publications', schema: outboxPublicationSchema, after: after, page: page, pageSize: pageSize, filters: { state } }, pageItems)
-  const tasks = useNumberedList({ queryKey: ['outbox-tasks', taskState, taskAfter, taskSize], enabled: publications.isFetched, queryFn: () => api.outboxTasks(taskState, taskAfter, taskSize) }, { path: 'numbered-operations/outbox-tasks', schema: outboxTaskSchema, after: taskAfter, page: taskPage, pageSize: taskSize, filters: { state: taskState } }, pageItems)
+  const publications = useNumberedList({ queryKey: ['outbox', state, after, pageSize], queryFn: ({ signal }) => api.outboxPublications(state, after, pageSize, signal) }, { path: 'numbered-operations/outbox-publications', schema: outboxPublicationSchema, after: after, page: page, pageSize: pageSize, filters: { state } }, pageItems)
+  const tasks = useNumberedList({ queryKey: ['outbox-tasks', taskState, taskAfter, taskSize], enabled: publications.isFetched, queryFn: ({ signal }) => api.outboxTasks(taskState, taskAfter, taskSize, signal) }, { path: 'numbered-operations/outbox-tasks', schema: outboxTaskSchema, after: taskAfter, page: taskPage, pageSize: taskSize, filters: { state: taskState } }, pageItems)
   const replay = useMutation({
     mutationFn: (payload: { eventId: string; expectedVersion: number; reason: string; ticketRef: string }) =>
       api.replayOutbox(payload.eventId, { expectedVersion: payload.expectedVersion, reason: payload.reason, ticketRef: payload.ticketRef }),
@@ -71,7 +71,7 @@ export function OutboxPage() {
         <div className="queue-heading"><h2 className="table-title">发布事件</h2><p>按发布状态筛选后核对事件与业务对象。</p></div>
         <div className="queue-filter queue-filter-inline">
           <Field label="发布状态">
-            <Select value={state} onChange={(value) => { setParams({ state: value }, { replace: true }); setAfter(0) }}>
+            <Select value={state} onChange={(value) => { setParams({ state: value }, { replace: true }); setAfter('0') }}>
               <option value="REVIEW">{operationLabel('REVIEW')}</option>
               <option value="PENDING">{operationLabel('PENDING')}</option>
               <option value="SENT">{operationLabel('SENT')}</option>
@@ -114,7 +114,7 @@ export function OutboxPage() {
         <h2 className="table-title">维护任务</h2>
         <div className="queue-filter queue-filter-inline">
           <Field label="维护任务状态">
-            <Select value={taskState} onChange={(value) => { setTaskState(value as typeof taskState); setTaskAfter(0) }}>
+            <Select value={taskState} onChange={(value) => { setTaskState(value as typeof taskState); setTaskAfter('0') }}>
               <option value="REVIEW">{operationLabel('REVIEW')}</option>
               <option value="READY">{operationLabel('READY')}</option>
               <option value="RUNNING">{operationLabel('RUNNING')}</option>

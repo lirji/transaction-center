@@ -26,8 +26,8 @@ const statusLabel = (value: typeof STATUSES[number]) => value === 'ALL' ? '全�
 export function RefundsPage() {
   const [params, setParams] = useSearchParams()
   const status = STATUSES.find((value) => value === params.get('status')) ?? 'PENDING_APPROVAL'
-  const [after, setAfter, page, setPage] = useLocalListPage<number>(0)
-  const [pageSize, setPageSize] = usePageSize('refunds', 20, () => setAfter(0))
+  const [after, setAfter, page, setPage] = useLocalListPage<string>('0')
+  const [pageSize, setPageSize] = usePageSize('refunds', 20, () => setAfter('0'))
   const [approvalNo, setApprovalNo] = useState(() => params.get('approvalNo') ?? '')
   const [refundNo, setRefundNo] = useState(() => params.get('refundNo') ?? '')
   const [orderNo, setOrderNo] = useState(() => params.get('orderNo') ?? '')
@@ -63,7 +63,7 @@ export function RefundsPage() {
   const policy = useQuery({ queryKey: ['refund-policy'], queryFn: api.refundPolicy, enabled: policyOpen, retry: false })
   const queue = useNumberedList({
     queryKey: ['refunds', after, pageSize, filters],
-    queryFn: () => api.refunds({ ...filters, after, limit: pageSize }),
+    queryFn: ({ signal }) => api.refunds({ ...filters, after, limit: pageSize }, signal),
     retry: false,
     enabled: !memberUrlError && !incompleteWindow,
   }, { path: 'numbered-pages/refunds', schema: refundQueueItemSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageItems)
@@ -123,7 +123,7 @@ export function RefundsPage() {
         search.set('approvalDeadlineFrom', businessWindow.createdFrom)
         search.set('approvalDeadlineTo', businessWindow.createdTo)
       }
-      setAfter(0)
+      setAfter('0')
       setParams(search, { replace: true })
     } catch (cause) {
       setFilterError(cause instanceof FormValidationError || cause instanceof Error ? cause.message : '筛选无效')
@@ -134,14 +134,14 @@ export function RefundsPage() {
     const search = new URLSearchParams(params)
     search.set('status', next)
     search.delete('after')
-    setAfter(0)
+    setAfter('0')
     setParams(search, { replace: true })
   }
 
   function remove(keys: string[]) {
     const next = new URLSearchParams(params)
     keys.forEach((key) => next.delete(key))
-    setAfter(0)
+    setAfter('0')
     setParams(next, { replace: true })
   }
 
@@ -155,7 +155,7 @@ export function RefundsPage() {
     setBusinessFrom('')
     setBusinessTo('')
     setFilterError('')
-    setAfter(0)
+    setAfter('0')
     setParams({}, { replace: true })
   }
 
