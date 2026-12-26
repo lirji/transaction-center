@@ -30,7 +30,13 @@
 | TRADE_WORKER_IDLE_MILLIS | 250 | 50～60000毫秒，轮转无完成工作时空闲 |
 | TRADE_WORKER_SHUTDOWN_MILLIS | 30000 | 100～30000毫秒，全部通道合计等待预算 |
 
-`JobTenantDiscovery.next(type,after)`是内部全租户只读入口，无HTTP映射；显式NEVER边界内开启自己的10秒RC短事务，返回前释放连接。唯一SQL在`JobLeaseMapper.xml`，索引`idx_job_tenant_rotation(job_type,runnable,tenant_id)`通过V011新增，按游标跳过整个租户、LIMIT 1，无OFFSET／全租户集合驻留。租户发现包括未来任务与有效租约。运行时使用同一查询的 candidate 结果，按 idx_job_due 读取该租户、该类型最早的 next_run_at，以数据库时间判断。未到期只推进游标并累计 trade.worker.deferred，跳过领取事务。已到期仍须在领取时重新检查时间和锁，DONE／REVIEW 不参与。
+### P12 租户发现与轮转
+
+每个通道的多个槽位共用游标和一个有界候选列表。`JobTenantDiscovery.window(type,after)` 在独立的 READ COMMITTED 短事务中，按 `idx_job_tenant_rotation` 读取游标之后至多 65 条可运行记录，只返回租户编号与数据库时间判断的到期标志。前 64 条按租户折叠，同租户有任一条到期即可尝试领取。第 65 条用于检查截断边界，不直接派发。若页尾租户还未发现到期记录且被截断，就调用原单点查询，按 `idx_job_due` 检查该租户的最早任务。该租户并发消失时忽略补查找到的其他租户。下页从上次访问的租户之后继续，热点积压不能靠重复记录占满派发机会。
+
+候选列表不保存业务键或租约。每次只取一个租户，每次领取至多一个任务，实际处理仍使用数据库时间、SKIP LOCKED 和 fencing token。页内提示可能过期，刚唤醒的任务最迟需等下一轮重新发现，已被其他实例领取的任务由领取 SQL 排除。停机重启丢弃未消费提示，从头发现。没有新增表、索引或外部调度器，回退可恢复逐租户发现，不需要改动已有任务或重置租约。
+
+`trade.worker.discoveries` 记录每个任务类型的发现调用次数，包含空页和失败尝试，单次可能补查一条 SQL。`trade.worker.deferred` 按跳过领取的租户计数。应结合 polls、handled 和队列最老到期时间观察，不能将发现次数当成领取成功数。稀疏队列用 FoundationTest 的 workerWindowMeasuresSparseQueuesAndFindsDueWorkPastHotBoundary 同库对照 10、100、1000 个未来租户加一个到期租户，统计找到该租户之前及当次的 MyBatis 语句数。每个租户积压很多记录时，一页可能只发现一个租户，不能按满页估算收益。
 
 每次业务处理后继续游标，空探测每64次让出1毫秒；绕回时比较该通道自上次绕回以来累计处理数，无新增完成且当前也未领取才等待空闲间隔。不能仅凭绕回首租户为空就睡眠。多槽位共享计数与游标，在途未完成不计工作，迟到完成将在后续轮转抑制空闲等待；这不是全通道轮次屏障或严格延迟保证。大量未来租户仍消耗数据库探测，尚无全局SQL QPS上限或生产容量证据。
 
