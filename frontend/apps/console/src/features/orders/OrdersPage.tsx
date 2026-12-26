@@ -1,8 +1,8 @@
 import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { NumberedPager } from '../../components/NumberedPager'
 import { Select } from '../../components/Select'
-import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowDownUp, ArrowUpRight, Download, PanelRightOpen } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { ArrowDown, ArrowDownUp, ArrowUpRight, ChevronLeft, ChevronRight, Download, PanelRightOpen } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Badge, Button, DataTable, Field, PageHeader, PagePager, Panel, Modal, CopyValue } from '../../components/ui'
@@ -101,7 +101,7 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
     createdTo: params.get('createdTo') || undefined,
   }
   const memberUrlError = filters.memberId ? (() => {
-    try { parseMemberId(filters.memberId); return '' } catch { return 'memberId 须为正整数文本' }
+    try { parseMemberId(filters.memberId); return '' } catch { return '会员 ID 须为正整数' }
   })() : ''
   const incompleteWindow = Boolean(filters.createdFrom) !== Boolean(filters.createdTo)
 
@@ -130,7 +130,19 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
   const result = query.isSuccess ? query.data : undefined
   const numberedResult = result && 'totalCount' in result ? result : undefined
   const cursorResult = result && 'nextAfter' in result ? result : undefined
-  const selectedOrder = layout === 'operations' ? result?.items.find((item) => item.orderNo === previewOrderNo) : undefined
+  const rows = result?.items ?? []
+  const previewIndex = layout === 'operations' ? rows.findIndex(item => item.orderNo === previewOrderNo) : -1
+  const selectedOrder = rows[previewIndex]
+
+  const presets = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const strip = presets.current
+    const current = strip?.querySelector<HTMLElement>('[aria-pressed="true"]')
+    if (!strip || !current || strip.scrollWidth <= strip.clientWidth) return
+    // 仅滚动本行，避免筛选状态改变时把恢复的列表位置带回页首。
+    const offset = current.getBoundingClientRect().left - strip.getBoundingClientRect().left
+    strip.scrollLeft += offset - (strip.clientWidth - current.offsetWidth) / 2
+  }, [filters.status])
 
   function applyStatus(value: string) {
     setStatus(value)
@@ -180,7 +192,7 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
   const queryPanel = (
     <Panel className="orders-query">
       {layout === 'operations'
-        ? <div className="status-presets" role="group" aria-label="订单状态快捷筛选">
+        ? <div ref={presets} className="status-presets" role="group" aria-label="订单状态快捷筛选">
           {['', ...ORDER_STATUSES].map((value) => (
             <Button key={value} tone="ghost" aria-pressed={(filters.status ?? '') === value}
               onClick={() => applyStatus(value)}>{value ? orderLabels[orderStatusSchema.parse(value)] : '全部订单'}</Button>
@@ -201,7 +213,7 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
         ['排序', 'sort', () => setSort('ID_ASC'), (value) => sortOptions[value as keyof typeof sortOptions] ?? value],
         ['创建时间', ['createdFrom', 'createdTo'], () => { setFrom(''); setTo('') }],
       ])}
-        onSubmit={submit} onReset={reset} invalid={Boolean(formError) || incompleteWindow}
+        onSubmit={submit} onReset={reset} invalid={Boolean(formError) || incompleteWindow || Boolean(memberUrlError)}
         activeAdvanced={[filters.financialStatus, filters.currency, filters.warehouseId, filters.sort, filters.createdFrom || filters.createdTo].filter(Boolean).length}
         advanced={<>
           <Field label="资金状态"><EmptySelect value={financialStatus} onChange={setFinancialStatus} options={FINANCIAL_STATUSES} optionLabel={(value) => financialLabels[value as keyof typeof financialLabels]} /></Field>
@@ -245,7 +257,16 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
   const quickView = selectedOrder && (
     <Modal variant="drawer" title="订单速览" onClose={() => setPreviewOrderNo(undefined)}>
       <div className="drawer-body order-preview">
-        <div className="preview-key">
+        <nav className="preview-pagination" aria-label="本页订单切换">
+          <Button tone="ghost" disabled={previewIndex === 0} onClick={() => setPreviewOrderNo(rows[previewIndex - 1].orderNo)}>
+            <ChevronLeft size={16} aria-hidden="true" />上一笔
+          </Button>
+          <span role="status">本页 {previewIndex + 1} / {rows.length}</span>
+          <Button tone="ghost" disabled={previewIndex === rows.length - 1} onClick={() => setPreviewOrderNo(rows[previewIndex + 1].orderNo)}>
+            下一笔<ChevronRight size={16} aria-hidden="true" />
+          </Button>
+        </nav>
+        <div className="preview-key" key={selectedOrder.orderNo}>
           <span>订单号</span>
           <strong><CopyValue value={selectedOrder.businessNo ?? selectedOrder.orderNo} name="订单号" /></strong>
         </div>

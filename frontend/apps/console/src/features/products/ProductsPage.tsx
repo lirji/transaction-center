@@ -101,7 +101,9 @@ export function ProductsPage() {
       <PageHeader
         title="商品"
         description="查询目录价和发布状态，维护商品与 SKU。"
-        actions={<><ProductOperations key={selectionScope} selected={selected} clear={clearSelection} resetPage={() => setAfter('0')} />
+        actions={<><ProductOperations key={selectionScope} selected={selected}
+          remove={id => setSelection({ scope: selectionScope, items: selected.filter(row => row.productId !== id) })}
+          clear={clearSelection} resetPage={() => setAfter('0')} />
           <Button tone="primary" aria-haspopup="dialog" onClick={openCreate}><Plus size={16} aria-hidden="true" />创建草稿</Button></>}
       />
       <div className="status-presets product-status-presets" role="group" aria-label="商品发布状态">

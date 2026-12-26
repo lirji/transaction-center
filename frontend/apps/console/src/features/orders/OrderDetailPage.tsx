@@ -1,3 +1,4 @@
+import type { AdminOrderDetail } from '../../shared/api/schemas'
 import { AuditReturn } from '../../components/WorkspaceNavigation'
 import { NumberedPagePager, NumberedCursorPager } from '../../components/NumberedPager'
 import { useLocalListPage, useNumberedList, pageProjection, pageItems } from '../../shared/ui/useNumberedList'
@@ -117,6 +118,7 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
             <div><dt>报价编号</dt><dd><Link className="mono" to={`/quotes/${encodeURIComponent(order.quoteId)}`}>{order.quoteBusinessNo ?? order.quoteId}</Link></dd></div>
             <div><dt>仓库 ID</dt><dd className="mono">{dash(order.warehouseId)}</dd></div>
           </dl>
+          <OrderTimeline order={order} />
           <OrderFunds orderNo={order.orderNo} />
           <details className="order-metadata">
             <summary>更多订单信息</summary>
@@ -275,6 +277,25 @@ function OrderEvidence({ orderNo }: { orderNo: string }) {
       </QueryGate>
     </Panel>
   )
+}
+
+// 只展示已发生且有时间的订单事件，避免将当前状态推测为历史记录。
+function OrderTimeline({ order }: { order: AdminOrderDetail }) {
+  const events = [
+    { name: '创建订单', time: order.createdAt },
+    { name: '确认支付', time: order.paidAt },
+    { name: '交付商品', time: order.fulfillment?.deliveredAt },
+    { name: '完成订单', time: order.completedAt },
+    { name: '取消订单', time: order.cancelledAt },
+  ].flatMap(({ name, time }) => time ? [{ name, time }] : [])
+    .sort((a, b) => Date.parse(a.time) - Date.parse(b.time))
+  return <section className="order-timeline" aria-label="订单进程">
+    <h3>订单进程 <small>北京时间</small></h3>
+    <ol>{events.map(event => <li key={event.name}>
+      <strong>{event.name}</strong>
+      <time dateTime={event.time}>{formatBeijingTime(event.time)}</time>
+    </li>)}</ol>
+  </section>
 }
 
 function OrderFunds({ orderNo }: { orderNo: string }) {

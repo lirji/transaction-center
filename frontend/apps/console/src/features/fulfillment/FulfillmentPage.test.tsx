@@ -40,4 +40,14 @@ describe('FulfillmentPage', () => {
     await userEvent.click(screen.getByRole('button', { name: '确认交付' }))
     expect(fetchMock).toHaveBeenCalled()
   })
+
+  it('drops delivery evidence and request ID when the order changes', async () => {
+    renderWithApp(<FulfillmentPage />, { route: '/fulfillment?orderNo=ORD-88' })
+    await userEvent.type(screen.getByLabelText('来源请求号'), 'request-A')
+    await userEvent.type(screen.getByLabelText('交付凭证引用'), 'proof-A')
+    await userEvent.type(screen.getByLabelText('订单号'), '9')
+    expect(screen.getByLabelText('来源请求号')).toHaveValue('')
+    expect(screen.getByLabelText('交付凭证引用')).toHaveValue('')
+    expect(screen.getByRole('button', { name: '声明已交付' })).toBeDisabled()
+  })
 })
