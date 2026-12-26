@@ -194,6 +194,13 @@ class HotInventoryIT {
         new MixedOrderLoad(this).run();
     }
 
+    @Autowired CatalogQueryLoader catalogLoader;
+
+    @Test @Order(2) @Timeout(150)
+    void catalogGenerationAndRedisOutageStayBounded() throws Exception {
+        new CatalogRedisLoad(this).run();
+    }
+
     @Test @Timeout(900)
     void hotInventoryMatrix() throws Exception {
         var rows=new ArrayList<Row>();
