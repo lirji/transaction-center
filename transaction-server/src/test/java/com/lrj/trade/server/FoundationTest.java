@@ -5766,6 +5766,42 @@ class FoundationTest {
         assertEquals(3, quote.items().size());
     }
 
+    /** 使用隔离测试池已注册的计时器，测量窗口不包含报价和造数。 */
+    @Test void largeOrderConnectionBudget() {
+        var meters = application.getBean(io.micrometer.core.instrument.MeterRegistry.class);
+        var f = orderFixture(20);
+        var selections = new ArrayList<QuoteSelection>();
+        selections.add(new QuoteSelection(Long.toString(f.sku()), 1L));
+        for (int i = 1; i < 50; i++) {
+            String name = "pool-" + i;
+            long sku = publishedSku(f.actor(), name, 100, "CNY");
+            inventory.adjust(f.actor(), name, f.warehouse(), sku, 20, "连接计时造数");
+            selections.add(new QuoteSelection(Long.toString(sku), 1L));
+        }
+        var acquire = meters.get("hikaricp.connections.acquire").timer();
+        var usage = meters.get("hikaricp.connections.usage").timer();
+        var unit = java.util.concurrent.TimeUnit.MICROSECONDS;
+        for (int i = 0; i <= 10; i++) {
+            var quote = quotes.create(f.actor(), "pool-quote-" + i, selections);
+            String key = "pool-order-" + i;
+            long count = usage.count(), borrowed = acquire.count();
+            double wait = acquire.totalTime(unit), held = usage.totalTime(unit);
+            long start = System.nanoTime();
+            var sample = probe.measure(() -> orders.create(f.actor(), key,
+                Long.parseLong(quote.quoteId()), f.warehouse(), shipping()));
+            long micros = (System.nanoTime() - start) / 1000;
+            long returned = usage.count() - count;
+            long acquired = acquire.count() - borrowed;
+            // 第 0 轮预热。记录借还次数以识别并行采样干扰，不以机器速度做通过阈值。
+            System.out.printf(java.util.Locale.ROOT,
+                "ORDER_POOL run=%d sql=%d acquired=%d returned=%d acquireUs=%.0f usageUs=%.0f elapsedUs=%d%n",
+                i, sample.statements(), acquired, returned, acquire.totalTime(unit) - wait,
+                usage.totalTime(unit) - held, micros);
+            assertTrue(acquired > 0 && returned > 0);
+            assertEquals(50, sample.value().items().size());
+        }
+    }
+
     @Test void skuStatementBudget() {
         var f = orderFixture(10);
         var selections = new ArrayList<QuoteSelection>();
