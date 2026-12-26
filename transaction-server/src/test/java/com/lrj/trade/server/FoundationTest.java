@@ -5802,6 +5802,42 @@ class FoundationTest {
         }
     }
 
+    @Test void orderSettlementBudget() {
+        var f = orderFixture(30);
+        var actor = f.actor();
+        long tenant = actor.tenantId();
+        var tx = new TransactionTemplate(transactions);
+        var selections = new ArrayList<QuoteSelection>();
+        selections.add(new QuoteSelection(Long.toString(f.sku()), 1L));
+        for (int size : List.of(1, 5, 10, 50)) {
+            while (selections.size() < size) {
+                String number = "settle-" + selections.size();
+                long sku = publishedSku(actor, number, 100, "CNY");
+                inventory.adjust(actor, number, f.warehouse(), sku, 30, "结转造数");
+                selections.add(new QuoteSelection(Long.toString(sku), 1L));
+            }
+            for (String action : List.of("cancel", "paid", "close")) {
+                var quote = quotes.create(actor, "q-" + action + size, selections);
+                var order = orders.create(actor, "o-" + action + size, Long.parseLong(quote.quoteId()),
+                    f.warehouse(), shipping());
+                long id = Long.parseLong(order.orderId());
+                if ("close".equals(action)) tx.executeWithoutResult(s -> orders.beginPaymentClose(tenant, id));
+                var sample = probe.measure(() -> {
+                    switch (action) {
+                        case "cancel" -> orders.cancel(actor, "cancel-" + size, order.orderNo(), "主动取消");
+                        case "paid" -> tx.executeWithoutResult(s ->
+                            orders.confirmPayment(tenant, id, order.payableAmount(), order.currency()));
+                        case "close" -> tx.executeWithoutResult(s -> orders.completePaymentClose(tenant, id));
+                        default -> throw new AssertionError(action);
+                    }
+                    return true;
+                });
+                System.out.printf("SETTLE_BUDGET action=%s size=%d sql=%d%n", action, size, sample.statements());
+                assertTrue(sample.statements() > 0);
+            }
+        }
+    }
+
     @Test void skuStatementBudget() {
         var f = orderFixture(10);
         var selections = new ArrayList<QuoteSelection>();
