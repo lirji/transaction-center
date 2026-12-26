@@ -303,7 +303,7 @@ body:has(.modal-card[open]) { overflow: hidden; }
   .heading-actions { width: 100%; }
   .filter-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .time-range-fields, .stack-form, .action-bar, .modal-card > .modal-form-grid { grid-template-columns: minmax(0, 1fr); }
-  .data-table.pin-key :is(thead th, tbody td):first-child { position: static; box-shadow: none; }
+  .data-table.pin-key :is(thead th, tbody td):first-child { inset-inline-start: auto; box-shadow: none; }
   .data-table th, .data-table td { padding-inline: 10px; }
   .overview-queue-table :is(th, td) { padding-inline: 8px; }
   .overview-queue-table th[scope="row"] { min-width: 74px; }
