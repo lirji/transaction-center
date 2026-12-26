@@ -305,7 +305,7 @@ Outbox 现有 `/outbox-publications/tasks` 及受控重放保持原状；通用�
 
 ## 8. 核查依据与当前限制
 
-- `transaction-server/.../TradeController.java:229` 起：报价、会员订单和支付路由；`:310` 起：退款详情、签名审批入口、管理队列。
+- CatalogController 负责报价，OrderController 负责会员订单，PaymentController 负责支付，RefundController 负责退款和签名审批。
 - `transaction-server/.../SecurityConfiguration.java:48` 起：内部证据、审批、管理路由的权限规则。
 - `transaction-server/.../EvidenceAccess.java:8` 起：内部证据开关及可信服务身份边界。
 - `transaction-server/.../CustomerEligibilityService.java:29` 起、`OrderReferralEvidenceService.java:43` 起：资格与证据的现有快照和判断语义。

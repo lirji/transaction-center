@@ -25,7 +25,7 @@ class RefundApprovalIngressTest {
                     .accept(new Actor(1,"https://identity.test","workflow"),"untrusted")).code());
                 verifyNoInteractions(receipts);
                 // 使用真实关闭配置的Ingress及MVC映射验证503；鉴权过滤链另由Foundation HTTP测试覆盖。
-                var controller=new TradeController(null,null,null,null,null,null,null,null,null,null,null,null,null,null,context.getBean(RefundApprovalIngress.class));
+                var controller=new RefundController(null,null,context.getBean(RefundApprovalIngress.class));
                 var jwt=org.springframework.security.oauth2.jwt.Jwt.withTokenValue("disabled-test").header("alg","RS256")
                     .issuer("https://identity.test").subject("workflow").claim("tenant_id","1").build();
                 var security=org.springframework.security.core.context.SecurityContextHolder.getContext();

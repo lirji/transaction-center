@@ -87,7 +87,7 @@ JWT 由 SecurityConfiguration 验证签名、issuer、audience、时间、非空
 
 ## 8. 源码阅读入口
 
-- [TradeController.java](../transaction-server/src/main/java/com/lrj/trade/server/TradeController.java)、[SecurityConfiguration.java](../transaction-server/src/main/java/com/lrj/trade/server/SecurityConfiguration.java)：HTTP 与身份。
+- [TradeHttp.java](../transaction-server/src/main/java/com/lrj/trade/server/TradeHttp.java)、[SecurityConfiguration.java](../transaction-server/src/main/java/com/lrj/trade/server/SecurityConfiguration.java)：HTTP 与身份。
 - [Commands.java](../transaction-core/src/main/java/com/lrj/trade/core/Commands.java)、[Outbox.java](../transaction-core/src/main/java/com/lrj/trade/core/Outbox.java)：命令事务与事件。
 - [OrderService.java](../transaction-order/src/main/java/com/lrj/trade/order/OrderService.java)、[PaymentService.java](../transaction-payment/src/main/java/com/lrj/trade/payment/PaymentService.java)、[RefundService.java](../transaction-refund/src/main/java/com/lrj/trade/refund/RefundService.java)：交易编排。
 - [WorkerRuntimeConfiguration.java](../transaction-server/src/main/java/com/lrj/trade/server/WorkerRuntimeConfiguration.java)、[JobLeaseService.java](../transaction-jobs/src/main/java/com/lrj/trade/jobs/JobLeaseService.java)：后台装配与租约。

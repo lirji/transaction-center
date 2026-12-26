@@ -12,7 +12,7 @@
 
 | 现有代码或契约 | 保留 | 本次拟改造 |
 | --- | --- | --- |
-| [TradeController](../transaction-server/src/main/java/com/lrj/trade/server/TradeController.java)、[OpenAPI](openapi.json) | 本人创建支付、查询支付、申请及查询退款，写入使用幂等键 | 新增本人收银台读接口及隔离的渠道通知入口 |
+| [PaymentController](../transaction-server/src/main/java/com/lrj/trade/server/PaymentController.java)、[OpenAPI](openapi.json) | 本人创建支付、查询支付、申请及查询退款，写入使用幂等键 | 新增本人收银台读接口及隔离的渠道通知入口 |
 | [PaymentService](../transaction-payment/src/main/java/com/lrj/trade/payment/PaymentService.java)、[PaymentMapper](../transaction-payment/src/main/resources/mapper/payment/PaymentMapper.xml) | 意图、尝试、原请求号、原子入队和 SQL 前置条件 | 新增渠道单号映射，迁移前调用支付尝试决策器 |
 | [支付恢复](PAYMENT_RECOVERY_WORKER.md)、[风险门禁](PAYMENT_RISK_GATE_PLAN.md) | 短事务许可、租约令牌、事务外网络、默认 WAIT | 实现渠道适配器，持久化扫码参数，增加每渠道并发与超时预算 |
 | [支付回调](PAYMENT_CALLBACK_INBOX.md)、[PaymentObservationService](../transaction-payment/src/main/java/com/lrj/trade/payment/PaymentObservationService.java) | 密文 Inbox、收款唯一性、账本、订单库存及首单确认、异常补偿 | 从渠道原文验签并映射内部证据，保留迟到收款 |

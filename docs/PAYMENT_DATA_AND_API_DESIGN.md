@@ -6,7 +6,7 @@ P4 更新。第 5 节的 GET /internal/v1/refunds/{refundNo}/allocations 已按[
 
 [原方案](COLA_PAYMENT_INTEGRATION.md) · [渠道](PAYMENT_CHANNEL_DESIGN.md) · [实施计划](PAYMENT_IMPLEMENTATION_PLAN.md) · 基线 a4381c7
 
-本文是评审稿，新增表和接口尚未上线。已有 HTTP 以 [OpenAPI](openapi.json) 和 [TradeController](../transaction-server/src/main/java/com/lrj/trade/server/TradeController.java) 为核对入口。JSON 使用虚构示例值。
+本文是评审稿，新增表和接口尚未上线。已有 HTTP 以 [OpenAPI](openapi.json) 和 [PaymentController](../transaction-server/src/main/java/com/lrj/trade/server/PaymentController.java) 为核对入口。JSON 使用虚构示例值。
 
 ## 1. 复用与增量数据
 
