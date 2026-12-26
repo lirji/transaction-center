@@ -96,7 +96,7 @@ import {
   type Sku,
   type Warehouse,
 } from './schemas'
-import { bodyHash, cursorQuery, numberedPageQuery, pageQuery, refundQueueQuery, rememberIdempotencyKey, strongEtag, type QueryScalar, type RefundQueueQuery } from './keys'
+import { bodyHash, forgetIdempotencyKey, cursorQuery, numberedPageQuery, pageQuery, refundQueueQuery, rememberIdempotencyKey, strongEtag, type QueryScalar, type RefundQueueQuery } from './keys'
 
 const HTTP_NOT_FOUND = 404
 const HTTP_METHOD_NOT_ALLOWED = 405
@@ -380,12 +380,21 @@ export const api = {
     request(`${admin}/inventories${pageQuery(query)}`, undefined, (value) => parseArray(balanceSchema, value)),
   inventoryLedgers: (warehouseId: number, skuId: number, after = 0, limit = 20) =>
     request(`${admin}/inventory-ledgers${cursorQuery(after, limit)}&warehouseId=${warehouseId}&skuId=${skuId}`, undefined, (value) => parseArray(ledgerEntrySchema, value)),
-  adjustInventory: (body: { warehouseId: number; skuId: number; delta: number; reason: string }) =>
-    request(`${admin}/inventory-adjustments`, {
+  adjustInventory: async (
+    body: { warehouseId: number; skuId: number; delta: number; reason: string },
+    actor: { tenantId: string; subject: string },
+  ) => {
+    const action = JSON.stringify(['adjust', actor.tenantId, actor.subject, body.warehouseId, body.skuId, body.delta, body.reason])
+    const headers = commandHeaders(action, body)
+    const receipt = await request(`${admin}/inventory-adjustments`, {
       method: 'POST',
-      headers: commandHeaders(`adjust:${body.warehouseId}:${body.skuId}:${body.delta}:${body.reason}`, body),
+      headers,
       body: JSON.stringify(body),
-    }, (value) => parseWith(resourceSchema, value)),
+    }, (value) => parseWith(resourceSchema, value))
+    // 只有收到有效流水回执才结束本次操作。迟到的重复响应不能清掉下一笔的键。
+    if (receipt?.resourceId) forgetIdempotencyKey(action, headers['Idempotency-Key'])
+    return receipt
+  },
 
   refundPolicy: () => request(`${admin}/refund-policy`, undefined, (value) => parseWith(refundPolicySchema, value)),
   updateRefundPolicy: (body: { currency: string; autoApproveLimit: number; expectedVersion: number }) =>
