@@ -38,6 +38,7 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
             for(var lane:lanes.values()) {
                 int threads=settings.threads(lane.type);
                 lane.workers.clear();
+                lane.progress=new AtomicLongArray(threads);
                 if(threads==0) continue; // 默认关闭的发布通道不进行租户发现或领取。
                 lane.pool=new ThreadPoolExecutor(threads,threads,0,TimeUnit.MILLISECONDS,new ArrayBlockingQueue<>(threads),r->{
                     Thread thread=new Thread(r,"trade-worker-"+lane.type+"-"+instance);
@@ -45,7 +46,8 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
                 },new ThreadPoolExecutor.AbortPolicy());
                 for(int i=0;i<threads;i++) {
                     String owner=instance+":"+lane.type+":"+i;
-                    lane.pool.execute(()->loop(lane,owner));
+                    int slot=i;
+                    lane.pool.execute(()->loop(lane,owner,slot));
                 }
             }
         } catch(RuntimeException startFailure) {
@@ -55,7 +57,7 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
         }
     }
 
-    private void loop(Lane lane,String owner) {
+    private void loop(Lane lane,String owner,int slot) {
         int failures=0,emptyProbes=0;
         while(running && !Thread.currentThread().isInterrupted()) {
             long began=System.nanoTime(); int handled=0; boolean failed=false,idleRound=false;
@@ -69,6 +71,8 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
                     if(handled<0 || handled>1) throw new IllegalStateException("运行时每批只允许一个任务");
                     lane.polls.increment(); lane.handled.add(handled);
                 }
+                // 无任务时完成一次真实租户发现也视为可工作；异常或卡死不能刷新心跳。
+                lane.progress.set(slot,System.nanoTime());
                 failures=0;
             } catch(RuntimeException error) {
                 failed=true; failures=Math.min(6,failures+1); lane.errors.increment();
@@ -122,6 +126,29 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
     public Statistics statistics(JobType type) {
         Lane lane=lanes.get(Objects.requireNonNull(type));
         return new Statistics(lane.polls.sum(),lane.handled.sum(),lane.errors.sum(),lane.elapsedNanos.sum(),lane.active.get());
+    }
+
+    /** 本机是否分配了此通道，区分关闭与正常空闲。 */
+    public boolean enabled(JobType type) { return settings.threads(type)>0; }
+
+    /** 逐槽位校验成功轮询时间，避免健康线程掩盖同通道卡住的线程。 */
+    public boolean healthy(JobType type) {
+        var progress=lanes.get(type).progress;
+        if(!running || progress.length()==0) return false;
+        long now=System.nanoTime();
+        long maximum=TimeUnit.MILLISECONDS.toNanos(settings.idleMillis()+60000L);
+        for(int slot=0;slot<progress.length();slot++) {
+            long last=progress.get(slot);
+            if(last==0 || now-last>maximum) return false;
+        }
+        return true;
+    }
+
+    /** 全部已启用通道均有进展；不代表远端风控已授权或 Kafka 消费成功。 */
+    public boolean ready() {
+        if(!running) return false;
+        for(var type:JobType.values()) if(enabled(type) && !healthy(type)) return false;
+        return true;
     }
 
     /** 每次调用最多领取处理一个任务，具体业务完成仍受原Worker租约约束。 */
@@ -181,6 +208,7 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
         private long cursor;
         private long handledAtLastWrap;
         private ThreadPoolExecutor pool;
+        private volatile AtomicLongArray progress=new AtomicLongArray(0);
         private final List<Thread> workers=new CopyOnWriteArrayList<>();
         private final LongAdder polls=new LongAdder(),handled=new LongAdder(),errors=new LongAdder(),elapsedNanos=new LongAdder();
         private final AtomicInteger active=new AtomicInteger();

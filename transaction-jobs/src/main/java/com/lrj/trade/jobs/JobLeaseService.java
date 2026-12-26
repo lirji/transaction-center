@@ -16,10 +16,27 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class JobLeaseService implements JobSchedulerPort,OutboxReplaySchedulePort {
     private final JobLeaseMapper mapper;
+    private final long guardedTenant;
+
+    /** 仅检查新增业务，历史回调、查单与补偿不得依赖心跳。 */
+    @Override @Transactional(propagation=Propagation.MANDATORY)
+    public void requirePaymentCapacity(long tenant) {
+        if(tenant==guardedTenant && !mapper.paymentReady(tenant))
+            throw new TradeException("PAYMENT_ADMISSION_PAUSED","支付任务恢复能力不足，请保留原幂等键");
+    }
+
+    /** 只有同租户具备完整轮询能力的工作进程可续期。 */
+    public void paymentHeartbeat(long tenant) {
+        if(tenant==guardedTenant && tenant>0) mapper.paymentHeartbeat(tenant);
+    }
+
     private final TransactionTemplate tx;
 
     /** 领取及续租使用独立短事务，调用返回前已提交，不把行锁带到渠道网络。 */
-    public JobLeaseService(JobLeaseMapper mapper, PlatformTransactionManager transactions) {
+    public JobLeaseService(JobLeaseMapper mapper, PlatformTransactionManager transactions,
+            @org.springframework.beans.factory.annotation.Value("${trade.worker.guarded-tenant:0}") long guardedTenant) {
+        if(guardedTenant<0) throw new IllegalArgumentException("支付准入租户无效");
+        this.guardedTenant=guardedTenant;
         this.mapper=mapper;
         this.tx=new TransactionTemplate(transactions);
         this.tx.setTimeout(10);

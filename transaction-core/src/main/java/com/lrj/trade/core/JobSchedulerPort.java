@@ -2,6 +2,9 @@ package com.lrj.trade.core;
 
 /** 领域只提交业务引用，任务持久化由独立模块实现，防止支付反向依赖任务执行器。 */
 public interface JobSchedulerPort {
+    /** 仅新增尝试前检查试点租户的工作进程与积压。 */
+    void requirePaymentCapacity(long tenant);
+
     /** 必须加入业务事务；重复提交不重置已完成或待人工核对任务。 */
     void enqueue(long tenant, JobType type, String businessKey);
 

@@ -1,6 +1,18 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.lrj.trade.jobs.mapper.JobLeaseMapper">
+  <insert id="paymentHeartbeat">
+    INSERT INTO tc_payment_worker_health(tenant_id,observed_at) VALUES(#{tenant},UTC_TIMESTAMP(3))
+    ON DUPLICATE KEY UPDATE observed_at=GREATEST(observed_at,UTC_TIMESTAMP(3))
+  </insert>
+  <select id="paymentReady" resultType="_boolean" useCache="false">
+    SELECT EXISTS(SELECT 1 FROM tc_payment_worker_health WHERE tenant_id=#{tenant}
+      AND observed_at BETWEEN UTC_TIMESTAMP(3)-INTERVAL 20 SECOND AND UTC_TIMESTAMP(3))
+    AND NOT EXISTS(SELECT 1 FROM tc_job_lease WHERE tenant_id=#{tenant} AND runnable=1
+      AND job_type IN ('PAYMENT_RECOVER','PAYMENT_CALLBACK','ORDER_RESOLVE','REFUND_RECOVER',
+        'REFUND_CALLBACK','REFUND_COMPENSATE','OUTBOX_PUBLISH')
+      AND next_run_at &lt; UTC_TIMESTAMP(3)-INTERVAL 60 SECOND)
+  </select>
   <!-- 内部全租户调度唯一例外；无HTTP入口，游标每次跨过整个租户且结果至多1行。 -->
   <select id="nextTenant" resultType="java.lang.Long" useCache="false">
     SELECT tenant_id FROM tc_job_lease FORCE INDEX (idx_job_tenant_rotation)

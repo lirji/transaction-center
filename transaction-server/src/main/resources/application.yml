@@ -146,6 +146,7 @@ trade:
       token: ${TRADE_PAYMENT_RISK_TOKEN:}
       ttl-seconds: ${TRADE_PAYMENT_RISK_TTL_SECONDS:0}
   worker:
+    guarded-tenant: ${TRADE_WORKER_GUARDED_TENANT:0}
     # 普通API默认不领取任何后台任务；启用前先完成对应版本数据库迁移和运行资源配置。
     enabled: ${TRADE_WORKER_ENABLED:false}
     callback-threads: ${TRADE_WORKER_CALLBACK_THREADS:2}

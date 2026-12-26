@@ -8,6 +8,10 @@ import org.apache.ibatis.annotations.Param;
 /** 任务表独立持久化边界，所有租约时间在数据库计算，不信任工作进程时钟。 */
 @Mapper
 public interface JobLeaseMapper {
+    /** 使用主库时间续期。 */
+    int paymentHeartbeat(@Param("tenant") long tenant);
+    /** 按队列索引判断是否存在超期任务。 */
+    boolean paymentReady(@Param("tenant") long tenant);
     /** 固定发布类型的租户内队列，包括坏事件键任务。 */
     List<com.lrj.trade.jobs.model.PublicationTask> publicationTasks(@Param("tenant") long tenant,@Param("state") String state,@Param("after") long after,@Param("limit") int limit);
     /** 与旧列表共享查询范围，计算指定条件下的全量条数。 */

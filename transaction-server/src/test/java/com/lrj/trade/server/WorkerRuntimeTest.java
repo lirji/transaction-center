@@ -15,6 +15,29 @@ import static org.mockito.Mockito.*;
 
 /** 使用可控制处理器检验生命周期和调度隔离，不冒充真实渠道或容量验收。 */
 class WorkerRuntimeTest {
+    @Test void riskRoleAndHeartbeatRequireExplicitWorkerWithPublisher() {
+        var context=new ApplicationContextRunner().withUserConfiguration(RiskPlatformPaymentRiskProvider.class)
+            .withBean(java.time.Clock.class,java.time.Clock::systemUTC)
+            .withBean(io.micrometer.core.instrument.MeterRegistry.class,SimpleMeterRegistry::new)
+            .withPropertyValues("trade.payment.risk.enabled=true");
+        context.run(c->assertTrue(c.getBeansOfType(RiskPlatformPaymentRiskProvider.class).isEmpty()));
+        var worker=context.withPropertyValues("trade.worker.enabled=true");
+        worker.run(c->assertNotNull(c.getStartupFailure()));
+        worker.withPropertyValues("trade.payment.risk.origin=https://risk.invalid","trade.payment.risk.tenant=42",
+            "trade.payment.risk.token="+UUID.randomUUID(),"trade.payment.risk.source=pilot","trade.payment.risk.ttl-seconds=30")
+            .run(c->assertEquals(1,c.getBeansOfType(RiskPlatformPaymentRiskProvider.class).size()));
+        var runtime=mock(WorkerRuntime.class);
+        var jobs=mock(JobLeaseService.class);
+        var signal=new PaymentWorkerHeartbeat(runtime,jobs,42);
+        signal.sample();
+        when(runtime.ready()).thenReturn(true);
+        signal.sample();
+        verifyNoInteractions(jobs);
+        when(runtime.enabled(JobType.OUTBOX_PUBLISH)).thenReturn(true);
+        signal.sample();
+        verify(jobs).paymentHeartbeat(42);
+    }
+
     private WorkerRuntime.Settings settings() { return new WorkerRuntime.Settings(1,1,1,50,1000); }
     private EnumMap<JobType,WorkerRuntime.Batch> batches() {
         var map=new EnumMap<JobType,WorkerRuntime.Batch>(JobType.class);
@@ -71,6 +94,10 @@ class WorkerRuntimeTest {
                 assertTrue(recoveryStarted.await(5,TimeUnit.SECONDS));
                 assertTrue(compensationStarted.await(5,TimeUnit.SECONDS));
                 assertTrue(context.getBean(WorkerRuntime.class).isRunning());
+                var health=context.getBean(org.springframework.boot.health.contributor.HealthIndicator.class);
+                await(()->health.health().getStatus().getCode().equals("UP"));
+                assertEquals(1,meters.get("trade.worker.healthy").tag("job_type","PAYMENT_RECOVER").gauge().value());
+                assertEquals(0,meters.get("trade.worker.enabled").tag("job_type","OUTBOX_PUBLISH").gauge().value());
                 assertEquals(1,meters.get("trade.worker.running").gauge().value());
                 assertTrue(meters.getMeters().stream().flatMap(m->m.getId().getTags().stream())
                     .allMatch(tag->tag.getKey().equals("job_type")));
@@ -179,6 +206,34 @@ class WorkerRuntimeTest {
             var stop=pool.submit(()->{ runtime.stop(); }); await(()->!runtime.isRunning()); release.countDown(); stop.get(5,TimeUnit.SECONDS);
             assertEquals(0,invoked.get());
         } finally { release.countDown(); }
+    }
+
+    @Test void probeRequiresEverySlotAndSurvivesIdleTenantDiscovery() throws Exception {
+        var entered=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var map=batches();
+        map.put(JobType.PAYMENT_RECOVER,(tenant,owner)->{
+            if(owner.endsWith(":0")) {
+                entered.countDown();
+                try { release.await(); } catch(InterruptedException error) { Thread.currentThread().interrupt(); }
+            }
+            return 0;
+        });
+        try(var runtime=new WorkerRuntime(discovery(1),map,new WorkerRuntime.Settings(1,2,1,50,1000))) {
+            assertFalse(runtime.ready());
+            runtime.start();
+            assertTrue(entered.await(5,TimeUnit.SECONDS));
+            await(()->runtime.statistics(JobType.PAYMENT_RECOVER).polls()>0);
+            assertFalse(runtime.ready());
+            release.countDown();
+            await(runtime::ready);
+            runtime.stop();
+            assertFalse(runtime.ready());
+        } finally { release.countDown(); }
+        try(var idle=new WorkerRuntime(discovery(0),batches(),settings())) {
+            idle.start(); await(idle::ready);
+            assertFalse(idle.enabled(JobType.OUTBOX_PUBLISH));
+        }
     }
 
     @Test void invalidCapacityOrMissingTaskTypeCannotStart() {

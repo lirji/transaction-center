@@ -5,6 +5,8 @@ import com.lrj.trade.core.EventPublisherPort;
 import com.lrj.trade.jobs.*;
 import io.micrometer.core.instrument.*;
 import java.util.Map;
+import org.springframework.boot.health.contributor.Health;
+import org.springframework.boot.health.contributor.HealthIndicator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.*;
@@ -13,6 +15,12 @@ import org.springframework.context.annotation.*;
 @Configuration(proxyBeanMethods=false)
 @ConditionalOnProperty(name="trade.worker.enabled",havingValue="true")
 public class WorkerRuntimeConfiguration {
+    /** 只探测实际启用的 Worker 进程，不泄露租户和任务主键。 */
+    @Bean
+    public HealthIndicator workerHealthIndicator(WorkerRuntime worker) {
+        return ()->worker.ready()?Health.up().build():Health.down().build();
+    }
+
     /** 固定八类公开工作者，退款恢复与证据分别使用独立通道，统计不含租户或资金标识。 */
     @Bean(destroyMethod="close")
     public WorkerRuntime workerRuntime(JobTenantDiscovery discovery,PaymentCallbackWorker callbacks,
@@ -43,6 +51,8 @@ public class WorkerRuntimeConfiguration {
             FunctionCounter.builder("trade.worker.errors",runtime,r->r.statistics(type).errors()).tag("job_type",type.name()).register(meters);
             FunctionCounter.builder("trade.worker.elapsed",runtime,r->r.statistics(type).elapsedNanos()/1_000_000_000.0)
                 .baseUnit("seconds").tag("job_type",type.name()).register(meters);
+            Gauge.builder("trade.worker.enabled",runtime,r->r.enabled(type)?1:0).tag("job_type",type.name()).register(meters);
+            Gauge.builder("trade.worker.healthy",runtime,r->r.healthy(type)?1:0).tag("job_type",type.name()).register(meters);
             Gauge.builder("trade.worker.active",runtime,r->r.statistics(type).active()).tag("job_type",type.name()).register(meters);
         }
         Gauge.builder("trade.worker.running",runtime,r->r.isRunning()?1:0).register(meters);

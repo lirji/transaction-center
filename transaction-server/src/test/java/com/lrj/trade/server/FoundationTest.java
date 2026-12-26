@@ -6409,4 +6409,86 @@ class FoundationTest {
             }
         }
     }
+
+    @Test void paymentCapacityOnlyBlocksNewAttemptsForPilot() {
+        Fixture f=paymentFixture(5); long tenant=f.actor().tenantId();
+        var first=factOrder(f,"capacity");
+        var second=factOrder(f,"next");
+        // 订单测试时钟固定在九月。将该租户的到期任务对齐主库，以免形成无关的历史积压。
+        jdbc.update("UPDATE tc_job_lease SET next_run_at=UTC_TIMESTAMP(3)+INTERVAL 15 MINUTE WHERE tenant_id=? AND job_type='ORDER_RESOLVE'",tenant);
+        var target=org.springframework.test.util.AopTestUtils.getUltimateTargetObject(jobLeases);
+        var field="guardedTenant";
+        org.springframework.test.util.ReflectionTestUtils.setField(target,field,tenant);
+        try {
+            jobLeases.paymentHeartbeat(tenant+1);
+            assertCode("PAYMENT_ADMISSION_PAUSED",()->payments.create(f.actor(),"pay",first.orderNo(),"TEST_A","return"));
+            assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_intent WHERE tenant_id=?",tenant));
+            jobLeases.paymentHeartbeat(tenant);
+            var pay=payments.create(f.actor(),"pay",first.orderNo(),"TEST_A","return");
+            jdbc.update("UPDATE tc_payment_worker_health SET observed_at=UTC_TIMESTAMP(3)-INTERVAL 21 SECOND WHERE tenant_id=?",tenant);
+            assertEquals(pay.activeAttemptNo(),payments.create(f.actor(),"again",first.orderNo(),"TEST_A","return").activeAttemptNo());
+            assertCode("PAYMENT_ADMISSION_PAUSED",()->payments.create(f.actor(),"second",second.orderNo(),"TEST_A","return"));
+            jobLeases.paymentHeartbeat(tenant);
+            assertEquals(1,jdbc.update("UPDATE tc_job_lease SET next_run_at=UTC_TIMESTAMP(3)-INTERVAL 61 SECOND WHERE tenant_id=? AND job_type='PAYMENT_RECOVER'",tenant));
+            assertCode("PAYMENT_ADMISSION_PAUSED",()->payments.create(f.actor(),"second",second.orderNo(),"TEST_A","return"));
+            receive(f,pay,"accepted",pay.expectedAmount(),pay.currency());
+            assertEquals("PAID",orders.read(f.actor(),first.orderNo()).status());
+            makeRecoveryDue(tenant);
+            assertNotNull(payments.create(f.actor(),"second",second.orderNo(),"TEST_A","return").activeAttemptNo());
+        } finally {
+            org.springframework.test.util.ReflectionTestUtils.setField(target,field,0L);
+        }
+    }
+
+    /** 只连接显式指定的本机开发 Broker。按本次 ACK 精确回读，不消费其他业务消息。 */
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfSystemProperty(named="trade.test.kafka.bootstrap",matches="127[.]0[.]0[.]1:[0-9]+")
+    void paidEventKafkaRoundTripAcrossTenants() throws Exception {
+        String bootstrap=System.getProperty("trade.test.kafka.bootstrap");
+        String prefix="transaction-center-verification.";
+        String topic=prefix+"trade.order-paid.v1";
+        try(var admin=org.apache.kafka.clients.admin.Admin.create(Map.of("bootstrap.servers",bootstrap,"request.timeout.ms",10000,"default.api.timeout.ms",15000))) {
+            var definition=new org.apache.kafka.clients.admin.NewTopic(topic,1,(short)1).configs(Map.of("retention.ms","3600000"));
+            try { admin.createTopics(List.of(definition)).all().get(15,TimeUnit.SECONDS); }
+            catch(ExecutionException ex) { if(!(ex.getCause() instanceof org.apache.kafka.common.errors.TopicExistsException)) throw ex; }
+        }
+        var props=new Properties();
+        props.put("bootstrap.servers",bootstrap);
+        props.put("key.deserializer",org.apache.kafka.common.serialization.StringDeserializer.class);
+        props.put("value.deserializer",org.apache.kafka.common.serialization.StringDeserializer.class);
+        props.put("enable.auto.commit",false);
+        props.put("default.api.timeout.ms",10000);
+        props.put("request.timeout.ms",8000);
+        try(var publisher=new KafkaEventPublisher(new org.apache.kafka.clients.producer.KafkaProducer<String,String>(
+                KafkaEventPublisher.producerProperties(bootstrap)),prefix);
+            var consumer=new org.apache.kafka.clients.consumer.KafkaConsumer<String,String>(props)) {
+            var worker=outboxWorker(publisher,application.getBean(OutboxDeliveryPort.class));
+            for(int i=0;i<2;i++) {
+                Fixture f=paymentFixture(3); long tenant=f.actor().tenantId();
+                var order=factOrder(f,"broker");
+                var pay=createPayment(f.actor(),"pay",order.orderNo(),"TEST_A","return");
+                receive(f,pay,"verified",pay.expectedAmount(),pay.currency());
+                receive(f,pay,"verified",pay.expectedAmount(),pay.currency());
+                String event=jdbc.queryForObject("SELECT event_id FROM tc_outbox WHERE tenant_id=? AND event_type='trade.order-paid.v1'",String.class,tenant);
+                var lease=jobLeases.claim(tenant,JobType.OUTBOX_PUBLISH,"kafka-verification",100,30000).stream()
+                    .filter(item->event.equals(item.businessKey())).findFirst().orElseThrow();
+                assertEquals(com.lrj.trade.jobs.OutboxPublishWorker.Outcome.DONE,worker.processLease(lease));
+                var row=jdbc.queryForMap("SELECT published_topic,published_partition,published_offset,payload FROM tc_outbox WHERE tenant_id=? AND event_id=? AND status='SENT'",tenant,event);
+                assertEquals(topic,row.get("published_topic"));
+                var partition=new org.apache.kafka.common.TopicPartition(topic,((Number)row.get("published_partition")).intValue());
+                long offset=((Number)row.get("published_offset")).longValue();
+                consumer.assign(List.of(partition));consumer.seek(partition,offset);
+                String value=null;
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(12);
+                while(value==null && System.nanoTime()<deadline) {
+                    for(var record:consumer.poll(java.time.Duration.ofMillis(500)))
+                        if(record.offset()==offset) value=record.value();
+                }
+                assertEquals(row.get("payload"),value);
+                var paid=OrderPaidEventCodec.decode(value);
+                assertEquals(event,paid.eventId()); assertEquals(Long.toString(tenant),paid.tenantId());
+                assertEquals(order.orderId(),paid.data().orderId()); assertEquals(pay.expectedAmount(),paid.data().paidAmount());
+            }
+        }
+    }
 }

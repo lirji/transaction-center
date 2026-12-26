@@ -75,6 +75,7 @@ public class PaymentService {
                 return intent.paymentNo();
             }
             policy.requirePayment();
+            jobs.requirePaymentCapacity(actor.tenantId());
             String requestNo="REQ-"+UUID.randomUUID();
             if(mapper.insertAttempt(actor.tenantId(),Long.parseLong(intent.intentId()),orderId,Long.parseLong(channel.channelId()),
                 requestNo,now,policies.assign(actor.tenantId()))!=1)

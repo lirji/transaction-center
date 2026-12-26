@@ -8,6 +8,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULTS = {
+    'TRADE_WORKER_GUARDED_TENANT': '0',
     'TRADE_ADMIN_EVIDENCE_ENABLED': 'false', 'TRADE_ADMIN_QUERY_CONCURRENCY': '4',
     'TRADE_ADMIN_QUERY_TENANT_CONCURRENCY': '2', 'TRADE_ADMIN_QUERY_TENANT_RATE': '20',
     'TRADE_ORDER_ATTRIBUTION_ENABLED': 'false', 'TRADE_ORDER_ATTRIBUTION_ISSUER': '',
@@ -37,6 +38,14 @@ def main():
         assert default['trade-api']['environment'][key] == value, key
     overrides = {k: ('true' if k.endswith('ENABLED') else '17' if v.isdigit() else 'test-value')
                  for k, v in DEFAULTS.items()}
+    risk = {'TRADE_PAYMENT_RISK_' + key: 'configuration-test' for key in
+            ['ORIGIN', 'SOURCE', 'TOKEN', 'TENANT', 'TTL_SECONDS', 'ENABLED']}
+    roles = resolve({**overrides, **risk})['services']
+    for key, value in risk.items():
+        assert key not in roles['trade-api']['environment']
+        assert roles['trade-worker']['environment'][key] == value
+    assert default['trade-worker']['environment']['TRADE_PAYMENT_RISK_ENABLED'] == 'false'
+    assert roles['trade-worker']['environment']['TRADE_WORKER_GUARDED_TENANT'] == '17'
     custom = resolve(overrides)['services']
     for key, value in overrides.items():
         assert custom['trade-api']['environment'][key] == value, key
