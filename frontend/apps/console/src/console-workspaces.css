@@ -464,3 +464,14 @@
 .review-body > p, .review-body .review-facts { margin: 0; }
 .review-body .modal-actions { position: static; }
 .review-body [role="alert"] { color: var(--ink-950); font-weight: 600; }
+
+.change-summary { background: var(--surface); padding: 6px 14px; border-radius: var(--radius-md); }
+.change-summary > div { display: grid; grid-template-columns: minmax(68px, 1fr) 44px 18px 56px; gap: 6px; align-items: center; justify-items: start; padding-block: 9px; }
+.change-summary > div:first-child { font-size: var(--font-size-caption); color: var(--ink-600); }
+.change-summary > div + div { border-top: 1px solid var(--line); }
+.change-summary svg { color: var(--ink-600); }
+.danger-confirm > p { overflow-wrap: anywhere; }
+@media (max-width: 380px) {
+  .change-summary { padding-inline: 8px; }
+  .change-summary > div { gap: 3px; grid-template-columns: minmax(0, 1fr) 38px 16px 50px; font-size: 13px; }
+}

@@ -267,6 +267,84 @@ test.describe('transaction console', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0)
   })
 
+  test('恢复受理也要核对差异，撤销修改不提交', async ({ page }) => {
+    let writes = 0
+    await page.route('**/admin/admission-policy', route => {
+      if (route.request().method() === 'PATCH') writes++
+      return route.fulfill({ json: { orderEnabled: false, paymentEnabled: true, version: 7 } })
+    })
+    await page.setViewportSize({ width: 320, height: 820 })
+    await page.goto('/admission')
+    await choose(page.getByRole('combobox', { name: '新订单受理' }), '允许新订单')
+    await page.getByLabel('原因').fill('完成检查')
+    const save = page.getByRole('button', { name: '保存', exact: true })
+    await save.click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog).toContainText('版本 7')
+    await expect(dialog.getByRole('group', { name: '变更对照' })).toContainText('不变')
+    await dialog.screenshot({ path: test.info().outputPath('admission.png') })
+    await dialog.getByRole('button', { name: '取消' }).click()
+    await page.getByRole('button', { name: '撤销修改' }).click()
+    await expect(save).toBeDisabled()
+    await expect(page.getByLabel('原因')).toHaveValue('')
+    expect(writes).toBe(0)
+  })
+
+  for (const failureStatus of [412, 504]) {
+    test(`重放返回 ${failureStatus} 后不继续写入，按原事件查看日志`, async ({ page }) => {
+      const eventId = '461081f3-7472-493a-97ec-0436a2ae33dd'
+      const versions: string[] = []
+      await page.route('**/admin/outbox-publications**', route => {
+        const req = route.request()
+        if (req.method() === 'POST') {
+          versions.push(req.headers()['if-match'])
+          return route.fulfill({ status: failureStatus, json: { code: 'TEST', message: '请核对', retryable: false, traceId: 'test' } })
+        }
+        if (req.url().includes('/tasks')) return route.fulfill({ json: [] })
+        return route.fulfill({ json: [{
+          id: '8', eventId, aggregateId: '7', eventType: 'order.paid.v1', status: 'REVIEW', lastError: '发布超时',
+          lastFailureAt: order.updatedAt, firstFailureAt: null, publishedAt: null, publishedTopic: null,
+          version: failureStatus === 412 ? 3 + versions.length : 3, failureCount: 4, replayCount: 1, attemptBase: 0, publishedPartition: null, publishedOffset: null,
+        }] })
+      })
+      await page.goto('/outbox')
+      await page.getByRole('button', { name: '重放', exact: true }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('原因').fill('核对后重放')
+      await dialog.getByLabel('工单引用').fill('OPS-42')
+      await dialog.getByRole('button', { name: '确认重放' }).click()
+      await expect(dialog.getByText(failureStatus === 412 ? '请重新核对发布记录' : '重放结果待核对')).toBeVisible()
+      await expect(dialog.getByRole('button', { name: '确认重放' })).toHaveCount(0)
+      await expect(dialog.getByLabel('原因')).toHaveValue('核对后重放')
+      await page.setViewportSize({ width: 390, height: 844 })
+      await dialog.screenshot({ path: test.info().outputPath('replay-' + failureStatus + '.png') })
+      await dialog.getByRole('link', { name: '查看重放日志' }).click()
+      await expect(page.getByLabel('对象编号', { exact: true })).toHaveValue(eventId)
+      expect(versions).toEqual(['"3"'])
+    })
+  }
+
+  test('限流遵守 Retry-After，倒计时结束不自动发起查询', async ({ page }) => {
+    let allowed = false
+    let reads = 0
+    await page.route('**/admin/operation-audits**', route => {
+      reads++
+      return allowed ? route.fulfill({ json: { items: [], nextCursor: null } })
+        : route.fulfill({ status: 429, headers: { 'Retry-After': '2' },
+          json: { code: 'RATE_LIMITED', message: '请求过多', traceId: 'TRACE-42', retryable: true } })
+    })
+    await page.goto('/operation-logs')
+    await expect(page.getByRole('button', { name: /秒后重试/ })).toBeDisabled()
+    const count = reads
+    allowed = true
+    const retry = page.getByRole('button', { name: '重试', exact: true })
+    await expect(retry).toBeEnabled()
+    expect(reads).toBe(count)
+    await retry.click()
+    await expect(page.getByText('暂无操作日志')).toBeVisible()
+    expect(reads).toBe(count + 1)
+  })
+
   test('冻结遇到并发变更时关闭旧确认，保留原因且不自动恢复接单', async ({ page }) => {
     const writes: string[] = []
     await page.route('**/admin/merchant**', route => {
@@ -280,6 +358,8 @@ test.describe('transaction console', () => {
     await page.goto('/merchant')
     await page.getByLabel('原因').fill('核对暂停原因')
     await page.getByRole('button', { name: '冻结新订单' }).click()
+    await expect(page.getByRole('dialog').getByRole('group', { name: '变更对照' })).toContainText('冻结')
+    await page.getByRole('dialog').screenshot({ path: test.info().outputPath('merchant.png') })
     await page.getByRole('button', { name: '确认冻结' }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page.getByRole('button', { name: '恢复接单' })).toBeVisible()
@@ -309,6 +389,8 @@ test.describe('transaction console', () => {
     await expect(page.getByRole('dialog')).toContainText('版本 2')
     await page.getByRole('button', { name: '确认关闭' }).click()
     await expect(page.getByRole('dialog')).toContainText('提交结果待核对')
+    await page.getByRole('dialog').getByRole('button', { name: '重新读取策略' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
     expect(versions).toEqual(['"1"', '"2"'])
   })
 

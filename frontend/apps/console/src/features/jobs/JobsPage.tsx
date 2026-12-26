@@ -1,3 +1,4 @@
+import { ReviewDrawer } from '../../components/ReviewDrawer'
 import { operationLabel } from '../../shared/ui/operationLabels'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
@@ -19,22 +20,43 @@ const JOB_STATUSES = jobStatusSchema.options
 
 export function JobRows({ rows }: { rows: AdminJobView[] }) {
   const listState = useListLinkState('/jobs')
+  const [preview, setPreview] = useState<string>()
+  const index = rows.findIndex(row => row.jobId === preview)
+  const current = rows[index]
   return (
+    <>
+    <div className="channel-counts">
+      <span>本页 {rows.length} 条</span>
+      <Badge tone="warn">待复核 {rows.filter(row => row.status === 'REVIEW').length}</Badge>
+      <Badge>租约过期 {rows.filter(row => row.leaseExpired).length}</Badge>
+    </div>
     <DataTable label="任务列表" className="trade-list-table pin-key">
-      <thead><tr><th>任务编号</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>租约过期</th><th className="time-cell">下次运行（北京时间）</th><th>最近错误</th><th className="time-cell">更新时间（北京时间）</th></tr></thead>
+      <thead><tr><th>任务编号</th><th>任务类型</th><th>状态</th><th>尝试次数</th><th>租约过期</th><th className="time-cell">下次运行（北京时间）</th><th>最近错误</th><th className="time-cell">更新时间（北京时间）</th><th>操作</th></tr></thead>
       <tbody>
         {rows.map((row) => (
-          <tr key={row.jobId}>
+          <tr key={row.jobId} className={current === row ? 'selected-order' : undefined}>
             <td><CopyValue value={row.jobId} name="任务编号"><Link to={`/jobs/${encodeURIComponent(row.jobId)}`} state={listState} className="mono">{row.jobId}</Link></CopyValue></td>
             <td className="mono">{operationLabel(row.jobType)}</td>
             <td><Badge tone={statusTone(row.status)}>{operationLabel(row.status)}</Badge></td>
             <td>{row.attempts}</td>
             <td>{row.leaseExpired ? '是' : '否'}</td>
             <td className="time-cell">{formatBeijingTime(row.nextRunAt)}</td><td>{row.lastError ?? '—'}</td><td className="time-cell">{formatBeijingTime(row.updatedAt)}</td>
+            <td className="row-action-cell"><Button tone="ghost" aria-haspopup="dialog" onClick={() => setPreview(row.jobId)}>任务速览</Button></td>
           </tr>
         ))}
       </tbody>
     </DataTable>
+    {current && <ReviewDrawer title={operationLabel(current.jobType)} description="任务速览"
+      index={index} count={rows.length} select={i => setPreview(rows[i].jobId)} close={() => setPreview(undefined)}
+      footer={<Link className="button primary" to={`/jobs/${encodeURIComponent(current.jobId)}`} state={listState}>查看任务详情</Link>}>
+      <div><dt>任务状态</dt><dd><Badge tone={statusTone(current.status)}>{operationLabel(current.status)}</Badge></dd></div>
+      <div><dt>任务编号</dt><dd><CopyValue value={current.jobId} name="任务编号" /></dd></div>
+      <div><dt>尝试次数</dt><dd>{current.attempts}</dd></div>
+      <div><dt>最近错误</dt><dd>{current.lastError ?? '—'}</dd></div>
+      <div><dt>租约到期（北京时间）</dt><dd>{formatBeijingTime(current.leaseUntil)} {current.leaseExpired && <Badge tone="warn">已过期</Badge>}</dd></div>
+      <div><dt>更新时间（北京时间）</dt><dd>{formatBeijingTime(current.updatedAt)}</dd></div>
+    </ReviewDrawer>}
+    </>
   )
 }
 
@@ -111,6 +133,14 @@ export function JobsPage() {
               setFormError('')
               apply({ ...filters, leaseExpired: 'true' })
             }}>租约已过期</Button>
+          </div>
+          <div className="queue-actions" role="group" aria-label="任务状态">
+            {['', ...JOB_STATUSES].map(value => <Button key={value} aria-pressed={(filters.status ?? '') === value}
+              onClick={() => {
+                setStatus(value)
+                setFormError('')
+                apply({ ...filters, status: value || undefined, leaseExpired: params.get('leaseExpired') ?? undefined })
+              }}>{value ? operationLabel(value) : '全部状态'}</Button>)}
           </div>
           <FilterBar applied={appliedFilters(params, remove, [
             ['回调接收号', 'callbackNo', () => setCallbackNo('')],
