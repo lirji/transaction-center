@@ -1,3 +1,5 @@
+import { animate } from 'motion/mini'
+import { toast } from 'sonner'
 import { ColumnNavigation } from './ColumnNavigation'
 import type { ComponentPropsWithoutRef } from 'react'
 import { cloneElement, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactElement, type ReactNode, type TableHTMLAttributes } from 'react'
@@ -63,12 +65,18 @@ export function Modal({ title, description, children, onClose, pending, variant 
     if (typeof dialog.showModal === 'function') dialog.showModal()
     else dialog.setAttribute('open', '')
     dialog.querySelector<HTMLElement>('[data-initial-focus]')?.focus()
+    const drawer = variant === 'drawer'
+    const start = drawer && !window.matchMedia?.('(max-width: 600px)').matches ? 'translateX(32px)' : 'translateY(14px)'
+    const entrance = typeof dialog.animate === 'function' && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ? animate(dialog, { opacity: [0, 1], transform: [start, 'none'] }, { duration: drawer ? .21 : .15, ease: 'easeOut' })
+      : undefined
     return () => {
+      entrance?.cancel()
       if (typeof dialog.close === 'function') dialog.close()
       else dialog.removeAttribute('open')
       if (trigger?.isConnected) trigger.focus({ preventScroll: true })
     }
-  }, [])
+  }, [variant])
 
   return createPortal(
     <dialog ref={card} className={`modal-card modal-${variant}`} aria-labelledby={id}
@@ -116,6 +124,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   const restore = state?.restoreListScroll === true
   const scrollKey = `${preferenceKey}:${pathname}${search}`
   const [preferences, setPreferences] = useState(() => readTablePreference(preferenceKey))
+  const [columnSearch, setColumnSearch] = useState('')
   const [settings, setSettings] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const options = useRef<HTMLButtonElement>(null)
@@ -124,6 +133,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   const columns = tools ? tableColumns(children) : []
   const available = columns.filter(({ index, label: name }) => index > 0 && name && name !== '操作')
   const hidden = new Set(available.filter(({ key }) => preferences.hidden.includes(key)).map(({ index }) => index))
+  const matches = available.filter(column => column.label.toLowerCase().includes(columnSearch.trim().toLowerCase()))
   const fixedAction = columns.at(-1)?.label === '操作'
 
   useLayoutEffect(() => {
@@ -170,9 +180,11 @@ export function DataTable({ label, className = '', children, tools = true, onRef
         <div className="table-tools" role="group" aria-label={`${label}工具`}>
           {query && <Button tone="ghost" loading={query.refreshing} onClick={query.refresh}><RefreshCw size={14} aria-hidden="true" />刷新</Button>}
           <button ref={options} type="button" className="button ghost" aria-expanded={settings}
-            onClick={() => setSettings(!settings)}><Columns3 size={14} aria-hidden="true" />显示设置</button>
+            onClick={() => { setColumnSearch(''); setSettings(!settings) }}><Columns3 size={14} aria-hidden="true" />显示设置
+            {hidden.size > 0 && <span className="column-count" aria-label={`已隐藏 ${hidden.size} 列`}>{hidden.size}</span>}
+          </button>
           <Button tone="ghost" aria-haspopup="dialog" onClick={() => { setSettings(false); setExpanded(true) }}><Expand size={14} aria-hidden="true" />放大表格</Button>
-          {settings && <FloatingPanel anchor={options} width={230} className="table-settings" onClose={() => setSettings(false)}>
+          {settings && <FloatingPanel anchor={options} width={260} className="table-settings" onClose={() => setSettings(false)}>
             <div onKeyDown={(event) => {
               if (event.key === 'Escape') {
                 event.preventDefault()
@@ -184,10 +196,13 @@ export function DataTable({ label, className = '', children, tools = true, onRef
                 onChange={(event) => save({ ...preferences, compact: event.target.checked })} />紧凑行高</label>
               {available.length > 0 && <fieldset>
                 <legend>显示列</legend>
-                {available.map(({ key, label: name }) => <label key={key}><input type="checkbox" checked={!preferences.hidden.includes(key)}
+                {available.length >= 6 && <input className="column-search" type="text" aria-label="查找列名" placeholder="查找列名"
+                  value={columnSearch} onChange={event => setColumnSearch(event.target.value)} />}
+                {!matches.length && <p role="status">没有匹配的列</p>}
+                {matches.map(({ key, label: name }) => <label key={key}><input type="checkbox" checked={!preferences.hidden.includes(key)}
                   onChange={(event) => save({ ...preferences, hidden: event.target.checked
                     ? preferences.hidden.filter((value) => value !== key) : [...preferences.hidden, key] })} />{name}</label>)}
-                <Button tone="ghost" onClick={() => save({ ...preferences, hidden: [] })}>恢复全部列</Button>
+                <Button tone="ghost" onClick={() => { setColumnSearch(''); save({ ...preferences, hidden: [] }) }}>恢复全部列</Button>
               </fieldset>}
             </div>
           </FloatingPanel>}
@@ -200,14 +215,22 @@ export function DataTable({ label, className = '', children, tools = true, onRef
 
 export function CopyValue({ value, name, children }: { value: string; name: string; children?: ReactNode }) {
   const [feedback, setFeedback] = useState('')
+  useEffect(() => {
+    if (!feedback) return
+    const timer = window.setTimeout(() => setFeedback(''), 2500)
+    return () => window.clearTimeout(timer)
+  }, [feedback])
   return <span className="copy-value">
     {children ?? <span className="mono">{value}</span>}
     <button type="button" className="copy-button" aria-label={`复制${name}`} title={feedback || `复制${name}`}
-      onClick={async () => {
+      onClick={async (event) => {
+        const inDialog = event.currentTarget.closest('dialog')
         try {
           await navigator.clipboard.writeText(value)
+          if (!inDialog) toast.success(name + '已复制', { id: 'clipboard' })
           setFeedback('已复制')
         } catch {
+          if (!inDialog) toast.error('复制失败，请选中文本手动复制', { id: 'clipboard' })
           setFeedback('复制失败，可选中文本手动复制')
         }
       }}>{feedback === '已复制' ? <CircleCheck size={14} /> : <Copy size={14} />}</button>

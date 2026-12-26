@@ -2,10 +2,10 @@ import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { NumberedPager } from '../../components/NumberedPager'
 import { Select } from '../../components/Select'
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowDownUp, ArrowUpRight, Download, PanelRightOpen, X } from 'lucide-react'
+import { ArrowDown, ArrowDownUp, ArrowUpRight, Download, PanelRightOpen } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { Badge, Button, DataTable, Field, PageHeader, PagePager, Panel, CopyValue } from '../../components/ui'
+import { Badge, Button, DataTable, Field, PageHeader, PagePager, Panel, Modal, CopyValue } from '../../components/ui'
 import { api, type AdminOrderView } from '../../shared/api/client'
 import { formatMinor, formatMinorAmount } from '../../shared/api/money'
 import { FormValidationError, parseCurrencyCode, parseMemberId, parseTimeWindow } from '../../shared/api/validate'
@@ -49,7 +49,7 @@ function OrderRows({ rows, recent, onSort, orderBase, onPreview, selected }: {
                 title={row.businessNo ?? row.orderNo}>{row.businessNo ?? row.orderNo}</Link></CopyValue>
             </td>
             {onPreview && <td><Button tone="ghost" className="order-preview-button" data-order-preview={row.orderNo}
-              aria-expanded={selected === row.orderNo} aria-controls={selected === row.orderNo ? 'order-preview' : undefined} aria-label={`速览订单 ${row.businessNo ?? row.orderNo}`}
+              aria-haspopup="dialog" aria-label={`速览订单 ${row.businessNo ?? row.orderNo}`}
               onClick={() => onPreview(row.orderNo)}><PanelRightOpen size={16} aria-hidden="true" /></Button></td>}
             <td><Badge tone={statusTone(row.status)}>{orderLabels[row.status]}</Badge>
               {row.status === orderStatusSchema.enum.PENDING_PAYMENT && Date.parse(row.expiresAt) <= Date.now() &&
@@ -243,25 +243,31 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
     </Panel>
   )
   const quickView = selectedOrder && (
-    <aside id="order-preview" className="order-preview" aria-label="订单速览">
-      <div className="order-preview-heading"><h2>订单速览</h2><Button tone="ghost" aria-label="关闭订单速览" onClick={() => {
-        document.querySelector<HTMLButtonElement>(`[data-order-preview="${CSS.escape(selectedOrder.orderNo)}"]`)?.focus()
-        setPreviewOrderNo(undefined)
-      }}><X size={16} aria-hidden="true" /></Button></div>
-      <strong className="order-preview-number">{selectedOrder.businessNo ?? selectedOrder.orderNo}</strong>
-      <dl>
-        <div><dt>应付金额</dt><dd>{formatMinor(selectedOrder.payableAmount, selectedOrder.currency)}</dd></div>
-        <div><dt>订单状态</dt><dd><Badge tone={statusTone(selectedOrder.status)}>{orderLabels[selectedOrder.status]}</Badge></dd></div>
-        <div><dt>资金状态</dt><dd>{financialLabels[selectedOrder.financialStatus]}</dd></div>
-        <div><dt>创建时间（北京时间）</dt><dd>{formatBeijingTime(selectedOrder.createdAt)}</dd></div>
-      </dl>
-      <Link className="button primary" to={`${orderBase}/${encodeURIComponent(selectedOrder.orderNo)}`}
-        state={{ ordersSearch: location.search, listOrderRef: selectedOrder.orderNo, orderPreview: selectedOrder.orderNo }}>打开完整详情 <ArrowUpRight size={15} aria-hidden="true" /></Link>
-    </aside>
+    <Modal variant="drawer" title="订单速览" onClose={() => setPreviewOrderNo(undefined)}>
+      <div className="drawer-body order-preview">
+        <div className="preview-key">
+          <span>订单号</span>
+          <strong><CopyValue value={selectedOrder.businessNo ?? selectedOrder.orderNo} name="订单号" /></strong>
+        </div>
+        <dl>
+          <div><dt>应付金额</dt><dd>{formatMinor(selectedOrder.payableAmount, selectedOrder.currency)}</dd></div>
+          <div><dt>订单状态</dt><dd><Badge tone={statusTone(selectedOrder.status)}>{orderLabels[selectedOrder.status]}</Badge></dd></div>
+          <div><dt>资金状态</dt><dd><Badge tone={statusTone(selectedOrder.financialStatus)}>{financialLabels[selectedOrder.financialStatus]}</Badge></dd></div>
+          <div><dt>创建时间（北京时间）</dt><dd>{formatBeijingTime(selectedOrder.createdAt)}</dd></div>
+          <div><dt>会员 ID</dt><dd>{selectedOrder.memberId}</dd></div>
+          <div><dt>仓库 ID</dt><dd>{dash(selectedOrder.warehouseId)}</dd></div>
+        </dl>
+      </div>
+      <footer className="modal-actions drawer-footer">
+        <Button onClick={() => setPreviewOrderNo(undefined)}>关闭订单速览</Button>
+        <Link className="button primary" to={`${orderBase}/${encodeURIComponent(selectedOrder.orderNo)}`}
+          state={{ ordersSearch: location.search, listOrderRef: selectedOrder.orderNo, orderPreview: selectedOrder.orderNo }}>打开完整详情 <ArrowUpRight size={15} aria-hidden="true" /></Link>
+      </footer>
+    </Modal>
   )
 
   return (
-    <div className="workspace orders-workspace" data-density={layout === 'operations' ? 'compact' : undefined}>
+    <div className="workspace orders-workspace">
       <PageHeader
         title={preview ? '订单管理' : '订单'}
         description="按订单号、会员或状态查询，可按创建时间查看最近订单。"
@@ -273,7 +279,8 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
       <div className="orders-surface">
         {queryPanel}
         <MutationBanner error={exportOrders.error} />
-        <div className={quickView ? 'orders-with-preview' : undefined}>{resultPanel}{quickView}</div>
+        {resultPanel}
+        {quickView}
       </div>
     </div>
   )

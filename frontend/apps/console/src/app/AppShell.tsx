@@ -1,5 +1,7 @@
+import { TradeMark } from '../components/Identity'
+import { Toaster } from 'sonner'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeftRight, Building2, ChevronDown, ChevronRight, Command, Menu, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
+import { Building2, ChevronDown, ChevronRight, Command, Menu, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { navigation } from './navigation'
 import { useAuth } from '../shared/auth/useAuth'
@@ -13,6 +15,7 @@ export function AppShell() {
   const sidebar = useRef<HTMLElement>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const matches = useRef<HTMLDivElement>(null)
+  const [folded, setFolded] = useState<string[]>([])
   const [navOpen, setNavOpen] = useState(false)
   const [searchOpen, setSearchOpen] = useState(false)
   const [logoutOpen, setLogoutOpen] = useState(false)
@@ -94,8 +97,8 @@ export function AppShell() {
       {!navOpen && <a className="button primary skip-link" href="#main-content">跳至内容</a>}
       <aside ref={sidebar} className={`sidebar ${navOpen ? 'open' : ''}`} id="console-navigation">
         <div className="brand">
-          <Link className="brand-home" to="/" aria-label="交易中枢工作台" onClick={() => setNavOpen(false)}>
-            <span className="brand-mark"><ArrowLeftRight size={18} aria-hidden="true" /></span>
+          <Link className="brand-home" to="/" aria-label="交易中枢 运营控制台 工作台" onClick={() => setNavOpen(false)}>
+            <TradeMark />
             <span><strong>交易中枢</strong><small>运营控制台</small></span>
           </Link>
           <button className="icon-button mobile-close" ref={closeMenu} type="button" onClick={() => setNavOpen(false)} aria-label="关闭菜单"><X size={18} /></button>
@@ -103,10 +106,14 @@ export function AppShell() {
         <nav aria-label="主导航">
           {visibleNav.map((entry) => (
             <div className="nav-group" key={entry.label}>
-              <p className="nav-label">{entry.label}</p>
-              {entry.items.map(({ label, path, icon: Icon }) => (
+              <button type="button" className="nav-label" aria-label={entry.label + '导航分组'} aria-expanded={!folded.includes(entry.label) || group === entry}
+                disabled={group === entry} onClick={() => setFolded(previous => previous.includes(entry.label)
+                  ? previous.filter(name => name !== entry.label) : [...previous, entry.label])}>
+                {entry.label}{group !== entry && <ChevronDown size={14} aria-hidden="true" />}
+              </button>
+              {(!folded.includes(entry.label) || group === entry) && entry.items.map(({ label, path, icon: Icon }) => (
                 <NavLink end={path === '/'} className={({ isActive }) => `nav-item ${isActive ? 'active' : ''}`} to={path} key={path} onClick={() => setNavOpen(false)}>
-                  <Icon size={16} aria-hidden="true" /><span>{label}</span>
+                  <Icon size={17} aria-hidden="true" /><span>{label}</span>
                 </NavLink>
               ))}
             </div>
@@ -116,6 +123,7 @@ export function AppShell() {
       </aside>
       {navOpen && <button className="nav-backdrop" type="button" aria-label="关闭导航遮罩" tabIndex={-1} onClick={() => setNavOpen(false)} />}
       <div className="shell-main" inert={navOpen}>
+        <Toaster position="bottom-center" duration={2200} visibleToasts={1} />
         <header className="topbar">
           <button className="icon-button mobile-menu" ref={openMenu} type="button" aria-label="打开菜单" aria-expanded={navOpen}
             aria-controls="console-navigation" onClick={() => setNavOpen(true)}><Menu size={19} /></button>
@@ -143,18 +151,18 @@ export function AppShell() {
           <div className="tenant-context" title={audienceOk ? '当前登录租户' : '身份应用与交易中枢不匹配'}>
             <Building2 size={15} aria-hidden="true" />租户 {auth.tenantId || '未声明'}{audienceOk ? '' : ' · 应用不匹配'}
           </div>
-          <button className="global-search" aria-label="搜索模块" aria-haspopup="dialog" type="button" onClick={(event) => {
+          <button className="global-search" aria-label="搜索模块" aria-keyshortcuts="Control+k Meta+k" aria-haspopup="dialog" type="button" onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true })
             setQuery('')
             setSearchOpen(true)
           }}>
-            <Search size={16} aria-hidden="true" /><span>搜索模块</span><kbd title="Ctrl 或 Command + K"><Command size={11} aria-hidden="true" /> K</kbd>
+            <Search size={16} aria-hidden="true" /><span>搜索模块</span><kbd title="Ctrl 或 Command + K" aria-hidden="true"><Command size={11} /></kbd>
           </button>
           <button className="profile" type="button" aria-haspopup="dialog" onClick={(event) => {
             event.currentTarget.focus({ preventScroll: true })
             setLogoutOpen(true)
           }} aria-label={`账户 ${auth.displayName}`} title={auth.subject}>
-            <span aria-hidden="true">{auth.displayName.slice(0, 1)}</span>
+            <span aria-hidden="true" data-initial={Array.from(auth.displayName)[0]} />
             <strong>{auth.displayName}</strong>
             <ChevronDown size={14} aria-hidden="true" />
           </button>
@@ -197,7 +205,7 @@ export function AppShell() {
           }}>
             {results.map(({ label, path, group: groupLabel, icon: Icon }) => (
               <button key={path} type="button" onClick={() => { navigate(path); setSearchOpen(false) }}>
-                <Icon size={16} aria-hidden="true" /><span>{label}</span><small>{groupLabel}</small>
+                <Icon size={17} aria-hidden="true" /><span>{label}</span><small>{groupLabel}</small>
               </button>
             ))}
             {results.length === 0 && <p role="status">没有匹配的模块，请尝试其他名称</p>}

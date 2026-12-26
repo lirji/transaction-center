@@ -4,7 +4,7 @@
 .explorer-tools, .explorer-day > div, .explorer-day dl div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .explorer-tools { flex-wrap: wrap; margin-bottom: 16px; }
 .explorer-tools > span, .explorer-key { color: var(--ink-600); font-size: 12px; }
-.daily-explorer [data-slot=tabs-list] { display: inline-flex; border-radius: 9px; padding: 4px; background: #eef1f7; }
+.daily-explorer [data-slot=tabs-list] { display: inline-flex; border-radius: 9px; padding: 4px; background: var(--surface); }
 .daily-explorer [data-slot=tabs-trigger] { padding: 7px 14px; font-weight: 550; border-radius: 6px; }
 .daily-explorer [data-slot=tabs-trigger][data-state=active] { background: white; color: var(--accent); box-shadow: 0 1px 4px #26365721; }
 .daily-explorer [data-slot=tabs-content] { min-width: 0; }
@@ -13,8 +13,8 @@
 .explorer-chart .recharts-wrapper { cursor: pointer; }
 .explorer-key { display: flex; align-items: center; gap: 18px; padding: 6px 0 10px; }
 .explorer-key span { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-800); }
-.explorer-key span::before { content: ''; width: 10px; height: 10px; border-radius: 2px; background: #6175e6; }
-.explorer-key span + span::before { height: 3px; width: 14px; background: #07836f; }
+.explorer-key span::before { content: ''; width: 10px; height: 10px; border-radius: 2px; background: #00755e; }
+.explorer-key span + span::before { height: 3px; width: 14px; background: #a65b11; }
 .explorer-day { background: var(--surface); border: 1px solid var(--line-soft); border-radius: 10px; padding: 14px 16px; }
 .explorer-day button { background: white; border: 1px solid var(--line); border-radius: 6px; width: 30px; height: 30px; }
 .explorer-day button:disabled { opacity: .38; cursor: default; }

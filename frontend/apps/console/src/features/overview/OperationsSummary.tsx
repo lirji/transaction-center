@@ -5,7 +5,7 @@ import { NumberedPagePager } from '../../components/NumberedPager'
 import { useLocalListPage, useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
 import { usePageSize } from '../../shared/ui/usePageSize'
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, ArrowRight, BarChart3, CalendarDays, ChevronDown, ShoppingBag, Wallet, Receipt, CreditCard } from 'lucide-react'
+import { RefreshCw, ArrowUpRight, ArrowRight, BarChart3, CalendarDays, ChevronDown, ShoppingBag, Wallet, Receipt, CreditCard } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Field, Panel, StateBanner, DataTable } from '../../components/ui'
@@ -40,18 +40,32 @@ export function TodaySummary({ enabled }: { enabled: boolean }) {
     enabled,
     retry: false,
   })
-  const url = new URLSearchParams(range)
+  const analysis = '/analytics?' + new URLSearchParams({ ...range, view: 'explore' })
+  const orders = '/orders?' + new URLSearchParams({ ...range, sort: 'CREATED_DESC' })
   return <Panel className="today-summary">
     <div className="panel-head">
-      <div><h2>今日经营</h2><small>北京时间 · CNY</small></div>
-      <Link className="button secondary" to={`/analytics?${url}`}>经营分析<ArrowRight size={15} aria-hidden="true" /></Link>
+      <div className="today-caption"><h2>今日经营</h2><small>北京时间 · CNY</small></div>
+      <div className="queue-actions">
+        <Button tone="ghost" aria-label="刷新今日经营" disabled={!enabled} loading={query.isFetching} onClick={() => void query.refetch()}>
+          {!query.isFetching && <RefreshCw size={15} aria-hidden="true" />}
+        </Button>
+        <Link className="button ghost" to={analysis}>经营分析<ArrowRight size={15} aria-hidden="true" /></Link>
+      </div>
     </div>
     {enabled ? <QueryGate query={query} emptyTitle="暂无今日汇总" emptyDetail="请在经营分析中核对统计期间。">
-      {(result) => <dl className="today-metrics">
-        <div><dt>新建订单</dt><dd>{formatInteger(result.orderCount)} <small>单</small></dd></div>
-        <div><dt>净收款</dt><dd>{displayYuan(result.netReceipt)} <small>元</small></dd></div>
-        <div><dt>数据读取时间</dt><dd><small>{formatBeijingTime(result.observedAt)}</small></dd></div>
-      </dl>}
+      {(result) => <>
+        <div className="today-metrics">
+          <Link to={orders}><span><ShoppingBag />新建订单<ArrowUpRight /></span>
+            <strong>{formatInteger(result.orderCount)} <small>单</small></strong></Link>
+          <Link to={orders}><span><Receipt />创建应付额<ArrowUpRight /></span>
+            <strong>{displayYuan(result.orderPayable)} <small>元</small></strong></Link>
+          <Link to={analysis}><span><CreditCard />确认付费订单<ArrowUpRight /></span>
+            <strong>{formatInteger(result.paidOrderCount)} <small>单</small></strong></Link>
+          <Link to={analysis}><span><Wallet />净收款<ArrowUpRight /></span>
+            <strong>{displayYuan(result.netReceipt)} <small>元</small></strong></Link>
+        </div>
+        <small className="read-time">读取于 {formatBeijingTime(result.observedAt)}（北京时间）</small>
+      </>}
     </QueryGate> : <p className="panel-note" role="status">正在读取今日经营数据…</p>}
   </Panel>
 }
