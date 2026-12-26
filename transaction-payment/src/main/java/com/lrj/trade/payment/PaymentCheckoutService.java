@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class PaymentCheckoutService {
     private static final int POLL_SECONDS=3;
+    private final PaymentProductGate products;
     private final PaymentService payments;
     private final OrderPaymentPort orders;
     private final PaymentMapper mapper;
@@ -29,7 +30,8 @@ public class PaymentCheckoutService {
     /** 复用原订单锁、会员授权与托管密钥环。 */
     public PaymentCheckoutService(PaymentService payments,OrderPaymentPort orders,PaymentMapper mapper,DispatchGuardMapper guards,
             ChannelMapper channels,PaymentRiskMapper risks,PaymentAttemptPolicyRouter policies,
-            CallbackPayloadProtector protector,Clock clock) {
+            CallbackPayloadProtector protector,Clock clock,PaymentProductGate products) {
+        this.products=products;
         this.payments=payments; this.orders=orders; this.mapper=mapper; this.guards=guards; this.channels=channels;
         this.risks=risks; this.policies=policies; this.protector=protector; this.clock=clock;
     }
@@ -83,8 +85,13 @@ public class PaymentCheckoutService {
         if(channels.lockActive(tenant,channel.merchantNo(),channel.channelCode(),channel.currency()).isEmpty())
             return stop(own,"UNAVAILABLE");
         var route=mapper.route(tenant,request).stream().findFirst().orElse(null);
-        if(route==null || mapper.currentProfile(tenant,route.channelId()).stream()
-                .noneMatch(p->p.bindingVersion()==route.bindingVersion())) return stop(own,"UNAVAILABLE");
+        if(route==null) return stop(own,"UNAVAILABLE");
+        var current=mapper.currentProfile(tenant,route.channelId());
+        if(current.stream().noneMatch(p->p.bindingVersion()==route.bindingVersion())) return stop(own,"UNAVAILABLE");
+        // 旧实例留下的聚合码不能在未获准的实例解密展示，历史查证与退款仍走原绑定。
+        if((PaymentProductGate.SXF_QR.equals(channel.channelCode()) || PaymentProductGate.SXF_QR.equals(route.productCode()))
+            && !products.allows(channel.channelCode(),intent.currency(),intent.expectedAmount(),current))
+            return stop(own,"UNAVAILABLE");
         if(risk==null || !"ALLOW".equals(risk.state()) || risk.validUntil()==null || !clock.instant().isBefore(risk.validUntil()))
             return waitFor(own,attempt.submittedAt()==null?"RISK_CHECKING":"PROCESSING");
         if(attempt.submittedAt()==null) return waitFor(own,"PROCESSING");
