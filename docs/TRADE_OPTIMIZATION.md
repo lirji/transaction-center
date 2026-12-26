@@ -202,3 +202,7 @@ Commands.runReplayableBatch 在主单事务中按请求键的唯一索引顺序�
 ### 同键竞争复测
 
 [主线复测](https://github.com/lirji/transaction-center/actions/runs/51966073179) 在不经过主单锁的八路同键命令测试中发现批量占位死锁。业务顺序 sku-2、sku-10 与请求键索引顺序相反。[修复 6329fcb](https://github.com/lirji/transaction-center/actions/runs/51966799746) 仅对占位副本按 UTF-8 无符号字节序排序，实际库存动作仍按 SKU 数值升序。32 组新键、每组八个线程同步竞争，无死锁重试，全部通过。测试还断言动作执行顺序和次数。未改变 SQL 数。修复版同进程两轮逐行取消 P95 为 319.4、284.3 ms，批量为 218.2、231.8 ms，P99 分别为 349.2、308.0 ms 与 231.5、249.8 ms。
+
+### 发布任务补漏的同键竞争
+
+[主线验证](https://github.com/lirji/transaction-center/actions/runs/51969418184) 另在 JobLeaseMapper.backfillPublications 捕获并发补漏死锁。同一事件页中的 UUID 与任务唯一索引顺序不同。仅对缺失任务的 UUID 排序后插入，保留原事件页顺序和返回游标。已有任务仍跳过，竞争产生的重复键不更改状态或租约。新建补漏任务的自增编号按键顺序分配，不能作为事件顺序。回归每轮以八个线程同时补十条新事件，共 16 个租户，核对所有游标、任务数量及逐条事件关联，不增加 SQL 或失败重试。

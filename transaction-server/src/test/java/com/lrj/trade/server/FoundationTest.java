@@ -1243,10 +1243,22 @@ class FoundationTest {
         assertEquals(100,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?",tenant));
         assertEquals(before,jdbc.queryForList(existing,tenant));
         assertEquals(0,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=? AND attempts>0 AND status='READY'",tenant));
-        long other=TENANTS.incrementAndGet();
-        for(int i=0;i<10;i++) legacyPublication(other);
-        parallel(8,()->backfill.enqueuePage(other,0,100));
-        assertEquals(10,count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?",other));
+        // 每轮竞争新缺口，不能让前一轮补齐后的空操作掩盖并发插入死锁。
+        for (int round = 0; round < 16; round++) {
+            long other = TENANTS.incrementAndGet();
+            for (int i = 0; i < 10; i++) legacyPublication(other);
+            long last = count("SELECT MAX(id) FROM tc_outbox WHERE tenant_id=?", other);
+            var start = new CyclicBarrier(8);
+            var cursors = parallel(8, () -> {
+                start.await(10, TimeUnit.SECONDS);
+                return backfill.enqueuePage(other, 0, 100);
+            });
+            assertEquals(Set.of(last), new HashSet<>(cursors));
+            assertEquals(10, count("SELECT COUNT(*) FROM tc_job_lease WHERE tenant_id=?", other));
+            assertEquals(10, count("SELECT COUNT(*) FROM tc_job_lease j JOIN tc_outbox o "
+                + "ON j.tenant_id=o.tenant_id AND j.business_key=o.event_id "
+                + "WHERE j.tenant_id=? AND j.job_type='OUTBOX_PUBLISH' AND j.status='READY' AND j.attempts=0", other));
+        }
         System.out.printf("OUTBOX_BACKFILL page=100 mixed=%d repeatedManual=%d%n",sample.statements(),repeated.statements());
     }
 
