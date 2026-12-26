@@ -35,7 +35,7 @@ import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 /** 使用与dev_infra同版本的隔离MySQL，测试不得清空或中断公共实例。 */
-@org.springframework.context.annotation.Import({CheckoutSimulator.class,com.lrj.trade.server.alipay.AlipayFixture.class})
+@org.springframework.context.annotation.Import({CheckoutSimulator.class,com.lrj.trade.server.alipay.AlipayFixture.class,com.lrj.trade.server.wechat.WechatFixture.class})
 @Testcontainers
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={
     "trade.security.issuer=https://identity.test", "trade.security.jwk-set-uri=https://identity.test/keys",
@@ -6175,6 +6175,64 @@ class FoundationTest {
             assertEquals(List.of(com.lrj.trade.jobs.RefundCallbackWorker.Outcome.DONE),refundCallbackWorker.runBatch(tenant,"ali-evidence",1));
             assertApplicationAmounts(f,0,30);
             assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=? AND entry_type='REFUND'",tenant));
+        }
+    }
+
+    @Autowired com.lrj.trade.server.wechat.WechatFixture wechat;
+
+    @Test void wechatEncryptedNotificationAndQueryConvergeBeforeFrozenPartialRefund(
+            @org.junit.jupiter.api.io.TempDir java.nio.file.Path dir) throws Exception {
+        long tenant=TENANTS.incrementAndGet();
+        var f=paymentFixture(5,new Actor(tenant,"https://identity.test","wx-buyer"));
+        paymentChannels.create(f.actor(),"wx-channel","WECHAT_NATIVE",com.lrj.trade.server.wechat.WechatFixture.MERCHANT,
+            "CNY","vault:wx/1","return","https://shop.test/return");
+        var order=factOrder(f,"wx");
+        String ref=UUID.randomUUID().toString();
+        long channel=jdbc.queryForObject("SELECT id FROM tc_merchant_channel WHERE tenant_id=? AND channel_code='WECHAT_NATIVE'",Long.class,tenant);
+        jdbc.update("""
+            INSERT INTO tc_channel_profile_version(tenant_id,channel_id,binding_version,binding_ref,environment,
+              app_ref,credential_version_ref,product_code,created_at)
+            VALUES(?,?,1,?,'TEST','app','vault:wx/1','WECHAT_NATIVE',UTC_TIMESTAMP(3))
+            """,tenant,channel,ref);
+        assertEquals("CHANNEL_UNAVAILABLE",assertThrows(TradeException.class,
+            ()->payments.create(f.actor(),"wx",order.orderNo(),"WECHAT_NATIVE","return")).code());
+        wechat.install(tenant,channel,ref,clock.instant(),dir);
+        var pay=payments.create(f.actor(),"wx",order.orderNo(),"WECHAT_NATIVE","return");
+        approveRisk(tenant,pay.activeAttemptNo());
+        try(var server=wechat.server();var http=HttpClient.newHttpClient()) {
+            var adapter=new com.lrj.trade.payment.PaymentChannelService(List.of(server.adapter),callbackInbox,paymentObservations,checkout);
+            var worker=new com.lrj.trade.jobs.PaymentRecoveryWorker(jobLeases,paymentDispatch,adapter,coordinator,transactions,paymentRisks);
+            worker.runBatch(tenant,"wx-create",1);
+            assertEquals(List.of("/v3/pay/transactions/native"),server.paths);
+            assertEquals("weixin://wxpay/bizpayurl?pr=local123",checkout.read(f.actor(),pay.paymentNo()).value());
+            var uri=URI.create("http://127.0.0.1:"+port+"/callbacks/v1/WECHAT_NATIVE/"+ref+"/payment");
+            assertEquals(403,http.send(server.callback(uri,true),HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_callback WHERE tenant_id=?",tenant));
+            var callback=server.callback(uri,false);
+            for(int i=0;i<2;i++) assertEquals(204,http.send(callback,HttpResponse.BodyHandlers.discarding()).statusCode());
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_payment_callback WHERE tenant_id=?",tenant));
+            makeRecoveryDue(tenant);
+            worker.runBatch(tenant,"wx-query",1);
+            assertEquals(2,count("SELECT COUNT(*) FROM tc_payment_callback WHERE tenant_id=?",tenant));
+            assertEquals(0,count("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",tenant));
+            assertEquals(2,callbackWorker.runBatch(tenant,"wx-inbox",10).size());
+            assertEquals("SUCCEEDED",checkout.read(f.actor(),pay.paymentNo()).displayStatus());
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_payment_receipt WHERE tenant_id=?",tenant));
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=?",tenant));
+            jdbc.update("UPDATE tc_merchant_channel SET status='FROZEN' WHERE id=? AND tenant_id=?",channel,tenant);
+            var refund=requestRefund(f,order,"wx-refund",30);
+            approveRefund(f,refund,true,1);
+            var recovery=refundRecoveryWith(new com.lrj.trade.refund.RefundChannelService(List.of(server.refunds),List.of(refundInbox),channelBindings));
+            recovery.runBatch(tenant,"wx-refund",1);
+            assertApplicationAmounts(f,30,0);
+            assertTrue(refundCallbackWorker.runBatch(tenant,"wx-no-evidence",1).isEmpty());
+            makeRefundRecoveryDue(tenant);
+            recovery.runBatch(tenant,"wx-refund-query",1);
+            assertApplicationAmounts(f,30,0);
+            assertEquals(List.of(com.lrj.trade.jobs.RefundCallbackWorker.Outcome.DONE),refundCallbackWorker.runBatch(tenant,"wx-evidence",1));
+            assertApplicationAmounts(f,0,30);
+            assertEquals(1,count("SELECT COUNT(*) FROM tc_money_ledger WHERE tenant_id=? AND entry_type='REFUND'",tenant));
+            assertEquals(4,server.paths.size());
         }
     }
 
