@@ -83,6 +83,14 @@ export function Modal({ title, description, children, onClose, pending, variant 
   return createPortal(
     <dialog ref={card} className={`modal-card modal-${variant}`} aria-labelledby={id}
       aria-describedby={description ? `${id}-description` : undefined} aria-busy={pending || undefined}
+      onKeyDown={event => {
+        // 连续 Esc 时浏览器的原生 cancel 可能无法阻止，提前交给当前弹窗处理。
+        if (event.key !== 'Escape' || event.defaultPrevented || event.nativeEvent.isComposing) return
+        if (!(event.target instanceof Element) || event.target.closest('dialog') !== event.currentTarget) return
+        event.stopPropagation()
+        event.preventDefault()
+        if (!pending && !event.repeat) onClose()
+      }}
       onCancel={(event) => {
         event.stopPropagation()
         event.preventDefault()

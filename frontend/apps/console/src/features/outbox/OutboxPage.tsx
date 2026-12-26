@@ -1,3 +1,4 @@
+import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { HistoryLink } from '../../components/ChangeSummary'
 import { operationLabel } from '../../shared/ui/operationLabels'
 import { WorkSections } from '../../components/WorkspaceNavigation'
@@ -39,6 +40,8 @@ export function OutboxPage() {
       api.replayOutbox(payload.eventId, { expectedVersion: payload.expectedVersion, reason: payload.reason, ticketRef: payload.ticketRef }),
     onSuccess: async () => {
       setSelected(undefined)
+      setReason('')
+      setTicketRef('')
       await queryClient.invalidateQueries({ queryKey: ['outbox'] })
       await queryClient.invalidateQueries({ queryKey: ['outbox-tasks'] })
     },
@@ -53,6 +56,16 @@ export function OutboxPage() {
   const stale = !current || current.version !== selected?.version || current.status !== 'REVIEW'
   const checkFirst = stale || isUncertainWrite(replay.error) || isVersionConflict(replay.error)
   const blocked = !canReplay || checkFirst || publications.isFetching || publications.isError || replay.isPending
+
+  const guard = useDraftGuard('重放申请', Boolean(selected && !(checkFirst && replay.isError) && (reason || ticketRef)))
+  function closeAction() {
+    if (replay.isPending) return
+    guard.request(() => {
+      setSelected(undefined)
+      setReason('')
+      setTicketRef('')
+    })
+  }
 
   return (
     <div className="workspace queue-workspace">
@@ -144,8 +157,9 @@ export function OutboxPage() {
         <NumberedCursorPager numbered={tasks.numbered} onNumber={setTaskPage} scope={['outbox-tasks', taskState]} after={taskAfter} onPage={setTaskAfter} pageSize={taskSize} onPageSize={setTaskSize}
           rows={tasks.isSuccess ? tasks.data : undefined} getCursor={(row) => row.id} />
       </Panel>
+      {guard.dialog}
       {selected && (
-        <Modal title="受控重放" description={`事件编号 ${selected.eventId} · 版本 ${selected.version}。请引用已有工单，系统不会自动开单。`} pending={replay.isPending} onClose={() => setSelected(undefined)}>
+        <Modal title="受控重放" description={`事件编号 ${selected.eventId} · 版本 ${selected.version}。请引用已有工单，系统不会自动开单。`} pending={replay.isPending} onClose={closeAction}>
           <form onSubmit={(event) => {
             event.preventDefault()
             if (blocked || !reason.trim() || !ticketRef.trim()) return
@@ -163,7 +177,7 @@ export function OutboxPage() {
             <Field label="原因"><textarea maxLength={255} readOnly={checkFirst || replay.isPending} value={reason} onChange={(event) => setReason(event.target.value)} required /></Field>
             <Field label="工单引用"><input maxLength={128} readOnly={checkFirst || replay.isPending} value={ticketRef} onChange={(event) => setTicketRef(event.target.value)} required /></Field>
             <div className="modal-actions">
-              <Button onClick={() => setSelected(undefined)} disabled={replay.isPending}>取消</Button>
+              <Button onClick={closeAction} disabled={replay.isPending}>取消</Button>
               {checkFirst && !replay.isPending ? <HistoryLink type="OUTBOX" id={selected.eventId} />
                 : <Button tone="primary" type="submit" loading={replay.isPending} disabled={blocked || !reason.trim() || !ticketRef.trim()}>确认重放</Button>}
             </div>

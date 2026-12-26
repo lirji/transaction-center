@@ -1,3 +1,4 @@
+import { RefundPolicyModal } from './RefundPolicyModal'
 import { refundListKey } from '../../shared/api/keys'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { refundQueueItemSchema } from '../../shared/api/schemas'
@@ -5,16 +6,12 @@ import { useLocalListPage, useNumberedList, pageItems } from '../../shared/ui/us
 import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { usePageSize } from '../../shared/ui/usePageSize'
 import { Select } from '../../components/Select'
-import { useCallback, useState, type FormEvent } from 'react'
+import { useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Field, Modal, PageHeader, Panel, StackForm, StateBanner } from '../../components/ui'
+import { Button, Field, PageHeader, Panel, StateBanner } from '../../components/ui'
 import { api, type RefundQueueItem } from '../../shared/api/client'
-import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
-import { invalidateIfVersionConflict } from '../../shared/ui/invalidateIfVersionConflict'
-import { formatMinor, parseInteger } from '../../shared/api/money'
-import { describeProblem } from '../../shared/api/client'
-import { FormValidationError, parseCurrencyCode, parseMemberId, parseTimeWindow } from '../../shared/api/validate'
+import { QueryGate } from '../../shared/ui/QueryGate'
+import { FormValidationError, parseMemberId, parseTimeWindow } from '../../shared/api/validate'
 import { FilterBar, TimeRangeFields } from '../../shared/ui/FilterBar'
 import { isoFromSearch } from '../../shared/ui/useAdminListSearch'
 import { RefundRows } from './RefundRows'
@@ -38,11 +35,7 @@ export function RefundsPage() {
   const [businessFrom, setBusinessFrom] = useState(() => isoFromSearch(params, 'approvalDeadlineFrom'))
   const [businessTo, setBusinessTo] = useState(() => isoFromSearch(params, 'approvalDeadlineTo'))
   const [policyOpen, setPolicyOpen] = useState(false)
-  const [currency, setCurrency] = useState<string>()
-  const [limit, setLimit] = useState<string>()
-  const [formError, setFormError] = useState('')
   const [filterError, setFilterError] = useState('')
-  const queryClient = useQueryClient()
 
   const filters = {
     status,
@@ -61,49 +54,12 @@ export function RefundsPage() {
   const incompleteWindow = Boolean(filters.createdFrom) !== Boolean(filters.createdTo) ||
     Boolean(filters.approvalDeadlineFrom) !== Boolean(filters.approvalDeadlineTo)
 
-  const policy = useQuery({ queryKey: ['refund-policy'], queryFn: api.refundPolicy, enabled: policyOpen, retry: false })
   const queue = useNumberedList({
     queryKey: refundListKey(filters, after, pageSize),
     queryFn: ({ signal }) => api.refunds({ ...filters, after, limit: pageSize }, signal),
     retry: false,
     enabled: !memberUrlError && !incompleteWindow,
   }, { path: 'numbered-pages/refunds', schema: refundQueueItemSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageItems)
-  const update = useMutation({
-    mutationFn: api.updateRefundPolicy,
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['refund-policy'] })
-      setCurrency(undefined)
-      setLimit(undefined)
-    },
-    onError: (error) => void invalidateIfVersionConflict(queryClient, error, ['refund-policy']),
-  })
-
-  const closePolicy = useCallback(() => {
-    if (!update.isPending) setPolicyOpen(false)
-  }, [update.isPending])
-
-  function openPolicy() {
-    update.reset()
-    setCurrency(undefined)
-    setLimit(undefined)
-    setFormError('')
-    setPolicyOpen(true)
-  }
-
-  function submitPolicy(event: FormEvent) {
-    event.preventDefault()
-    if (!policy.data) return
-    setFormError('')
-    try {
-      update.mutate({
-        currency: parseCurrencyCode(currency ?? policy.data.currency),
-        autoApproveLimit: parseInteger(limit ?? String(policy.data.autoApproveLimit), '自动批准额度', { min: 0 }),
-        expectedVersion: policy.data.version,
-      })
-    } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : '输入无效')
-    }
-  }
 
   function submitFilters() {
     setFilterError('')
@@ -175,7 +131,7 @@ export function RefundsPage() {
       <PageHeader
         title="退款"
         description="查询退款进度、审批截止时间及关联订单。"
-        actions={<Button aria-haspopup="dialog" onClick={openPolicy}>退款政策</Button>}
+        actions={<Button aria-haspopup="dialog" onClick={() => setPolicyOpen(true)}>退款政策</Button>}
       />
       <StateBanner tone="info" title="不能在此批准退款" detail="审批结果由独立审批流程签收，可在此查询退款进度。" />
       <div className="section-gap">
@@ -215,22 +171,7 @@ export function RefundsPage() {
           )}
         </Panel>
       </div>
-      {policyOpen ? (
-        <Modal title="退款政策" description="设置同一订单的累计免审退款金额上限。额度为零时需审批。" onClose={closePolicy} pending={update.isPending}>
-          {policy.isLoading ? <StateBanner tone="loading" title="正在读取政策" detail="请等待载入当前币种和额度。" /> : null}
-          {policy.isError ? <StateBanner tone="error" title={describeProblem(policy.error).title} detail={describeProblem(policy.error).detail} /> : null}
-          {policy.data ? (
-            <StackForm onSubmit={submitPolicy} actions={<Button tone="primary" type="submit" loading={update.isPending} disabled={policy.isFetching}>保存政策</Button>}>
-              <MutationBanner error={update.error} success={update.data ? `政策已更新，版本 ${update.data.version}` : undefined} />
-              <p>当前版本 {policy.data.version} · 免审额度 {formatMinor(policy.data.autoApproveLimit, policy.data.currency)}</p>
-              <Field label="币种"><input value={currency ?? policy.data.currency} onChange={(event) => setCurrency(event.target.value)} /></Field>
-              <Field label="免审额度（最小单位）" error={formError}>
-                <input inputMode="numeric" value={limit ?? String(policy.data.autoApproveLimit)} onChange={(event) => setLimit(event.target.value)} />
-              </Field>
-            </StackForm>
-          ) : null}
-        </Modal>
-      ) : null}
+      {policyOpen && <RefundPolicyModal onClose={() => setPolicyOpen(false)} />}
     </div>
   )
 }

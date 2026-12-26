@@ -509,3 +509,18 @@
 .modal-confirm .danger-confirm > .modal-actions:only-child { border-top: 0; padding-top: 0; }
 .modal-confirm > header p { text-wrap: pretty; }
 .stack-form .draft-indicator { align-self: center; margin-inline-end: auto; }
+
+.policy-comparison {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
+  gap: 2px; border-radius: var(--radius-md); overflow: hidden;
+}
+.policy-comparison > div {
+  background: var(--surface); padding: 12px 14px; color: var(--ink-600);
+  font-size: var(--font-size-caption); overflow-wrap: anywhere;
+}
+.policy-comparison strong {
+  display: block; margin-top: 4px; color: var(--ink-800);
+  font-size: 17px; font-variant-numeric: tabular-nums;
+}
+.policy-comparison > div:last-child { background: var(--accent-soft); }
+.policy-comparison > div:last-child strong { color: var(--accent); }
