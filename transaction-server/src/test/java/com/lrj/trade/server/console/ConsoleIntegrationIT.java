@@ -66,6 +66,7 @@ class ConsoleIntegrationIT {
             .redirectOutput(output.resolve("browser.log").toFile());
         process.environment().put("TRADE_E2E_BACKEND_URL",base);process.environment().put("TRADE_E2E_ISSUER",IDENTITY.issuer());
         process.environment().put("TRADE_E2E_UI_PORT",Integer.toString(UI_PORT));process.environment().put("TRADE_E2E_MANIFEST",data.toString());
+        seed.prepareCheckout();
         Process child=process.start();
         try {
             assertTrue(child.waitFor(5,TimeUnit.MINUTES),"浏览器联调超时，见target/console-integration/browser.log");

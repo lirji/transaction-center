@@ -612,3 +612,49 @@ test('receipt drawer shows the available amounts without leaving the results', a
   await expect(trigger).toBeFocused()
   await expect(page).toHaveURL(/\/receipts$/)
 })
+
+test('checkout clears expired QR and refreshes only the original payment', async ({ page }, info) => {
+  await page.setViewportSize({ width: 375, height: 760 })
+  const paymentNo = 'PAY-TEST-001'
+  const calls: string[] = []
+  await page.route('**/api/v1/trade/**', async route => {
+    calls.push(route.request().method() + ' ' + new URL(route.request().url()).pathname)
+    const first = calls.length === 1
+    await route.fulfill({ status: first ? 200 : 409, json: { paymentNo, expectedAmount: 12899, currency: 'CNY',
+      displayStatus: first ? 'WAITING_PAYMENT' : 'SUCCEEDED', nextAction: first ? 'DISPLAY_QR' : 'STOP',
+      retryAfterSeconds: first ? 30 : 0, value: first ? 'sandbox:example' : null,
+      expiresAt: first ? new Date(Date.now() + 4000).toISOString() : null } })
+  })
+  await page.goto('/checkout/' + paymentNo)
+  await expect(page.getByText('¥ 128.99')).toBeVisible()
+  await expect(page.locator('.checkout-qr svg')).toBeVisible()
+  await page.screenshot({ path: info.outputPath('checkout-mobile.png') })
+  await expect(page.getByText('付款码已过期，请刷新原单')).toBeVisible({ timeout: 9000 })
+  await expect(page.locator('.checkout-qr svg')).toHaveCount(0)
+  await page.getByRole('button', { name: '刷新原单' }).click()
+  await expect(page.getByRole('heading', { name: '支付成功' })).toBeVisible()
+  expect(calls).toEqual(Array(2).fill('GET /api/v1/trade/payments/' + paymentNo + '/checkout'))
+})
+
+test('checkout hides the code in background and ignores conflicting responses', async ({ page }) => {
+  let calls = 0
+  await page.route('**/api/v1/trade/payments/*/checkout', async route => {
+    calls++
+    await route.fulfill({ status: 200, json: { paymentNo: calls === 1 ? 'original' : 'different',
+      expectedAmount: 100, currency: 'CNY', displayStatus: 'WAITING_PAYMENT', nextAction: 'DISPLAY_QR',
+      retryAfterSeconds: 1, value: 'sandbox:hidden', expiresAt: new Date(Date.now() + 60000).toISOString() } })
+  })
+  await page.goto('/checkout/original')
+  await expect(page.locator('.checkout-qr')).toBeVisible()
+  const visibility = (hidden: boolean) => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value })
+    document.dispatchEvent(new Event('visibilitychange'))
+  }, hidden)
+  await visibility(true)
+  await expect(page.locator('.checkout-qr')).toHaveCount(0)
+  await page.waitForTimeout(1200)
+  expect(calls).toBe(1)
+  await visibility(false)
+  await expect(page.getByText('暂时无法获取支付进度')).toBeVisible()
+  await expect(page.locator('.checkout-qr')).toHaveCount(0)
+})

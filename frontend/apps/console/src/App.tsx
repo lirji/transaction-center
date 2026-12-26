@@ -7,6 +7,7 @@ import { runtimeConfigError } from './shared/config/runtime'
 import { TRADE_ADMIN, TRADE_ADMIN_JOBS_READ } from './shared/auth/auth-context'
 import { LoginPage } from './features/auth/LoginPage'
 import { AuthCallbackPage } from './features/auth/AuthCallbackPage'
+const CheckoutPage = lazy(() => import("./features/checkout/CheckoutPage"))
 const OverviewPage = lazy(() => import('./features/overview/OverviewPage').then((module) => ({ default: module.OverviewPage })))
 const AnalyticsPage = lazy(() => import('./features/overview/AnalyticsPage').then((module) => ({ default: module.AnalyticsPage })))
 const MembersPage = lazy(() => import('./features/members/MembersPage').then((module) => ({ default: module.MembersPage })))
@@ -54,6 +55,7 @@ export default function App() {
   }
   return (
     <Routes>
+      <Route path="checkout/:paymentNo" element={<RequireAuth><Suspense fallback={<div role="status">正在读取支付进度…</div>}><CheckoutPage /></Suspense></RequireAuth>} />
       <Route path="login" element={<LoginPage />} />
       <Route path="auth/callback" element={<AuthCallbackPage />} />
       {DesignPreview && <Route path="design-preview/*" element={<RequireAuth><Admin>

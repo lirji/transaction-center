@@ -35,6 +35,16 @@ async function guardedRead(page: Page, path: string) {
   return api(page, path)
 }
 
+test('member checkout reads only the original intent without admin scope', async ({ page }) => {
+  await login(page, 'member', '/checkout/' + data.pendingPayment)
+  await expect(page.getByRole('heading', { name: '请扫码支付' })).toBeVisible()
+  await expect(page.locator('.checkout-qr svg')).toBeVisible()
+  expect((await api(page, '/admin/orders')).status).toBe(403)
+  await page.goto('/checkout/' + data.paymentNo)
+  await expect(page.getByRole('heading', { name: '支付成功' })).toBeVisible()
+  await expect(page.locator('.checkout-qr')).toHaveCount(0)
+})
+
 test('OIDC login and persisted order/payment/refund/quote drilldown', async ({ page }, testInfo) => {
   await login(page)
   await expect(page.getByRole('link', { name: data.paidOrder, exact: true })).toBeVisible()

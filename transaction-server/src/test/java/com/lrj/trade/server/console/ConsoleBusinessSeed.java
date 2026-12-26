@@ -27,6 +27,20 @@ public final class ConsoleBusinessSeed {
         this.app=app;member=new Actor(900001,issuer,"member");operator=new Actor(900001,issuer,"admin");approver=new Actor(900001,issuer,"approver");
         tx=new TransactionTemplate(bean(PlatformTransactionManager.class));
     }
+    /** 浏览器启动前签发短期测试许可，使用原计划返回无资金能力的模拟码。 */
+    void prepareCheckout() {
+        var pay=bean(PaymentService.class).read(member,data.get("pendingPayment"));
+        var risks=bean(PaymentRiskPort.class);
+        var end=Instant.now().plusSeconds(58).truncatedTo(java.time.temporal.ChronoUnit.MILLIS);
+        tx.executeWithoutResult(status->{
+            var e=risks.prepareInTransaction(900001,pay.activeAttemptNo());
+            risks.acceptInTransaction(e,new PaymentRiskPort.Decision(e.evaluationNo(),900001,pay.activeAttemptNo(),
+                e.inputHash(),PaymentRiskPort.Action.ALLOW,"integration","test-v1","NONE",end));
+        });
+        var plan=bean(PaymentDispatchService.class).prepare(900001,pay.activeAttemptNo());
+        bean(PaymentCheckoutService.class).save(plan,new PaymentChannelAdapter.Qr("sandbox:"+plan.route().externalNo(),end));
+    }
+
     private <T> T bean(Class<T> type) { return app.getBean(type); }
     /** 稳定业务键可重复执行；返回仅含业务号的清单，供真实页面定位数据库记录。 */
     public Map<String,String> seed() {
@@ -43,6 +57,14 @@ public final class ConsoleBusinessSeed {
         bean(InventoryService.class).adjust(operator,"seed-stock",warehouse,Long.parseLong(sku),100,"联调种子库存");
         data.put("warehouseId",Long.toString(warehouse));data.put("skuId",sku);
         bean(ChannelConfigurationService.class).create(operator,"seed-channel","INTEGRATION","isolated-merchant","CNY","test:isolated","return","https://shop.test/return");
+        // 仅在隔离测试库预登记扫码产品，不覆盖任何原版本。
+        bean(org.springframework.jdbc.core.JdbcTemplate.class).update("""
+            INSERT INTO tc_channel_profile_version(tenant_id,channel_id,binding_version,binding_ref,environment,
+                app_ref,credential_version_ref,product_code,created_at)
+            SELECT tenant_id,id,1,'test-checkout-binding','TEST','app','test:isolated','SCAN',UTC_TIMESTAMP(3)
+            FROM tc_merchant_channel c WHERE tenant_id=900001 AND channel_code='INTEGRATION'
+            AND NOT EXISTS(SELECT 1 FROM tc_channel_profile_version p WHERE p.tenant_id=c.tenant_id AND p.channel_id=c.id)
+            """);
         OrderView pending=order("pending",sku,warehouse);data.put("pendingOrder",pending.orderNo());
         data.put("freeOrder",serviceOrder("free",0,"CNY").orderNo());
         data.put("usdOrder",serviceOrder("usd",125,"USD").orderNo());

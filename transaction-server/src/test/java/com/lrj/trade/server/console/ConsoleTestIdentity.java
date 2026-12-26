@@ -36,7 +36,7 @@ public final class ConsoleTestIdentity implements AutoCloseable {
     private String sign(String role,String nonce) throws Exception {
         long tenant=role.equals("other")?900002:900001;
         String scope=switch(role) {
-            case "reader" -> "openid profile";
+            case "reader","member" -> "openid profile";
             case "diagnostic" -> "openid profile trade.admin trade.admin.evidence.read trade.admin.jobs.read trade.return.write trade.fulfillment.write";
             default -> "openid profile trade.admin trade.return.write trade.fulfillment.write";
         };
@@ -71,13 +71,13 @@ public final class ConsoleTestIdentity implements AutoCloseable {
                 String id=UUID.randomUUID().toString();pending.put(id,q);
                 byte[] body=("<html lang='zh'><meta charset='UTF-8'><title>隔离测试身份</title><h1>隔离测试身份</h1>"
                     +"<form method='post' action='/login'><input type='hidden' name='request' value='"+id+"'>"
-                    +"<label>测试角色<select name='role'><option>admin</option><option>diagnostic</option><option>reader</option><option>other</option></select></label>"
+                    +"<label>测试角色<select name='role'><option>admin</option><option>diagnostic</option><option>reader</option><option>member</option><option>other</option></select></label>"
                     +"<button>签发测试授权码</button></form></html>").getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type","text/html; charset=utf-8");exchange.sendResponseHeaders(200,body.length);exchange.getResponseBody().write(body);exchange.close();
             } else if(path.equals("/login") && exchange.getRequestMethod().equals("POST")) {
                 var form=parse(new String(exchange.getRequestBody().readNBytes(8192),StandardCharsets.UTF_8));
                 var req=pending.remove(form.getOrDefault("request",""));String role=form.get("role");
-                if(req==null || !Set.of("admin","diagnostic","reader","other").contains(role)) {send(exchange,400,Map.of("error","invalid_request"));return;}
+                if(req==null || !Set.of("admin","diagnostic","reader","member","other").contains(role)) {send(exchange,400,Map.of("error","invalid_request"));return;}
                 req.put("role",role);String code=UUID.randomUUID().toString();codes.put(code,req);
                 exchange.getResponseHeaders().set("Location",redirect+"?code="+code+"&state="+URLEncoder.encode(req.get("state"),StandardCharsets.UTF_8));
                 exchange.sendResponseHeaders(302,-1);exchange.close();

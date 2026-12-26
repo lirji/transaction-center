@@ -578,3 +578,13 @@ export type {
   Sku,
   Warehouse,
 }
+
+// 展示密文解密结果不进入通用查询缓存、错误对象或日志。
+export async function fetchCheckout(paymentNo: string, signal: AbortSignal) {
+  const response = await fetch(`${runtimeConfig.apiBaseUrl}/api/v1/trade/payments/${encodeURIComponent(paymentNo)}/checkout`, {
+    signal, cache: 'no-store', headers: mergeHeaders(), redirect: 'error', referrerPolicy: 'no-referrer',
+  })
+  if (response.status === 401) unauthorizedHandler()
+  if (![200, 202, 409].includes(response.status)) throw new Error('无法读取支付进度')
+  return { status: response.status, serverDate: response.headers.get('Date'), retry: response.headers.get('Retry-After'), data: await response.json() as unknown }
+}
