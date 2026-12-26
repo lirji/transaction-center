@@ -15815,6 +15815,27 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "ruleVersion": {
+            "type": "string"
+          },
+          "previousStatus": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transitionSource": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transitionReason": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -15829,7 +15850,11 @@
           "hasCloseEvidence",
           "createdAt",
           "updatedAt",
-          "version"
+          "version",
+          "ruleVersion",
+          "previousStatus",
+          "transitionSource",
+          "transitionReason"
         ],
         "additionalProperties": false
       },

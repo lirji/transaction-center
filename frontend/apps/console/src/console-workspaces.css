@@ -232,3 +232,7 @@
 .overview-queue-table tbody tr:focus-within { background: var(--accent-soft); }
 
 .workbench-top .queue-heading { --queue-inset: var(--panel-inset); align-items: center; }
+
+/* 尝试编号可换行，状态和来源保持完整，窄屏只滚动表格。 */
+.data-table.payment-attempts .attempt-number { min-width: 22ch; max-width: 28ch; }
+.data-table.payment-attempts td:not(.attempt-number) { white-space: nowrap; }

@@ -14,6 +14,16 @@ import { formatMinor } from '../../shared/api/money'
 import { PageQueryGate } from '../../shared/ui/QueryGate'
 import { dash, statusTone, formatBeijingTime } from '../../shared/ui/display'
 
+const attemptLabels: Record<string, string> = {
+  PREPARED: '待派发', UNKNOWN: '待确认', SUCCEEDED: '已收款', CLOSED: '已关闭',
+  OBSERVATION: '可信渠道证据', RESOLUTION: '订单关闭检查', DISPATCH: '支付派发',
+  PERMITTED: '首次提交获准', TRUSTED_FUNDS: '已核实新收款', UNSUBMITTED: '从未派发', VERIFIED: '渠道确认关闭',
+}
+
+function attemptLabel(code?: string | null) {
+  return code ? attemptLabels[code] ?? code : '—'
+}
+
 export function PaymentDetailPage() {
   const { paymentNo = '' } = useParams()
   const [after, setAfter, page, setPage] = useLocalListPage<string>('0')
@@ -69,27 +79,33 @@ export function PaymentDetailPage() {
         <Panel className="table-panel">
           <div className="table-toolbar">
             <h2>尝试</h2>
-            <label>status
-              <Select value={status} onChange={(value) => { setStatus(value); setAfter('0') }}>
+            <label>尝试状态
+              <Select aria-label="尝试状态" value={status} onChange={(value) => { setStatus(value); setAfter('0') }}>
                 <option value="">全部</option>
-                <option value="PREPARED">PREPARED</option>
-                <option value="UNKNOWN">UNKNOWN</option>
-                <option value="SUCCEEDED">SUCCEEDED</option>
-                <option value="CLOSED">CLOSED</option>
+                <option value="PREPARED">{attemptLabels.PREPARED}</option>
+                <option value="UNKNOWN">{attemptLabels.UNKNOWN}</option>
+                <option value="SUCCEEDED">{attemptLabels.SUCCEEDED}</option>
+                <option value="CLOSED">{attemptLabels.CLOSED}</option>
               </Select>
             </label>
           </div>
           <PageQueryGate query={attempts} emptyTitle="没有尝试" emptyDetail="该支付意图没有匹配的尝试记录。">
             {(page) => (
               <>
-                <DataTable label="支付尝试列表">
-                  <thead><tr><th>尝试编号</th><th>尝试 ID</th><th>渠道</th><th>状态</th><th className="time-cell">提交时间（北京时间）</th><th className="time-cell">关闭时间（北京时间）</th><th>关闭证据</th></tr></thead>
+                <DataTable label="支付尝试列表" className="payment-attempts">
+                  <thead><tr><th>尝试编号</th><th>尝试 ID</th><th>渠道</th><th>当前状态</th><th>规则版本</th><th>原状态</th><th>迁移来源</th><th>迁移原因</th><th className="time-cell">迁移时间（北京时间）</th><th>数据版本</th><th className="time-cell">提交时间（北京时间）</th><th className="time-cell">关闭时间（北京时间）</th><th>关闭证据</th></tr></thead>
                   <tbody>
                     {page.items.map((row) => (
                       <tr key={row.attemptId}>
-                        <td className="mono">{row.attemptNo}</td><td className="mono">{row.attemptId}</td>
+                        <td className="mono attempt-number">{row.attemptNo}</td><td className="mono">{row.attemptId}</td>
                         <td className="mono">{row.channelCode}</td>
-                        <td><Badge tone={row.status === 'UNKNOWN' ? 'warn' : statusTone(row.status)}>{row.status}</Badge></td>
+                        <td><Badge tone={row.status === 'UNKNOWN' ? 'warn' : statusTone(row.status)}>{attemptLabel(row.status)}</Badge></td>
+                        <td className="mono">{dash(row.ruleVersion)}</td>
+                        <td>{attemptLabel(row.previousStatus)}</td>
+                        <td>{attemptLabel(row.transitionSource)}</td>
+                        <td>{attemptLabel(row.transitionReason)}</td>
+                        <td className="time-cell">{row.previousStatus ? formatBeijingTime(row.updatedAt) : '—'}</td>
+                        <td className="mono">{row.version}</td>
                         <td className="time-cell">{formatBeijingTime(row.submittedAt)}</td>
                         <td className="time-cell">{formatBeijingTime(row.closedAt)}</td>
                         <td>{row.hasCloseEvidence ? '有' : '无'}</td>

@@ -12,7 +12,7 @@ nullable = {
     'AdminOrderView': {'warehouseId','paidAt','completedAt','paymentStartedAt','cancelledAt'},
     'AdminReturnView': {'receiptNo'},
     'AdminPaymentView': {'activeAttemptNo','succeededReceiptNo','closeFenceAt'},
-    'AdminAttemptView': {'submittedAt','closedAt'},
+    'AdminAttemptView': {'submittedAt','closedAt','previousStatus','transitionSource','transitionReason'},
     'AdminRefundView': {'approvalRef','approvalDeadline'},
     'AdminJobView': {'leaseUntil','lastError'},
     'AdminRefundItem': {'orderItemId'},

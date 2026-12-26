@@ -15,8 +15,14 @@
       <arg column="createdAt" javaType="java.time.Instant"/>
       <arg column="updatedAt" javaType="java.time.Instant"/>
       <arg column="version" javaType="_long"/>
+      <arg column="ruleVersion" javaType="java.lang.String"/>
+      <arg column="previousStatus" javaType="java.lang.String"/>
+      <arg column="transitionSource" javaType="java.lang.String"/>
+      <arg column="transitionReason" javaType="java.lang.String"/>
   </constructor></resultMap>
-  <sql id="columns">r.id AS `cursor`, r.id AS attemptId, p.payment_no AS paymentNo, r.merchant_request_no AS attemptNo, r.channel_id AS channelId, c.channel_code AS channelCode, r.status AS status, r.submitted_at AS submittedAt, r.closed_at AS closedAt, (r.close_evidence_ref IS NOT NULL) AS hasCloseEvidence, r.created_at AS createdAt, r.updated_at AS updatedAt, r.version AS version</sql>
+  <sql id="columns">r.id AS `cursor`, r.id AS attemptId, p.payment_no AS paymentNo, r.merchant_request_no AS attemptNo, r.channel_id AS channelId, c.channel_code AS channelCode, r.status AS status, r.submitted_at AS submittedAt, r.closed_at AS closedAt, (r.close_evidence_ref IS NOT NULL) AS hasCloseEvidence, r.created_at AS createdAt, r.updated_at AS updatedAt, r.version AS version,
+    r.rule_version AS ruleVersion, r.previous_status AS previousStatus,
+    r.transition_source AS transitionSource, r.transition_reason AS transitionReason</sql>
   <sql id="source">FROM tc_payment_attempt r JOIN tc_payment_intent p ON p.tenant_id=r.tenant_id AND p.id=r.intent_id JOIN tc_merchant_channel c ON c.tenant_id=r.tenant_id AND c.id=r.channel_id</sql>
   <!-- 列名及关联均为静态白名单，任何分支都保留租户条件。 -->
   <sql id="pageScope">
