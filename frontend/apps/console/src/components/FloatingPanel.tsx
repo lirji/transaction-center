@@ -1,3 +1,4 @@
+import { autoUpdate, computePosition, flip, offset, shift, size } from '@floating-ui/dom'
 import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
 
 export function FloatingPanel({ anchor, children, onClose, width, className = '', id, role, label }: {
@@ -20,31 +21,33 @@ export function FloatingPanel({ anchor, children, onClose, width, className = ''
     const trigger = anchor.current
     if (!element || !trigger) return
     element.showPopover?.()
-    const position = () => {
-      const rect = trigger.getBoundingClientRect()
-      const available = window.innerWidth - 16
-      const panelWidth = Math.min(width ?? Math.max(rect.width, 156), available)
-      element.style.width = `${panelWidth}px`
-      element.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - panelWidth - 8))}px`
-      const below = window.innerHeight - rect.bottom - 12
-      const above = rect.top - 12
-      const up = element.scrollHeight > below && above > below
-      element.style.maxHeight = `${Math.max(60, Math.min(up ? above : below, 360))}px`
-      element.style.top = up ? 'auto' : `${rect.bottom + 5}px`
-      element.style.bottom = up ? `${window.innerHeight - rect.top + 5}px` : 'auto'
+    let revision = 0
+    const position = async () => {
+      const request = ++revision
+      const { x, y } = await computePosition(trigger, element, {
+        strategy: 'fixed',
+        placement: 'bottom-start',
+        middleware: [
+          offset(6), flip({ padding: 8 }), shift({ padding: 8 }),
+          size({ padding: 8, apply({ availableHeight, availableWidth, rects }) {
+            if (revision !== request) return
+            element.style.width = Math.min(width ?? Math.max(rects.reference.width, 156), Math.max(0, availableWidth)) + 'px'
+            element.style.maxHeight = Math.max(0, Math.min(360, availableHeight)) + 'px'
+          } }),
+        ],
+      })
+      if (request === revision) Object.assign(element.style, { left: x + 'px', top: y + 'px' })
     }
-    position()
+    const stop = autoUpdate(trigger, element, position)
     element.querySelector<HTMLElement>('[data-popup-focus]')?.focus({ preventScroll: true })
     const dismiss = (event: PointerEvent) => {
       const target = event.target
       if (target instanceof Node && !element.contains(target) && !trigger.contains(target)) close.current()
     }
-    window.addEventListener('scroll', position, true)
-    window.addEventListener('resize', position)
     document.addEventListener('pointerdown', dismiss)
     return () => {
-      window.removeEventListener('scroll', position, true)
-      window.removeEventListener('resize', position)
+      revision++
+      stop()
       document.removeEventListener('pointerdown', dismiss)
       element.hidePopover?.()
     }

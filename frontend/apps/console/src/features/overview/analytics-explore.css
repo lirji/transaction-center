@@ -22,7 +22,7 @@
   color:var(--ink-950); background:white; box-shadow:var(--report-shadow);
   grid-template-columns:32px minmax(0,1fr); align-items:center;
 }
-.analytics-explore .metric-icon { padding:7px; width:32px; height:32px; color:#455add; background:#eef1ff; border-radius:9px; }
+.analytics-explore .metric-icon { padding:7px; width:32px; height:32px; color:#006e5a; background:#def3ec; border-radius:9px; }
 .analytics-explore .metric:nth-child(2) .metric-icon { background:#f3eefc; color:#784bc2; }
 .analytics-explore .metric:nth-child(3) .metric-icon { background:#def7f0; color:#057d68; }
 .analytics-explore .metric .metric-label { color:var(--ink-600); font-size:14px; font-weight:550; align-items:center; }
@@ -31,7 +31,7 @@
 .analytics-explore .metric-value { font-size:clamp(21px,2vw,32px); letter-spacing:-.025em; }
 .analytics-explore .metric :is(.metric-value small,.metric-comparison) { color:var(--ink-600); }
 .analytics-explore .metric-primary {
-  background:linear-gradient(115deg,#293eaf,#485be0); color:white; border-color:transparent; isolation:isolate;
+  background:linear-gradient(115deg,#103d37,#006957); color:white; border-color:transparent; isolation:isolate;
 }
 .analytics-explore .metric-primary::after {
   content:""; position:absolute; z-index:-1; inset:0; opacity:.55;
@@ -70,7 +70,7 @@
 .conversion-panel a:hover { color:var(--accent); background:var(--surface); }
 .conversion-panel a strong { margin-left:auto; }
 .conversion-panel a svg { color:var(--ink-400); }
-.conversion-panel i { width:8px; height:8px; border-radius:50%; background:#7887df; }
+.conversion-panel i { width:8px; height:8px; border-radius:50%; background:#609f99; }
 .conversion-panel i:is([data-status=PAID],[data-status=COMPLETED]) { background:#0b9f86; }
 .conversion-panel i[data-status=CANCELLED] { background:#a6b1c7; }
 .conversion-panel i[data-status=PENDING_PAYMENT] { background:#e3a044; }

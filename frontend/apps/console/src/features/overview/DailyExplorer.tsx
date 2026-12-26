@@ -46,7 +46,7 @@ export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
           </div>
           <ResponsiveContainer width="100%" height={240} minWidth={0}>
             <ComposedChart
-              data={daily.map((row) => ({ ...row, fill: row.day === day.day ? '#3748c9' : '#8395ef' }))}
+              data={daily.map((row) => ({ ...row, fill: row.day === day.day ? '#00755e' : '#83cbbb' }))}
               margin={{ top: 14, right: 16, bottom: 0, left: 0 }}
               onClick={({ activeTooltipIndex }) => {
                 if (activeTooltipIndex != null) setDate(daily[Number(activeTooltipIndex)]?.day)
@@ -71,7 +71,7 @@ export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
                 tickFormatter={(value) => number.format(value)}
               />
               <Tooltip
-                cursor={{ fill: '#eef2ff' }}
+                cursor={{ fill: '#edf7f3' }}
                 isAnimationActive={false}
                 contentStyle={{ borderRadius: 8, borderColor: '#dce3ed' }}
               />
@@ -88,7 +88,7 @@ export default function DailyExplorer({ analysis }: { analysis: Analysis }) {
                 dataKey="paidOrderCount"
                 name="确认付费"
                 unit=" 单"
-                stroke="#07836f"
+                stroke="#a65b11"
                 strokeWidth={2.5}
                 dot={{ r: 3, fill: 'white', strokeWidth: 2 }}
                 isAnimationActive={false}

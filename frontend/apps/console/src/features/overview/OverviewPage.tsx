@@ -1,5 +1,6 @@
+import { FlowLines } from '../../components/Identity'
 import { useState } from 'react'
-import { ArrowRight, CircleDot, ClipboardList, Search, ShieldCheck } from 'lucide-react'
+import { ArrowUpRight, Building2, ClipboardList, Search, ShieldCheck, RotateCcw, Banknote, Scale, Send, type LucideIcon } from 'lucide-react'
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate } from 'react-router-dom'
 import { Badge, Button, DataTable, PageHeader, Panel } from '../../components/ui'
@@ -17,7 +18,8 @@ const OPEN_CASE = 'OPEN'
 const PUBLICATION_REVIEW = 'REVIEW'
 const WORKBENCH_FRESHNESS_MS = 30_000
 
-function QueueRow<T>({ label, href, query, sampleDetails }: {
+function QueueRow<T>({ icon: Icon, label, href, query, sampleDetails }: {
+  icon: LucideIcon
   label: string
   href: string
   query: UseQueryResult<T[]>
@@ -27,13 +29,13 @@ function QueueRow<T>({ label, href, query, sampleDetails }: {
   const sample = row ? sampleDetails(row) : undefined
   return (
     <tr data-empty={query.isSuccess && !sample}>
-      <th scope="row">{label}</th>
+      <th scope="row"><span className="queue-topic"><Icon aria-hidden="true" size={17} />{label}</span></th>
       <td>{sample ? <span className="mono">{sample.reference}</span> : '—'}</td>
       <td>{query.isPending ? '读取中' : query.isError ? <>
         <Badge tone="warn">暂不可读</Badge>
         <Button tone="ghost" aria-label={`重试${label}`} loading={query.isFetching} onClick={() => void query.refetch()}>重试</Button>
       </> : sample ? sample.note ?? '—' : '当前无事项'}</td>
-      <td><Link to={href} aria-label={`查看${label}`}>查看队列</Link></td>
+      <td><Link to={href} aria-label={`查看队列 · ${label}`}>查看队列<ArrowUpRight size={14} aria-hidden="true" /></Link></td>
     </tr>
   )
 }
@@ -100,27 +102,31 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
           <Button type="submit" tone="primary"><Search size={15} aria-hidden="true" />查订单</Button>
         </form>} />
     {layout === 'modern' && <section className="workbench-banner" aria-label="交易运营入口">
-      <div>
-        <p><CircleDot size={14} aria-hidden="true" /> {merchantName}</p>
-        <h2>处理交易异常</h2>
-        <div className="workbench-shortcuts">
-          <Link to={refundPath}>待审批退款 <ArrowRight size={15} aria-hidden="true" /></Link>
-          <Link to={receiptPath}>异常实收 <ArrowRight size={15} aria-hidden="true" /></Link>
-        </div>
+      <FlowLines />
+      <div className="merchant-identity">
+        <p><Building2 size={16} aria-hidden="true" />逻辑商户
+          {merchant.data && !merchant.isError && <Badge tone={activeMerchant ? 'good' : 'danger'}>{activeMerchant ? '正常' : '冻结'}</Badge>}
+        </p>
+        <h2><Link to="/merchant">{merchant.isError && !missingMerchant ? '暂不可读' : merchantName} <ArrowUpRight size={19} aria-hidden="true" /></Link></h2>
+        {merchant.isError && !missingMerchant && <button type="button" disabled={merchant.isFetching} onClick={() => void merchant.refetch()}>重试读取商户</button>}
       </div>
       <div className="workbench-intake">
-        <ShieldCheck size={25} aria-hidden="true" />
         {intake('订单受理', admission.data?.orderEnabled)}
         {intake('支付受理', admission.data?.paymentEnabled)}
         {admission.isError && <button type="button" onClick={() => void admission.refetch()} disabled={admission.isFetching}>重试</button>}
       </div>
+      <Link className="intake-link" to="/admission"><ShieldCheck size={16} aria-hidden="true" />查看准入策略</Link>
     </section>}
 
-    {layout === 'analytics' && summary}
+    {(layout === 'analytics' || !preview) && summary}
     <div className="workbench-top">
       <Panel className={onlyActive ? 'table-panel active-queues' : 'table-panel'}>
         <div className="queue-heading">
           <h2 className="table-title">当前待处理</h2>
+          <div className="workbench-shortcuts">
+            <Link to={refundPath}>待审批退款 <ArrowUpRight size={14} aria-hidden="true" /></Link>
+            <Link to={receiptPath}>异常实收 <ArrowUpRight size={14} aria-hidden="true" /></Link>
+          </div>
           <label className="queue-toggle">
             <input type="checkbox" checked={onlyActive} onChange={event => setOnlyActive(event.target.checked)} />
             隐藏空队列
@@ -131,36 +137,33 @@ export function OverviewPage({ preview }: { preview?: DesignVariant } = {}) {
         <DataTable tools={false} label="当前待处理事项" className="queue-table overview-queue-table">
           <thead><tr><th scope="col">事项</th><th scope="col">样本编号</th><th scope="col">说明</th><th scope="col">处理入口</th></tr></thead>
           <tbody>
-            <QueueRow label="待审批退款" href={refundPath} query={refunds} sampleDetails={(item) => ({
+            <QueueRow icon={RotateCcw} label="待审批退款" href={refundPath} query={refunds} sampleDetails={(item) => ({
               reference: item.businessNo ?? item.refundNo,
               note: item.approvalDeadline ? `${formatBeijingTime(item.approvalDeadline)}（北京时间）截止` : undefined,
             })} />
-            <QueueRow label="异常实收" href={receiptPath} query={receipts} sampleDetails={(item) => ({
+            <QueueRow icon={Banknote} label="异常实收" href={receiptPath} query={receipts} sampleDetails={(item) => ({
               reference: item.businessNo ?? item.receiptNo, note: dispositionLabels[item.disposition],
             })} />
-            <QueueRow label="未结对账差异" href={`/reconciliation?state=${OPEN_CASE}`} query={reconciliation} sampleDetails={(item) => ({
+            <QueueRow icon={Scale} label="未结对账差异" href={`/reconciliation?state=${OPEN_CASE}`} query={reconciliation} sampleDetails={(item) => ({
               reference: item.businessNo ?? item.caseNo, note: item.differenceType,
             })} />
-            <QueueRow label="发布异常" href={`/outbox?state=${PUBLICATION_REVIEW}`} query={publications} sampleDetails={(item) => ({
+            <QueueRow icon={Send} label="发布异常" href={`/outbox?state=${PUBLICATION_REVIEW}`} query={publications} sampleDetails={(item) => ({
               reference: item.eventId, note: item.eventType,
             })} />
           </tbody>
         </DataTable>
       </Panel>
-      <Panel className="merchant-overview">
-        <h2>{layout === 'modern' ? '商户信息' : '交易受理'}</h2>
+      {layout !== 'modern' && <Panel className="merchant-overview">
+        <h2>交易受理</h2>
         <dl className="summary-fields admission-summary">
           <div><dt>逻辑商户</dt><dd><Link to="/merchant">{merchantName}</Link></dd></div>
           <div><dt>商户状态</dt><dd>{merchant.data
             ? <Badge tone={activeMerchant ? 'good' : 'danger'}>{activeMerchant ? '正常' : '冻结'}</Badge> : '—'}</dd></div>
-          {layout !== 'modern' && <>
-            <div><dt>新订单</dt><dd>{intakeStatus(admission.data?.orderEnabled)}</dd></div>
-            <div><dt>新支付</dt><dd>{intakeStatus(admission.data?.paymentEnabled)}</dd></div>
-          </>}
+          <div><dt>新订单</dt><dd>{intakeStatus(admission.data?.orderEnabled)}</dd></div>
+          <div><dt>新支付</dt><dd>{intakeStatus(admission.data?.paymentEnabled)}</dd></div>
         </dl>
-        {layout === 'modern' && <Link className="button secondary" to="/admission">查看准入策略</Link>}
-      </Panel>
+      </Panel>}
     </div>
-    {layout !== 'analytics' && summary}
+    {preview && layout !== 'analytics' && summary}
   </div>
 }

@@ -100,6 +100,31 @@ test.describe('transaction console', () => {
     await expect(page.getByText('林若')).toBeVisible()
   })
 
+  test('工作台金额按元显示，点击指标沿用北京时间和币种', async ({ page }, info) => {
+    let period: URLSearchParams
+    await page.route('**/admin/operations/summary?**', route => {
+      period = new URL(route.request().url()).searchParams
+      return route.fulfill({ json: {
+        from: period.get('createdFrom'), to: period.get('createdTo'), currency: 'CNY',
+        observedAt: order.updatedAt, orderCount: 8, orderPayable: '24000', paidOrderCount: 6,
+        normalReceipt: '20800', abnormalReceipt: '620', normalRefund: '1800', abnormalRefund: '55', netReceipt: '19000',
+      } })
+    })
+    await page.route('**/admin/admission-policy', route => route.fulfill({ json: { orderEnabled: true, paymentEnabled: false, version: 1 } }))
+    await page.goto('/')
+    const net = page.getByRole('link', { name: /净收款/ })
+    await expect(net).toContainText('190.00 元')
+    await expect(net).toHaveAttribute('href', /view=explore/)
+    await page.screenshot({ path: info.outputPath('today.png') })
+    await page.getByRole('link', { name: /创建应付额/ }).click()
+    await expect(page).toHaveURL(/orders\?/)
+    const applied = new URL(page.url()).searchParams
+    for (const key of ['createdFrom', 'createdTo', 'currency']) {
+      expect(applied.get(key)).toBeTruthy()
+      expect(applied.get(key)).toBe(period!.get(key))
+    }
+  })
+
   test('工作台快速查单保留编号，桌面侧栏偏好不影响手机菜单', async ({ page }) => {
     await page.goto('/')
     await page.getByRole('button', { name: '收起侧栏' }).click()
@@ -126,6 +151,8 @@ test.describe('transaction console', () => {
 
   test('模块搜索支持方向键选择同组结果和返回输入框', async ({ page }) => {
     await page.goto('/')
+    await page.getByRole('button', { name: '资金导航分组' }).click()
+    await expect(page.getByRole('link', { name: '支付渠道' })).toBeHidden()
     await page.getByRole('button', { name: '搜索模块' }).click()
     const dialog = page.getByRole('dialog', { name: '搜索模块' })
     const input = dialog.getByRole('textbox')
@@ -172,10 +199,13 @@ test.describe('transaction console', () => {
     await expect(orderLink).toBeVisible()
     const openPreview = page.getByRole('button', { name: '速览订单 ORD-1' })
     await openPreview.click()
-    const preview = page.getByRole('complementary', { name: '订单速览' })
+    const preview = page.getByRole('dialog', { name: '订单速览' })
     await expect(preview.getByText('ORD-1', { exact: true })).toBeVisible()
     await expect(preview.getByRole('link', { name: '打开完整详情' })).toHaveAttribute('href', '/orders/ORD-1')
     await preview.getByRole('button', { name: '关闭订单速览' }).click()
+    await expect(openPreview).toBeFocused()
+    await openPreview.click()
+    await page.keyboard.press('Escape')
     await expect(preview).toHaveCount(0)
     await expect(openPreview).toBeFocused()
   })
@@ -266,7 +296,7 @@ test.describe('transaction console', () => {
     expect([...new Set(requests)]).toEqual(['orders', 'orders/ORD-1', 'numbered-pages/refunds', 'refunds'])
     await page.getByRole('link', { name: '返回订单列表' }).click()
     await expect(page).toHaveURL(/\/orders\?status=PAID&after=10$/)
-    await expect(page.getByRole('complementary', { name: '订单速览' })).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: '订单速览' })).toHaveCount(0)
   })
 
 })
@@ -389,7 +419,7 @@ for (const width of [2560, 1920, 1440, 1024, 390]) {
       if (path === '/') {
         await expect(page.getByRole('button', { name: '打开菜单' })).toBeVisible({ visible: width <= 800 })
         if (width === 390) {
-          const action = page.getByRole('link', { name: '查看待审批退款' })
+          const action = page.getByRole('link', { name: '查看队列 · 待审批退款' })
           await expect(action).toBeInViewport({ ratio: 1 })
           const queue = page.getByRole('region', { name: '当前待处理事项' })
           expect(await queue.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true)
@@ -589,6 +619,7 @@ test('table tools, keyboard selection, presets and real page size requests', asy
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
     await table.getByRole('button', { name: '复制订单号' }).click()
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('ORD-1')
+    await expect(page.getByText('订单号已复制', { exact: true })).toBeVisible()
   }
   await choose(page.getByRole('combobox', { name: '每页条数' }), '50 条 / 页')
   await expect(page).toHaveURL(/status=PAID&size=50$/)
@@ -599,6 +630,8 @@ test('table tools, keyboard selection, presets and real page size requests', asy
 
   await page.getByRole('button', { name: '显示设置' }).click()
   await page.getByRole('checkbox', { name: '紧凑行高' }).check()
+  await page.getByLabel('查找列名').fill('仓库')
+  await expect(page.getByRole('checkbox', { name: '会员 ID' })).toHaveCount(0)
   await page.getByRole('checkbox', { name: '仓库 ID', exact: true }).uncheck()
   await expect(table.getByRole('columnheader', { name: '仓库 ID' })).toHaveCount(0)
   await expect(table.getByRole('table')).toHaveClass(/data-table-compact/)

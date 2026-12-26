@@ -1,5 +1,6 @@
+import { TradeMark, FlowLines } from '../../components/Identity'
 import { useEffect } from 'react'
-import { ArrowLeftRight, ArrowRight, KeyRound, LoaderCircle, LogIn } from 'lucide-react'
+import { ArrowRight, KeyRound, LoaderCircle, LogIn } from 'lucide-react'
 import { Navigate, useSearchParams } from 'react-router-dom'
 import { oidcOrigin, runtimeConfig } from '../../shared/config/runtime'
 import { useAuth } from '../../shared/auth/useAuth'
@@ -26,8 +27,9 @@ export function LoginPage() {
     <main className="login-root">
       <div className="login-card">
         <aside className="login-aside" aria-label="交易中枢">
+          <FlowLines />
           <div className="login-brand">
-            <span className="brand-mark"><ArrowLeftRight size={18} aria-hidden="true" /></span>
+            <TradeMark />
             <strong>交易中枢</strong>
           </div>
           <div>

@@ -1,12 +1,13 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { Route, Routes } from 'react-router-dom'
-import { AppShell } from './app/AppShell'
 import { RequireAuth } from './app/RequireAuth'
-import { RequireScope } from './app/RequireScope'
 import { runtimeConfigError } from './shared/config/runtime'
 import { TRADE_ADMIN, TRADE_ADMIN_JOBS_READ } from './shared/auth/auth-context'
 import { LoginPage } from './features/auth/LoginPage'
 import { AuthCallbackPage } from './features/auth/AuthCallbackPage'
+// 登录页和收银台不需要加载后台表格、浮层及导航组件。
+const AppShell = lazy(() => import('./app/AppShell').then(module => ({ default: module.AppShell })))
+const RequireScope = lazy(() => import('./app/RequireScope').then(module => ({ default: module.RequireScope })))
 const CheckoutPage = lazy(() => import("./features/checkout/CheckoutPage"))
 const OverviewPage = lazy(() => import('./features/overview/OverviewPage').then((module) => ({ default: module.OverviewPage })))
 const AnalyticsPage = lazy(() => import('./features/overview/AnalyticsPage').then((module) => ({ default: module.AnalyticsPage })))
@@ -58,10 +59,12 @@ export default function App() {
       <Route path="checkout/:paymentNo" element={<RequireAuth><Suspense fallback={<div role="status">正在读取支付进度…</div>}><CheckoutPage /></Suspense></RequireAuth>} />
       <Route path="login" element={<LoginPage />} />
       <Route path="auth/callback" element={<AuthCallbackPage />} />
-      {DesignPreview && <Route path="design-preview/*" element={<RequireAuth><Admin>
-        <Suspense fallback={<div className="route-loading" role="status">正在加载代表页…</div>}><DesignPreview /></Suspense>
-      </Admin></RequireAuth>} />}
-      <Route element={<RequireAuth><AppShell /></RequireAuth>}>
+      {DesignPreview && <Route path="design-preview/*" element={<RequireAuth>
+        <Suspense fallback={<div className="route-loading" role="status">正在加载代表页…</div>}><Admin><DesignPreview /></Admin></Suspense>
+      </RequireAuth>} />}
+      <Route element={<RequireAuth>
+        <Suspense fallback={<div className="route-loading" role="status">正在加载控制台…</div>}><AppShell /></Suspense>
+      </RequireAuth>}>
         <Route index element={<Admin><OverviewPage /></Admin>} />
         <Route path="analytics" element={<Admin><AnalyticsPage /></Admin>} />
         <Route path="members" element={<Admin><MembersPage /></Admin>} />
