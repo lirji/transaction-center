@@ -160,9 +160,13 @@ async function request<T>(path: string, init: RequestInit | undefined, parse: (v
   const timeout = window.setTimeout(() => controller.abort(), runtimeConfig.requestTimeoutMs)
   const parentAbort = init?.signal
   const onAbort = () => controller.abort()
-  if (parentAbort?.aborted) controller.abort()
-  else parentAbort?.addEventListener('abort', onAbort)
   try {
+    if (parentAbort) {
+      // 同一轮渲染内可能立即撤销订阅，发起网络请求之前先处理这类取消。
+      await Promise.resolve()
+      parentAbort.throwIfAborted()
+      parentAbort.addEventListener('abort', onAbort)
+    }
     const response = await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
       ...init,
       method,
