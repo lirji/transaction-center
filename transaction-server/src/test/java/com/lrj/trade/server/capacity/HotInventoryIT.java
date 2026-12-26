@@ -30,6 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 用隔离库和真实领域命令比较热点分布、实例许可与连接池预算。 */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 @Testcontainers
 @SpringBootTest(classes={TradeApplication.class,HotInventoryIT.Config.class},
         webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -62,12 +63,16 @@ class HotInventoryIT {
         static final ThreadLocal<Probe> active=new ThreadLocal<>();
         int statements;
         boolean insert;
+        Runnable beforeInsert;
         @Override public Object intercept(Invocation invocation) throws Throwable {
             var sample=active.get();
             if(sample!=null) {
                 sample.statements++;
                 var sql=((StatementHandler)invocation.getTarget()).getBoundSql().getSql();
-                if(sql.stripLeading().toLowerCase(Locale.ROOT).startsWith("insert into tc_order(")) sample.insert=true;
+                if(sql.stripLeading().toLowerCase(Locale.ROOT).startsWith("insert into tc_order(")) {
+                    sample.insert=true;
+                    if(sample.beforeInsert!=null) sample.beforeInsert.run();
+                }
             }
             return invocation.proceed();
         }
@@ -95,7 +100,7 @@ class HotInventoryIT {
     record Row(int pool,int permits,int hotPercent,int accepted,int busy,double acceptedPerSecond,
                long p95Micros,long p99Micros,double acceptedSql,double busySql,long busyInserts,long lockWaitMs) {}
 
-    private List<Request> seed(int id,int hot,int count) {
+    List<Request> seed(int id,int hot,int count) {
         var actor=new Actor(9100000L+id,ISSUER,"buyer");
         merchants.create(actor,"merchant","M"+id,"测试商户");
         long warehouse=Long.parseLong(inventory.warehouse(actor,"warehouse","W","测试仓库"));
@@ -119,7 +124,7 @@ class HotInventoryIT {
         return requests;
     }
 
-    private Result submit(Request r) {
+    Result submit(Request r) {
         var probe=new Probe();
         Probe.active.set(probe);
         long start=System.nanoTime();
@@ -177,6 +182,18 @@ class HotInventoryIT {
         assertEquals(0,gate.current.trackedKeys());
     }
 
+    @Autowired com.lrj.trade.payment.ChannelConfigurationService channels;
+    @Autowired com.lrj.trade.payment.PaymentService payments;
+    @Autowired com.lrj.trade.payment.PaymentObservationService observations;
+    @Autowired com.lrj.trade.refund.RefundService refunds;
+
+    // 固定在扩池矩阵之前运行，直接使用应用启动时的十连接池。
+    @Test @Order(1) @Timeout(300)
+    void fundsProgressDuringOrderSaturation() throws Exception {
+        gate.current=new HotSkuAdmission(32,4096);
+        new MixedOrderLoad(this).run();
+    }
+
     @Test @Timeout(900)
     void hotInventoryMatrix() throws Exception {
         var rows=new ArrayList<Row>();
@@ -231,7 +248,7 @@ class HotInventoryIT {
         return jdbc.queryForObject("SHOW GLOBAL STATUS LIKE 'Innodb_row_lock_time'",(rs,n)->rs.getLong(2));
     }
 
-    private void verifyStock(long tenant,List<Result> ok) {
+    void verifyStock(long tenant,List<Result> ok) {
         var expected=new HashMap<String,Long>();
         for(var result:ok) {
             expected.merge(result.request.first,1L,Long::sum);
