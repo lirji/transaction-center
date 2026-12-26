@@ -4199,13 +4199,80 @@ class FoundationTest {
         assertFalse(org.springframework.transaction.support.TransactionSynchronizationManager.hasResource(jdbc.getDataSource()));
     }
 
+    @Test void workerWindowMeasuresSparseQueuesAndFindsDueWorkPastHotBoundary() {
+        var type = JobType.RECON_QUERY;
+        var future = Instant.parse("2099-01-01T00:00:00Z");
+        var tx = new TransactionTemplate(transactions);
+        for (int size : List.of(10,100,1000)) {
+            long start = 9_400_000L + size * 2000L;
+            long due = start + size + 1;
+            tx.executeWithoutResult(status -> {
+                for (long tenant=start+1; tenant<due; tenant++)
+                    jobLeases.schedule(tenant,type,"deferred",future);
+                jobLeases.enqueue(due,type,"ready");
+            });
+            // 同一份隔离队列用旧单点和新窗口分别走到首个到期租户，末尾空查询不计入。
+            var single = probe.measure(() -> {
+                long cursor = start;
+                for (int i=0;i<=size;i++) {
+                    var row = tenantDiscovery.candidate(type,cursor).orElseThrow();
+                    assertEquals(cursor+1,row.tenant());
+                    if (row.due()) return row.tenant();
+                    cursor = row.tenant();
+                }
+                throw new AssertionError("单点遗漏到期任务");
+            });
+            var pages = probe.measure(() -> {
+                long cursor = start;
+                while (cursor<due) {
+                    var rows = tenantDiscovery.window(type,cursor);
+                    assertTrue(!rows.isEmpty() && rows.size()<=64);
+                    for (var row:rows) {
+                        assertEquals(cursor+1,row.tenant());
+                        if (row.due()) return row.tenant();
+                        cursor = row.tenant();
+                    }
+                }
+                throw new AssertionError("窗口遗漏到期任务");
+            });
+            assertEquals(due,single.value());
+            assertEquals(due,pages.value());
+            assertEquals(size+1,single.statements());
+            assertEquals((size+64)/64,pages.statements());
+            System.out.printf("WORKER_WINDOW future=%d single=%d paged=%d%n",size,single.statements(),pages.statements());
+        }
+        long hot=14_000_000L, cold=hot+1;
+        tx.executeWithoutResult(status -> {
+            for (int i=0;i<100;i++) jobLeases.schedule(hot,type,"later-"+i,future);
+            jobLeases.enqueue(hot,type,"hidden-due");
+            jobLeases.enqueue(cold,type,"cold");
+        });
+        var page=probe.measure(()->tenantDiscovery.window(type,hot-1));
+        assertEquals(2,page.statements());
+        assertEquals(List.of(new com.lrj.trade.jobs.model.TenantCandidate(hot,true)),page.value());
+        assertEquals(cold,tenantDiscovery.window(type,hot).getFirst().tenant());
+        var lease=jobLeases.claim(hot,type,"hot-worker",1,30000).getFirst();
+        assertEquals("hidden-due",lease.businessKey());
+        assertFalse(tenantDiscovery.window(type,hot-1).getFirst().due());
+        tx.executeWithoutResult(status->jobLeases.wake(hot,type,"later-99"));
+        assertTrue(tenantDiscovery.window(type,hot-1).getFirst().due());
+    }
+
     @Test void tenantDiscoveryIsInternalBoundedIndexedAndCannotJoinOuterTransaction() {
         assertTrue(application.getBeansOfType(com.lrj.trade.jobs.WorkerRuntime.class).isEmpty());
         assertCode("INVALID_ARGUMENT",()->tenantDiscovery.next(null,0));
         assertCode("INVALID_ARGUMENT",()->tenantDiscovery.next(JobType.PAYMENT_RECOVER,-1));
         assertThrows(org.springframework.transaction.IllegalTransactionStateException.class,
             ()->new TransactionTemplate(transactions).executeWithoutResult(s->tenantDiscovery.next(JobType.PAYMENT_RECOVER,0)));
+        assertThrows(org.springframework.transaction.IllegalTransactionStateException.class,
+            ()->new TransactionTemplate(transactions).executeWithoutResult(s->tenantDiscovery.window(JobType.PAYMENT_RECOVER,0)));
         long tenant=TENANTS.incrementAndGet(); enqueueJob(tenant,"indexed-discovery");
+        var window=sqlSessions.getConfiguration().getMappedStatement("com.lrj.trade.jobs.mapper.JobLeaseMapper.tenantWindow");
+        var sql=window.getBoundSql(Map.of("type","PAYMENT_RECOVER","after",tenant-1));
+        var range=jdbc.queryForList("EXPLAIN "+sql.getSql(),"PAYMENT_RECOVER",tenant-1).getFirst();
+        assertEquals("idx_job_tenant_rotation",range.get("key"));
+        assertEquals("range",range.get("type"));
+        assertFalse(String.valueOf(range.get("Extra")).toLowerCase(Locale.ROOT).contains("filesort"));
         var statement=sqlSessions.getConfiguration().getMappedStatement("com.lrj.trade.jobs.mapper.JobLeaseMapper.nextTenant");
         var bound=statement.getBoundSql(Map.of("type","PAYMENT_RECOVER","after",tenant-1));
         var plans=jdbc.queryForList("EXPLAIN "+bound.getSql(),"PAYMENT_RECOVER","PAYMENT_RECOVER",tenant-1);
@@ -4226,10 +4293,10 @@ class FoundationTest {
         });
         // 测试限定本用例租户，内部仍调用真实发现SQL；不能让常驻线程消费其他用例遗留的业务任务。
         var scoped=mock(com.lrj.trade.jobs.JobTenantDiscovery.class);
-        when(scoped.candidate(any(),anyLong())).thenAnswer(c->{
+        when(scoped.window(any(),anyLong())).thenAnswer(c->{
             long after=c.getArgument(1);
-            var found=tenantDiscovery.candidate(c.getArgument(0),after==0?tenant-1:after);
-            return found.filter(candidate -> candidate.tenant() == tenant);
+            var found=tenantDiscovery.window(c.getArgument(0),after==0?tenant-1:after);
+            return found.stream().filter(candidate -> candidate.tenant() == tenant).toList();
         });
         var batches=new EnumMap<JobType,com.lrj.trade.jobs.WorkerRuntime.Batch>(JobType.class);
         var finished=new CountDownLatch(JobType.values().length);

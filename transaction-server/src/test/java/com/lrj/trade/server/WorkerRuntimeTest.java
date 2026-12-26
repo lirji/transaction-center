@@ -63,9 +63,9 @@ class WorkerRuntimeTest {
     }
     private JobTenantDiscovery discovery(int tenants) {
         var source=mock(JobTenantDiscovery.class);
-        when(source.candidate(any(),anyLong())).thenAnswer(call->{
+        when(source.window(any(),anyLong())).thenAnswer(call->{
             long after=call.getArgument(1);
-            return after<tenants?Optional.of(new TenantCandidate(after+1,true)):Optional.empty();
+            return after<tenants?List.of(new TenantCandidate(after+1,true)):List.of();
         });
         return source;
     }
@@ -120,16 +120,16 @@ class WorkerRuntimeTest {
                     .allMatch(tag->tag.getKey().equals("job_type")));
             });
         verify(callbacks,atLeastOnce()).runBatch(eq(1L),anyString(),eq(1));
-        verify(source,never()).candidate(eq(JobType.OUTBOX_PUBLISH),anyLong());
-        verify(source,never()).candidate(eq(JobType.RECON_QUERY),anyLong());
+        verify(source,never()).window(eq(JobType.OUTBOX_PUBLISH),anyLong());
+        verify(source,never()).window(eq(JobType.RECON_QUERY),anyLong());
     }
 
     @Test void deferredTenantsAdvanceWithoutClaimingUntilDue() throws Exception {
         var source = discovery(0);
         var ready = new AtomicBoolean();
-        when(source.candidate(eq(JobType.PAYMENT_CALLBACK), anyLong())).thenAnswer(call -> {
+        when(source.window(eq(JobType.PAYMENT_CALLBACK), anyLong())).thenAnswer(call -> {
             long after = call.getArgument(1);
-            return after == 0 ? Optional.of(new TenantCandidate(1, ready.get())) : Optional.empty();
+            return after == 0 ? List.of(new TenantCandidate(1, ready.get())) : List.of();
         });
         var calls = new AtomicInteger();
         var map = batches();
@@ -146,9 +146,12 @@ class WorkerRuntimeTest {
     @Test void onlyTheDueTenantTriggersClaimAcrossSparseQueues() throws Exception {
         for (int deferred : List.of(10, 100, 1000)) {
             var source = discovery(0);
-            when(source.candidate(eq(JobType.PAYMENT_CALLBACK), anyLong())).thenAnswer(call -> {
+            when(source.window(eq(JobType.PAYMENT_CALLBACK), anyLong())).thenAnswer(call -> {
                 long after = call.getArgument(1);
-                return after <= deferred ? Optional.of(new TenantCandidate(after+1, after == deferred)) : Optional.empty();
+                var page = new ArrayList<TenantCandidate>();
+                for (long id=after+1;id<=Math.min(after+64,deferred+1);id++)
+                    page.add(new TenantCandidate(id,id==deferred+1));
+                return page;
             });
             var map = batches();
             var seen = new LinkedBlockingQueue<Long>();
@@ -213,9 +216,9 @@ class WorkerRuntimeTest {
 
     @Test void temporaryHandlerAndDiscoveryFailuresDoNotPermanentlyStopLoops() throws Exception {
         var source=discovery(1); var failDiscovery=new AtomicBoolean(true); var failHandler=new AtomicBoolean(true);
-        when(source.candidate(eq(JobType.PAYMENT_CALLBACK),anyLong())).thenAnswer(c->{
+        when(source.window(eq(JobType.PAYMENT_CALLBACK),anyLong())).thenAnswer(c->{
             if(failDiscovery.getAndSet(false)) throw new IllegalStateException("敏感测试内容不得记录");
-            return (long)c.getArgument(1)==0?Optional.of(new TenantCandidate(1,true)):Optional.empty();
+            return (long)c.getArgument(1)==0?List.of(new TenantCandidate(1,true)):List.of();
         });
         var recovered=new CountDownLatch(1); var map=batches();
         map.put(JobType.PAYMENT_CALLBACK,(tenant,owner)->{
@@ -250,8 +253,8 @@ class WorkerRuntimeTest {
 
     @Test void stoppingDuringDiscoveryDoesNotInvokeAnotherBusinessBatch() throws Exception {
         var source=discovery(1); var entered=new CountDownLatch(1); var release=new CountDownLatch(1);
-        when(source.candidate(eq(JobType.PAYMENT_RECOVER),anyLong())).thenAnswer(c->{
-            entered.countDown(); release.await(); return Optional.of(new TenantCandidate(1,true));
+        when(source.window(eq(JobType.PAYMENT_RECOVER),anyLong())).thenAnswer(c->{
+            entered.countDown(); release.await(); return List.of(new TenantCandidate(1,true));
         });
         var invoked=new AtomicInteger(); var map=batches();
         map.put(JobType.PAYMENT_RECOVER,(tenant,owner)->{ invoked.incrementAndGet(); return 1; });
@@ -287,6 +290,64 @@ class WorkerRuntimeTest {
         try(var idle=new WorkerRuntime(discovery(0),batches(),settings())) {
             idle.start(); await(idle::ready);
             assertFalse(idle.enabled(JobType.OUTBOX_PUBLISH));
+        }
+    }
+
+    @Test void emptyTailAfterFailureCannotMarkBlockedSlotHealthy() throws Exception {
+        var type=JobType.PAYMENT_RECOVER;
+        var attempts=new AtomicInteger();
+        var blocked=new CountDownLatch(1);
+        var release=new CountDownLatch(1);
+        var map=batches();
+        map.put(type,(tenant,owner)->{
+            if (attempts.getAndIncrement()==0) throw new IllegalStateException("首次处理失败");
+            blocked.countDown();
+            try { release.await(5,TimeUnit.SECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+            return 1;
+        });
+        // 唯一线程首次失败后必然先遇到空尾页，第二次进入处理器前不能获得成功心跳。
+        try (var runtime=new WorkerRuntime(discovery(1),map,settings())) {
+            runtime.start();
+            try {
+                assertTrue(blocked.await(5,TimeUnit.SECONDS));
+                assertEquals(0,runtime.statistics(type).polls());
+                assertFalse(runtime.healthy(type));
+            } finally { release.countDown(); }
+            await(()->runtime.healthy(type));
+        }
+    }
+
+    @Test void slotsShareOneWindowAndRestartDropsUnconsumedHints() throws Exception {
+        var source=discovery(0);
+        var type=JobType.PAYMENT_CALLBACK;
+        var restart=new AtomicBoolean();
+        when(source.window(eq(type),eq(0L))).thenAnswer(call->restart.get()
+            ? List.of(new TenantCandidate(4,true))
+            : List.of(new TenantCandidate(1,true),new TenantCandidate(2,true),new TenantCandidate(3,true)));
+        var seen=new LinkedBlockingQueue<Long>();
+        var release=new CountDownLatch(1);
+        var map=batches();
+        map.put(type,(tenant,owner)->{
+            seen.add(tenant);
+            try { release.await(5,TimeUnit.SECONDS); }
+            catch(InterruptedException e) { Thread.currentThread().interrupt(); }
+            return 0;
+        });
+        try(var runtime=new WorkerRuntime(source,map,new WorkerRuntime.Settings(2,1,1,50,1000));
+            var pool=Executors.newSingleThreadExecutor()) {
+            runtime.start();
+            try {
+                assertEquals(Set.of(1L,2L),Set.of(seen.poll(3,TimeUnit.SECONDS),seen.poll(3,TimeUnit.SECONDS)));
+                assertEquals(1,runtime.statistics(type).discoveries());
+                var stopping=pool.submit(()->runtime.stop());
+                await(()->!runtime.isRunning());
+                release.countDown();
+                stopping.get(3,TimeUnit.SECONDS);
+            } finally { release.countDown(); }
+            restart.set(true);
+            runtime.start();
+            assertEquals(4L,seen.poll(3,TimeUnit.SECONDS));
         }
     }
 
