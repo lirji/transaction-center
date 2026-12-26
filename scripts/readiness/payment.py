@@ -38,6 +38,7 @@ CASES = {
         'contracts': [(SERVER + 'MapperContractTest', 'xmlStatementsAndTypedMethodsMatchExactly'),
                       (SERVER + 'OpenApiTest', 'everyControllerEndpointHasExactlyOneDocumentedOperation')],
     },
+    'recovery-drill': {'E21-E22': [(SERVER + 'recovery.PaymentRecoveryIT', 'fencedSwitchAndBrokerRecoveryConserveFunds')]},
     'multi-instance': {'recovery': [(SERVER + 'multiprocess.MultiInstanceIT', 'multiProcessCorrectnessAndRecovery')]},
     'frontend': {'browser': [(SERVER + 'console.ConsoleIntegrationIT', 'browserUsesPersistedBusinessDataAndRealJwt')]},
 }
@@ -64,6 +65,34 @@ def inspect(root, job):
     return len(passed)
 
 
+def recovery_metrics(data):
+    """只接收本演练的汇总数字，任何金额缺失、未清积压或样本不足都不能签收。"""
+    def integer(row, name, minimum=1):
+        value = row.get(name)
+        if type(value) is not int or value < minimum:
+            raise ValueError(f'无效演练指标 {name}')
+        return value
+
+    for key in ('switchThroughFirstNewReceiptMs', 'verifiedLedgerRowsAtSwitch', 'verifiedEventsAtSwitch',
+                'brokerPauseMs', 'drainMs', 'backlog', 'verifiedFinalLedgerRows', 'paidEventsRead'):
+        integer(data, key)
+    if integer(data, 'missingCommittedLedgerRows', 0) or integer(data, 'pendingAfterDrain', 0):
+        raise ValueError('存在已提交账本缺口或待发布事件')
+    for key, workers in [('baseline', 2), ('burst', 4)]:
+        sample = data[key]
+        if integer(sample, 'concurrency') != workers or integer(sample, 'receipts') != 100:
+            raise ValueError('并发档位或收款样本不完整')
+        if integer(sample, 'p95Micros') > integer(sample, 'p99Micros'):
+            raise ValueError('延迟分位数倒置')
+        if integer(sample, 'peakSampledConnections', 0) > integer(sample, 'poolLimit'):
+            raise ValueError('采样连接数超过池上限')
+        integer(sample, 'elapsedMs')
+    if (data['paidEventsRead'] != 202 or data['backlog'] < data['paidEventsRead']
+            or data['verifiedFinalLedgerRows'] != data['verifiedLedgerRowsAtSwitch'] + 201):
+        raise ValueError('资金流水或已回读事件数不符')
+    return data
+
+
 def report(needs, sha, run):
     """结果由当前工作流直接传入，失败或空输出一律阻断内部验收。"""
     jobs = {}
@@ -75,6 +104,12 @@ def report(needs, sha, run):
               and int(outputs['passed']) >= sum(map(len, groups.values())))
         jobs[name] = {'result': job.get('result', 'missing'), 'verified': ok,
                       'passed': int(outputs['passed']) if ok else None, 'groups': list(groups)}
+    recovery = jobs['recovery-drill']
+    if recovery['verified']:
+        try:
+            recovery['metrics'] = recovery_metrics(json.loads(needs['recovery-drill']['outputs']['metrics']))
+        except (KeyError, TypeError, ValueError, AttributeError):
+            recovery.update(verified=False, passed=None)
     return {'commit': sha, 'run': run, 'jobs': jobs, 'repositoryVerified': all(j['verified'] for j in jobs.values()),
             'externalIntegration': 'NOT_RUN', 'production': 'BLOCKED'}
 
@@ -88,6 +123,10 @@ def main():
         count = inspect(Path.cwd(), args.mode)
         with open(os.environ['GITHUB_OUTPUT'], 'a') as out:
             print(f'passed={count}\nrevision={sha}\nrun={run}', file=out)
+            if args.mode == 'recovery-drill':
+                path = Path('transaction-server/target/recovery/payment.json')
+                metrics = recovery_metrics(json.loads(path.read_text()))
+                print('metrics=' + json.dumps(metrics, separators=(',', ':')), file=out)
         return
     result = report(json.loads(os.environ['PAYMENT_JOBS']), sha, run)
     Path('payment-readiness.json').write_text(json.dumps(result, indent=2) + '\n')
@@ -95,6 +134,14 @@ def main():
         print(f'## P11 交易侧联验\n\n提交 `{sha}`\n\n| 作业 | 已核对 JUnit 用例数 | 覆盖 |\n|---|---|---|', file=out)
         for name, job in result['jobs'].items():
             print(f"| {name} | {job['passed'] or '未通过核对'} | {', '.join(job['groups'])} |", file=out)
+        metrics = result['jobs']['recovery-drill'].get('metrics')
+        if metrics:
+            print(f"\n隔离切换至首次新收款 {metrics['switchThroughFirstNewReceiptMs']} ms，"
+                  f"清空 {metrics['backlog']} 条积压耗时 {metrics['drainMs']} ms。", file=out)
+            for key in ('baseline', 'burst'):
+                row = metrics[key]
+                print(f"\n本地收款 {row['concurrency']} 并发，P95 {row['p95Micros']} μs，"
+                      f"P99 {row['p99Micros']} μs，连接池采样峰值 {row['peakSampledConnections']}。", file=out)
         print('\n外部联调未执行。生产准入仍阻断，须另行核对商户限额、值班、容灾和审批。', file=out)
     if not result['repositoryVerified']:
         raise SystemExit('联验证据不完整，详见作业报告')
