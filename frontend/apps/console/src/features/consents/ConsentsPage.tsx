@@ -1,3 +1,4 @@
+import { DraftReset } from '../../shared/ui/DraftReset'
 import { parseHttpsUrl } from '../../shared/api/validate'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
@@ -20,12 +21,23 @@ export function ConsentsPage() {
   const [contentHash, setContentHash] = useState('')
   const [formError, setFormError] = useState<{ field: string; message: string }>()
   const [draft, setDraft] = useState<Parameters<typeof api.publishConsentDocument>[0]>()
+
+  function resetDocument() {
+    setPurpose('')
+    setDocumentVersion('')
+    setTitle('')
+    setContentUrl('')
+    setContentHash('')
+    setFormError(undefined)
+  }
+
   const queryClient = useQueryClient()
   const query = useNumberedList({ queryKey: ['consent-documents', after, pageSize], queryFn: ({ signal }) => api.consentDocuments(after, pageSize, signal) }, { path: 'numbered-pages/consent-documents', schema: consentDocumentSchema, after: after, page: page, pageSize: pageSize }, pageItems)
   const publish = useMutation({
     mutationFn: api.publishConsentDocument,
     onSuccess: async () => {
       setDraft(undefined)
+      resetDocument()
       await queryClient.invalidateQueries({ queryKey: ['consent-documents'] })
     },
   })
@@ -91,7 +103,10 @@ export function ConsentsPage() {
           <h2>发布新版本</h2>
           <p>确认正文地址与摘要对应后再发布。</p>
           <MutationBanner error={draft ? undefined : publish.error} success={publish.data ? `已发布 记录编号 ${publish.data.resourceId}` : undefined} />
-          <StackForm onSubmit={submit} actions={<Button tone="primary" type="submit" aria-haspopup="dialog" loading={publish.isPending}>发布</Button>}>
+          <StackForm onSubmit={submit} actions={<>
+              <DraftReset label="条款发布" dirty={Boolean(purpose || documentVersion || title || contentUrl || contentHash)} pending={publish.isPending} reset={resetDocument} />
+              <Button tone="primary" type="submit" aria-haspopup="dialog" loading={publish.isPending}>发布</Button>
+            </>}>
             <Field label="用途" error={formError?.field === '用途' ? formError.message : undefined}><input value={purpose} onChange={(event) => setPurpose(event.target.value)} maxLength={64} /></Field>
             <Field label="版本" error={formError?.field === '版本' ? formError.message : undefined}><input value={documentVersion} onChange={(event) => setDocumentVersion(event.target.value)} maxLength={64} /></Field>
             <Field label="标题" error={formError?.field === '标题' ? formError.message : undefined}><input value={title} onChange={(event) => setTitle(event.target.value)} maxLength={200} /></Field>

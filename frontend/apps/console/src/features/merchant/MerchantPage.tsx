@@ -1,3 +1,4 @@
+import { DraftReset } from '../../shared/ui/DraftReset'
 import { ChangeSummary, HistoryLink } from '../../components/ChangeSummary'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -11,12 +12,21 @@ export function MerchantPage() {
   const [name, setName] = useState('')
   const [reason, setReason] = useState('')
   const [confirmation, setConfirmation] = useState<Parameters<typeof api.changeMerchantStatus>[0]>()
+
+  function resetMerchant() {
+    setMerchantNo('')
+    setName('')
+  }
+
   const queryClient = useQueryClient()
   const query = useQuery({ queryKey: ['merchant'], queryFn: api.merchant, retry: false })
   const missing = query.error instanceof ApiProblem && query.error.status === 404
   const create = useMutation({
     mutationFn: api.createMerchant,
-    onSuccess: async () => { await queryClient.invalidateQueries({ queryKey: ['merchant'] }) },
+    onSuccess: async () => {
+      resetMerchant()
+      await queryClient.invalidateQueries({ queryKey: ['merchant'] })
+    },
   })
   const change = useMutation({
     mutationFn: api.changeMerchantStatus,
@@ -81,7 +91,10 @@ export function MerchantPage() {
                 change.reset()
                 setConfirmation({ expectedVersion: query.data.version, targetStatus: nextStatus, reason: reason.trim() })
               }}
-              actions={<Button tone={nextStatus === 'FROZEN' ? 'danger' : 'primary'} type="submit" aria-haspopup="dialog" loading={change.isPending} disabled={query.isFetching || query.isError || !reason.trim()}>{query.data.status === 'FROZEN' ? '恢复接单' : '冻结新订单'}</Button>}
+              actions={<>
+              <DraftReset label="接单状态修改" dirty={Boolean(reason)} pending={change.isPending} reset={() => setReason('')} />
+              <Button tone={nextStatus === 'FROZEN' ? 'danger' : 'primary'} type="submit" aria-haspopup="dialog" loading={change.isPending} disabled={query.isFetching || query.isError || !reason.trim()}>{query.data.status === 'FROZEN' ? '恢复接单' : '冻结新订单'}</Button>
+            </>}
             >
               <Field label="原因"><input required value={reason} onChange={(event) => setReason(event.target.value)} maxLength={255} /></Field>
             </StackForm>
@@ -91,9 +104,12 @@ export function MerchantPage() {
       {missing ? (
         <Panel className="settings-form standalone-form">
           <h2>创建商户</h2>
-          <StackForm onSubmit={submitCreate} actions={<Button tone="primary" type="submit" loading={create.isPending}>创建</Button>}>
-            <Field label="商户号"><input value={merchantNo} onChange={(event) => setMerchantNo(event.target.value)} maxLength={64} required /></Field>
-            <Field label="商户名称"><input value={name} onChange={(event) => setName(event.target.value)} maxLength={200} required /></Field>
+          <StackForm onSubmit={submitCreate} actions={<>
+              <DraftReset label="商户创建" dirty={Boolean(merchantNo || name)} pending={create.isPending} reset={resetMerchant} />
+              <Button tone="primary" type="submit" loading={create.isPending}>创建</Button>
+            </>}>
+            <Field label="商户号"><input disabled={create.isPending} value={merchantNo} onChange={(event) => setMerchantNo(event.target.value)} maxLength={64} required /></Field>
+            <Field label="商户名称"><input disabled={create.isPending} value={name} onChange={(event) => setName(event.target.value)} maxLength={200} required /></Field>
           </StackForm>
         </Panel>
       ) : null}
