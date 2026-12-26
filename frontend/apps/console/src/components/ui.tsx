@@ -8,7 +8,7 @@ import { lazy, Suspense, cloneElement, isValidElement, useContext, useEffect, us
 import { createPortal } from 'react-dom'
 import { RotateCcw, Rows3, PanelsTopLeft, Archive, ChevronLeft, ChevronRight, CircleAlert, CircleCheck, Columns3, Copy, Expand, Info, LoaderCircle, RefreshCw, X } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
-import { rememberListScroll, restoreListScroll } from '../shared/ui/listScroll'
+import { useListReturn } from '../shared/ui/useListReturn'
 import { TableQueryContext } from '../shared/ui/tableQuery'
 import { Select } from './Select'
 import { pageSizes } from '../shared/ui/usePageSize'
@@ -131,10 +131,9 @@ export function DataTable({ label, className = '', children, tools = true, onRef
 }) {
   const context = useContext(TableQueryContext)
   const query = onRefresh ? { refresh: onRefresh, refreshing } : context
-  const { pathname, search, state } = useLocation()
+  const { pathname, search } = useLocation()
   const { tenantId, subject } = useAuth()
   const preferenceKey = `trade.console.table:${JSON.stringify([tenantId, subject, label])}`
-  const restore = state?.restoreListScroll === true
   const scrollKey = `${preferenceKey}:${pathname}${search}`
   const [preferences, setPreferences] = useState(() => readTablePreference(preferenceKey))
   const [columnSearch, setColumnSearch] = useState('')
@@ -181,10 +180,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
     scroll.current = left
   }, [scrollKey, expanded, records])
 
-  useLayoutEffect(() => {
-    // 等表格挂载后再恢复文档滚动，避免加载占位高度把目标位置截断。
-    if (restore) restoreListScroll(`${scrollKey}:window`)
-  }, [restore, scrollKey])
+  const rememberLink = useListReturn(scroller, scrollKey)
 
   function save(next: TablePreferences) {
     setPreferences(next)
@@ -194,9 +190,7 @@ export function DataTable({ label, className = '', children, tools = true, onRef
   const content = (
     <>
     <div ref={scroller} className={`table-scroll ${tools ? 'table-scroll-managed' : ''}`} role="region" aria-label={label} tabIndex={0}
-      onClickCapture={(event) => {
-        if (event.target instanceof Element && event.target.closest('a[href]')) rememberListScroll(`${scrollKey}:window`)
-      }}
+      onClickCapture={rememberLink}
       onScroll={(event) => {
         const left = event.currentTarget.scrollLeft
         if (scroll.current === left) return

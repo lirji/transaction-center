@@ -494,3 +494,8 @@
   .record-navigation button { min-height: 42px; padding-inline: 6px; }
 }
 .table-scroll:has(> .record-list) { scroll-margin-block: calc(var(--topbar-height) + 54px) 60px; }
+
+/* 从详情返回时，让原入口避开吸顶导航和列表表头。 */
+.table-scroll-managed a[href] { scroll-margin-block: calc(var(--topbar-height) + 10px) 16px; }
+.table-scroll-managed a[href]:focus { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.record-list > li:focus-within { box-shadow: inset 3px 0 var(--accent); }

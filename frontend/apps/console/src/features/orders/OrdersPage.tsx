@@ -30,8 +30,8 @@ function OrderRows({ rows, recent, onSort, orderBase, onPreview, selected }: {
   const location = useLocation()
   const returnedOrder = location.state?.returnedOrder as string | undefined
   useEffect(() => {
-    if (returnedOrder) document.getElementById(`order-row-${returnedOrder}`)?.scrollIntoView?.({ block: 'nearest' })
-  }, [returnedOrder, rows])
+    if (returnedOrder && !location.state?.restoreListScroll) document.getElementById(`order-row-${returnedOrder}`)?.scrollIntoView?.({ block: 'nearest' })
+  }, [returnedOrder, rows, location.state?.restoreListScroll])
 
   return (
     <DataTable label="订单列表" className="trade-list-table pin-key">
