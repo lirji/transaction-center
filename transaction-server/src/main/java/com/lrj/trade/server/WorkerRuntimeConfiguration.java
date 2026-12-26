@@ -44,7 +44,15 @@ public class WorkerRuntimeConfiguration {
             JobType.REFUND_COMPENSATE,(tenant,owner)->compensation.runBatch(tenant,owner,1).size(),
             JobType.OUTBOX_PUBLISH,(tenant,owner)->outbox.runBatch(tenant,owner,1).size(),
             JobType.RECON_QUERY,(tenant,owner)->queries.runBatch(tenant,owner,1).size()),
-            new WorkerRuntime.Settings(callbackThreads,paymentThreads,orderThreads,refundCallbackThreads,refundRecoveryThreads,compensationThreads,publisher.enabled()?outboxThreads:0,queries.enabled()?queryThreads:0,idleMillis,shutdownMillis));
+            new WorkerRuntime.Settings(Map.of(
+                JobType.PAYMENT_CALLBACK, callbackThreads,
+                JobType.PAYMENT_RECOVER, paymentThreads,
+                JobType.ORDER_RESOLVE, orderThreads,
+                JobType.REFUND_CALLBACK, refundCallbackThreads,
+                JobType.REFUND_RECOVER, refundRecoveryThreads,
+                JobType.REFUND_COMPENSATE, compensationThreads,
+                JobType.OUTBOX_PUBLISH, publisher.enabled() ? outboxThreads : 0,
+                JobType.RECON_QUERY, queries.enabled() ? queryThreads : 0), idleMillis, shutdownMillis));
         for(var type:JobType.values()) {
             FunctionCounter.builder("trade.worker.deferred",runtime,r->r.statistics(type).deferred()).tag("job_type",type.name()).register(meters);
             FunctionCounter.builder("trade.worker.polls",runtime,r->r.statistics(type).polls()).tag("job_type",type.name()).register(meters);

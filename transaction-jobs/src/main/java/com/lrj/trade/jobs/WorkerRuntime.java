@@ -158,7 +158,19 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
     }
 
     /** 固定容量配置，不用无界队列吸收超出数据库或渠道处理能力的流量。 */
-    public record Settings(int callbackThreads,int paymentThreads,int orderThreads,int refundCallbackThreads,int refundRecoveryThreads,int compensationThreads,int outboxThreads,int queryThreads,long idleMillis,long shutdownMillis) {
+    public record Settings(Map<JobType, Integer> capacity, long idleMillis, long shutdownMillis) {
+        /** 兼容原八个位置参数，内部统一按任务类型取容量。 */
+        public Settings(int callbackThreads,int paymentThreads,int orderThreads,int refundCallbackThreads,int refundRecoveryThreads,int compensationThreads,int outboxThreads,int queryThreads,long idleMillis,long shutdownMillis) {
+            this(Map.of(
+                JobType.PAYMENT_CALLBACK, callbackThreads,
+                JobType.PAYMENT_RECOVER, paymentThreads,
+                JobType.ORDER_RESOLVE, orderThreads,
+                JobType.REFUND_CALLBACK, refundCallbackThreads,
+                JobType.REFUND_RECOVER, refundRecoveryThreads,
+                JobType.REFUND_COMPENSATE, compensationThreads,
+                JobType.OUTBOX_PUBLISH, outboxThreads,
+                JobType.RECON_QUERY, queryThreads), idleMillis, shutdownMillis);
+        }
         /** 原七通道配置保持查询默认关闭，新增容量纳入同一总上限。 */
         public Settings(int callbackThreads,int paymentThreads,int orderThreads,int refundCallbackThreads,int refundRecoveryThreads,int compensationThreads,int outboxThreads,long idleMillis,long shutdownMillis) {
             this(callbackThreads,paymentThreads,orderThreads,refundCallbackThreads,refundRecoveryThreads,compensationThreads,outboxThreads,0,idleMillis,shutdownMillis);
@@ -181,19 +193,26 @@ public final class WorkerRuntime implements SmartLifecycle,AutoCloseable {
         }
         /** 防止误配置无界线程、紧循环或无限停机等待。 */
         public Settings {
-            if(callbackThreads<1 || paymentThreads<1 || orderThreads<1 || callbackThreads>8 || paymentThreads>8 || orderThreads>8
-                || refundCallbackThreads<1 || refundCallbackThreads>8
-                || refundRecoveryThreads<1 || refundRecoveryThreads>8
-                || compensationThreads<1 || compensationThreads>8
-                || outboxThreads<0 || outboxThreads>8 || queryThreads<0 || queryThreads>8
-                || callbackThreads+paymentThreads+orderThreads+refundCallbackThreads+refundRecoveryThreads+compensationThreads+outboxThreads+queryThreads>16 || idleMillis<50 || idleMillis>60000
-                || shutdownMillis<100 || shutdownMillis>30000)
+            capacity = Map.copyOf(capacity);
+            if (!capacity.keySet().equals(EnumSet.allOf(JobType.class))) {
+                throw new IllegalArgumentException("必须明确配置每类后台任务容量");
+            }
+            int total = 0;
+            for (var type : JobType.values()) {
+                int count = capacity.get(type);
+                int minimum = switch (type) {
+                    case OUTBOX_PUBLISH, RECON_QUERY -> 0;
+                    default -> 1;
+                };
+                if (count < minimum || count > 8) throw new IllegalArgumentException("后台通道容量无效");
+                total += count;
+            }
+            if (total > 16 || idleMillis < 50 || idleMillis > 60000 || shutdownMillis < 100 || shutdownMillis > 30000)
                 throw new IllegalArgumentException("后台执行容量或时间配置无效");
         }
+
         /** 每个类型只使用自己的容量，不借慢网络占用回调线程。 */
-        public int threads(JobType type) {
-            return switch(type) { case PAYMENT_CALLBACK->callbackThreads; case PAYMENT_RECOVER->paymentThreads; case ORDER_RESOLVE->orderThreads; case REFUND_CALLBACK->refundCallbackThreads; case REFUND_RECOVER->refundRecoveryThreads; case REFUND_COMPENSATE->compensationThreads; case OUTBOX_PUBLISH->outboxThreads; case RECON_QUERY->queryThreads; };
-        }
+        public int threads(JobType type) { return capacity.get(type); }
     }
 
     /** 累计轮询、处理数量和错误为进程内指标，不替代持久账本或消息投递证据。 */

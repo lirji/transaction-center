@@ -16,6 +16,22 @@ import static org.mockito.Mockito.*;
 
 /** 使用可控制处理器检验生命周期和调度隔离，不冒充真实渠道或容量验收。 */
 class WorkerRuntimeTest {
+    @Test void namedCapacityIsCompleteImmutableAndBounded() {
+        var legacy = new WorkerRuntime.Settings(2, 3, 1, 2, 1, 1, 0, 4, 250, 1000);
+        var map = new EnumMap<>(legacy.capacity());
+        assertEquals(3, map.get(JobType.PAYMENT_RECOVER));
+        assertEquals(4, map.get(JobType.RECON_QUERY));
+        var settings = new WorkerRuntime.Settings(map, 250, 1000);
+        map.put(JobType.RECON_QUERY, 8);
+        assertEquals(4, settings.threads(JobType.RECON_QUERY));
+        assertThrows(IllegalArgumentException.class, () -> new WorkerRuntime.Settings(map, 250, 1000));
+        map.put(JobType.RECON_QUERY, 0);
+        map.put(JobType.REFUND_RECOVER, 0);
+        assertThrows(IllegalArgumentException.class, () -> new WorkerRuntime.Settings(map, 250, 1000));
+        map.remove(JobType.REFUND_RECOVER);
+        assertThrows(IllegalArgumentException.class, () -> new WorkerRuntime.Settings(map, 250, 1000));
+    }
+
     @Test void riskRoleAndHeartbeatRequireExplicitWorkerWithPublisher() {
         var context=new ApplicationContextRunner().withUserConfiguration(RiskPlatformPaymentRiskProvider.class)
             .withBean(java.time.Clock.class,java.time.Clock::systemUTC)
