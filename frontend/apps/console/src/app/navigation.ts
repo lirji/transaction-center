@@ -60,3 +60,29 @@ export const navigation: NavigationGroup[] = [
     { label: '任务', path: '/jobs', icon: Timer, scopes: [TRADE_ADMIN], requireAll: [TRADE_ADMIN, TRADE_ADMIN_JOBS_READ] },
   ] },
 ]
+
+// 只对当前账号可见的菜单做本地匹配。输入时不发送单号，也不保存搜索历史。
+const synonyms: Record<string, string> = {
+  '/inventory': '盘点 补货 缺货 仓库 SKU',
+  '/payment-channels': '渠道绑定 冻结 复开 启停复核',
+  '/reconciliation': '差异 查单 复核',
+  '/operation-logs': '审计 追踪 操作记录',
+  '/refunds': '退款审批 售后',
+  '/returns': '验收',
+  '/analytics': '经营报表 趋势 统计',
+  '/receipts': '收款 来款',
+}
+
+export function searchNavigation(groups: NavigationGroup[], input: string) {
+  const items = groups.flatMap(entry => entry.items.map(item => ({ ...item, group: entry.label })))
+  const term = input.trim().toLowerCase()
+  const lookup = /^(订单|支付|实收|退款)(?:号|单号)?[：:\s]+([a-z0-9][a-z0-9_-]{0,63})$/i.exec(input.trim())
+  if (lookup) {
+    const item = items.find(entry => entry.label === lookup[1])
+    return item ? [{ ...item, label: item.label + ' ' + lookup[2], group: '打开详情', path: item.path + '/' + encodeURIComponent(lookup[2]) }] : []
+  }
+  return items.filter(item => {
+    const keywords = [item.label, item.group, synonyms[item.path] ?? ''].join(' ').toLowerCase()
+    return term.split(/\s+/).every(word => keywords.includes(word))
+  }).sort((a, b) => Number(b.label === term) - Number(a.label === term))
+}

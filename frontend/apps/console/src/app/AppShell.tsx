@@ -3,7 +3,7 @@ import { Toaster } from 'sonner'
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Building2, ChevronDown, ChevronRight, Command, Menu, PanelLeftClose, PanelLeftOpen, Search, X } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { navigation } from './navigation'
+import { navigation, searchNavigation } from './navigation'
 import { useAuth } from '../shared/auth/useAuth'
 import { ErrorBoundary } from '../components/ErrorBoundary'
 import { Button, Modal } from '../components/ui'
@@ -42,9 +42,7 @@ export function AppShell() {
   const current = group?.items.find(({ path }) => path === sectionPath)
   const isDetail = Boolean(current && segments.length > 1)
   const listSearch = location.state?.ordersSearch ?? location.state?.listSearch
-  const results = visibleNav
-    .flatMap((entry) => entry.items.map((item) => ({ ...item, group: entry.label })))
-    .filter((item) => `${item.label} ${item.group}`.toLowerCase().includes(query.trim().toLowerCase()))
+  const results = searchNavigation(visibleNav, query)
   const audienceOk = auth.audience.includes('transaction-center') || auth.audience.length === 0
   const restoreOrder = Boolean(location.state?.returnedOrder || location.state?.restoreListScroll)
 
@@ -191,9 +189,10 @@ export function AppShell() {
                   navigate(results[0].path)
                   setSearchOpen(false)
                 }
-              }} placeholder="输入模块或分组名称" />
-            <small role="status">{results.length} 个模块</small>
+              }} placeholder="模块、操作或单号" />
+            <small role="status">{results.length} 项</small>
           </div>
+          <p className="lookup-hint">输入「订单 ORD-1」直达详情，也支持支付、实收和退款。</p>
           <div ref={matches} className="command-results" onKeyDown={(event) => {
             if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
             event.preventDefault()
@@ -208,7 +207,7 @@ export function AppShell() {
                 <Icon size={17} aria-hidden="true" /><span>{label}</span><small>{groupLabel}</small>
               </button>
             ))}
-            {results.length === 0 && <p role="status">没有匹配的模块，请尝试其他名称</p>}
+            {results.length === 0 && <p role="status">未找到匹配项，请核对名称或单号格式</p>}
           </div>
           <footer className="command-help">↑ ↓ 选择 · Enter 打开 · Esc 关闭</footer>
         </Modal>

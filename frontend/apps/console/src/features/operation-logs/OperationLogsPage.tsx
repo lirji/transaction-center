@@ -1,10 +1,11 @@
+import { ReviewDrawer } from '../../components/ReviewDrawer'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, auditProjection } from '../../shared/ui/useNumberedList'
 import { operationAuditEntrySchema } from '../../shared/api/schemas'
 import { appliedFilters } from '../../shared/ui/appliedFilters'
 import { useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Badge, Field, PageHeader, Panel, DataTable } from '../../components/ui'
+import { Badge, Button, CopyValue, Field, PageHeader, Panel, DataTable } from '../../components/ui'
 import { api } from '../../shared/api/client'
 import type { OperationAuditEntry } from '../../shared/api/schemas'
 import { parseTimeWindow } from '../../shared/api/validate'
@@ -65,6 +66,10 @@ const actionLabels: Record<string, string> = {
   'sku.edit': '修改商品规格',
   'quote.create': '创建报价',
   'consent-document.publish': '发布条款',
+  'operations.request': '发起复核申请',
+  'operations.decide': '提交复核决定',
+  'operations.request.failed': '复核申请失败',
+  'operations.decide.failed': '复核决定失败',
   'payment.channel.create': '登记支付渠道',
   'admission.update': '更新准入策略',
   'outbox.replay': '重放 Outbox 事件',
@@ -74,22 +79,28 @@ const actionLabels: Record<string, string> = {
 }
 
 function ResourceReference({ row }: { row: OperationAuditEntry }) {
-  const { search } = useLocation()
+  const { search, state } = useLocation()
   const route = detailRoutes.get(row.resourceType)
   return route && row.resourceId
-    ? <Link state={{ fromAudit: search }} to={`${route}/${encodeURIComponent(row.resourceId)}`} className="mono">{row.resourceId}</Link>
+    ? <Link state={{ fromAudit: search, channelSearch: state?.channelSearch, auditRow: row.id }} to={`${route}/${encodeURIComponent(row.resourceId)}`} className="mono">{row.resourceId}</Link>
     : <span className="mono">{dash(row.resourceId)}</span>
 }
 
 function OperationRows({ rows }: { rows: OperationAuditEntry[] }) {
+  const { state, search } = useLocation()
+  const [preview, setPreview] = useState<string | undefined>(state?.auditPreview)
+  const index = rows.findIndex(row => row.id === preview)
+  const current = rows[index]
+  const route = current && detailRoutes.get(current.resourceType)
   return (
+    <>
     <DataTable label="操作日志列表" className="trade-list-table operation-log-table">
       <thead>
-        <tr><th className="time-cell">时间（北京时间）</th><th>对象类型</th><th>对象编号</th><th>动作</th><th>结果</th><th>操作人摘要</th><th>追踪编号</th></tr>
+        <tr><th className="time-cell">时间（北京时间）</th><th>对象类型</th><th>对象编号</th><th>动作</th><th>结果</th><th>操作人摘要</th><th>追踪编号</th><th>操作</th></tr>
       </thead>
       <tbody>
         {rows.map((row) => (
-          <tr key={row.id}>
+          <tr key={row.id} className={current === row || (!current && state?.auditRow === row.id) ? 'selected-order' : undefined}>
             <td className="time-cell">{formatBeijingTime(row.occurredAt)}</td>
             <td>{resourceLabels[row.resourceType] ?? row.resourceType}</td>
             <td><ResourceReference row={row} /></td>
@@ -100,10 +111,28 @@ function OperationRows({ rows }: { rows: OperationAuditEntry[] }) {
             </td>
             <td className="mono audit-actor">{row.actorId}</td>
             <td className="mono audit-trace">{dash(row.traceId)}</td>
+            <td className="row-action-cell"><Button tone="ghost" aria-haspopup="dialog" onClick={() => setPreview(row.id)}>日志速览</Button></td>
           </tr>
         ))}
       </tbody>
     </DataTable>
+    {current && <ReviewDrawer title={actionLabels[current.action] ?? current.action} description="操作日志速览"
+      index={index} count={rows.length} select={i => setPreview(rows[i].id)} close={() => setPreview(undefined)}
+      footer={<>
+        <Button onClick={() => setPreview(undefined)}>关闭速览</Button>
+        {route && current.resourceId && <Link className="button primary"
+          state={{ fromAudit: search, auditPreview: current.id, auditRow: current.id, channelSearch: state?.channelSearch }}
+          to={route + '/' + encodeURIComponent(current.resourceId)}>查看对象详情</Link>}
+      </>}>
+      <div><dt>结果</dt><dd><Badge tone={statusTone(current.result)}>{current.result === 'RECORDED' ? '已记录' : refundAuditResults[current.result] ?? current.result}</Badge></dd></div>
+      {current.errorCode && <div><dt>错误码</dt><dd>{current.errorCode}</dd></div>}
+      <div><dt>时间（北京时间）</dt><dd>{formatBeijingTime(current.occurredAt)}</dd></div>
+      <div><dt>对象类型</dt><dd>{resourceLabels[current.resourceType] ?? current.resourceType}</dd></div>
+      <div><dt>对象编号</dt><dd>{current.resourceId ? <CopyValue value={current.resourceId} name="对象编号" /> : '—'}</dd></div>
+      <div><dt>操作人摘要</dt><dd className="mono">{current.actorId}</dd></div>
+      <div><dt>追踪编号</dt><dd>{current.traceId ? <CopyValue value={current.traceId} name="追踪编号" /> : '—'}</dd></div>
+    </ReviewDrawer>}
+    </>
   )
 }
 
@@ -162,6 +191,7 @@ function OperationFilters({ params, apply, remove }: { params: URLSearchParams; 
 }
 
 export function OperationLogsPage() {
+  const { state } = useLocation()
   const { params, after, page, setPage, apply, remove, setAfter, pageSize, setPageSize } = useAdminListSearch()
   const filters = {
     resourceType: params.get('resourceType') || undefined,
@@ -177,7 +207,9 @@ export function OperationLogsPage() {
 
   return (
     <div className="workspace queue-workspace">
-      <PageHeader title="操作日志" description="查看当前租户已记录的交易业务操作。" />
+      <PageHeader title="操作日志" actions={typeof state?.channelSearch === 'string' &&
+        <Link className="button secondary" to={{ pathname: '/payment-channels', search: state.channelSearch }}
+          state={{ restoreListScroll: true }}>返回支付渠道</Link>} description="查看当前租户已记录的交易业务操作。" />
       <div className="section-gap">
         <Panel className="table-panel queue-results">
           <div className="queue-heading"><h2 className="table-title">操作日志记录</h2><p>按业务对象与时间范围追溯操作。</p></div>

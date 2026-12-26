@@ -7,7 +7,7 @@ export function AuditReturn() {
   const { state } = useLocation()
   if (typeof state?.fromAudit !== 'string') return null
   return <Link className="button secondary" to={{ pathname: '/operation-logs', search: state.fromAudit }}
-    state={{ restoreListScroll: true }}><ArrowLeft size={15} aria-hidden="true" />返回操作日志</Link>
+    state={{ restoreListScroll: true, auditRow: state.auditRow, auditPreview: state.auditPreview, channelSearch: state.channelSearch }}><ArrowLeft size={15} aria-hidden="true" />返回操作日志</Link>
 }
 
 export function RecordHeader({ title, description, listPath, listLabel, actions, reference }: {

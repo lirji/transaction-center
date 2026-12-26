@@ -1,9 +1,10 @@
+import { Link, useLocation } from 'react-router-dom'
+import { useAdminListSearch } from '../../shared/ui/useAdminListSearch'
 import { OperationsReview } from '../OperationsReview'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { channelViewSchema } from '../../shared/api/schemas'
-import { useLocalListPage, useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
-import { usePageSize } from '../../shared/ui/usePageSize'
+import { useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Field, PageHeader, Panel, StackForm, DataTable } from '../../components/ui'
@@ -12,8 +13,9 @@ import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
 import { parseChannelCode, parseCurrencyCode, parseHttpsUrl } from '../../shared/api/validate'
 
 export function PaymentChannelsPage() {
-  const [after, setAfter, page, setPage] = useLocalListPage<number>(0)
-  const [pageSize, setPageSize] = usePageSize('payment-channels', 20, () => setAfter(0))
+  const { search } = useLocation()
+  const { after: cursor, setAfter, page, setPage, pageSize, setPageSize } = useAdminListSearch('payment-channels')
+  const after = /^\d+$/.test(cursor) && Number.isSafeInteger(Number(cursor)) ? Number(cursor) : 0
   const [channelCode, setChannelCode] = useState('')
   const [channelMerchantNo, setChannelMerchantNo] = useState('')
   const [currency, setCurrency] = useState('CNY')
@@ -63,8 +65,13 @@ export function PaymentChannelsPage() {
           <QueryGate query={query} emptyTitle="没有渠道" emptyDetail="尚未登记支付渠道。">
             {(rows) => (
               <>
+                <div className="channel-counts">
+                  <span>本页 {rows.length} 条</span>
+                  <Badge tone="good">已启用 {rows.filter(row => row.status === 'ACTIVE').length}</Badge>
+                  <Badge tone="neutral">已冻结 {rows.filter(row => row.status === 'FROZEN').length}</Badge>
+                </div>
                 <DataTable label="支付渠道列表" className="trade-list-table pin-key">
-                  <thead><tr><th>渠道编码</th><th>渠道 ID</th><th>逻辑商户号</th><th>渠道商户号</th><th>币种</th><th>回跳配置编号</th><th>绑定状态</th></tr></thead>
+                  <thead><tr><th>渠道编码</th><th>渠道 ID</th><th>逻辑商户号</th><th>渠道商户号</th><th>币种</th><th>回跳配置编号</th><th>绑定状态</th><th>版本</th><th>操作</th></tr></thead>
                   <tbody>
                     {rows.map((row) => (
                       <tr key={row.channelId}>
@@ -74,7 +81,14 @@ export function PaymentChannelsPage() {
                         <td className="mono">{row.channelMerchantNo}</td>
                         <td>{row.currency}</td>
                         <td className="mono">{row.returnUrlId}</td>
-                        <td><Badge tone={row.status === 'ACTIVE' ? 'good' : 'danger'}>{row.status === 'ACTIVE' ? '已启用' : '已冻结'}</Badge> v{row.version}<OperationsReview kind="CHANNEL" target={row.channelId} version={row.version} status={row.status} /></td>
+                        <td><Badge tone={row.status === 'ACTIVE' ? 'good' : 'danger'}>{row.status === 'ACTIVE' ? '已启用' : '已冻结'}</Badge></td>
+                        <td>{row.version}</td>
+                        <td className="channel-actions">
+                          <OperationsReview kind="CHANNEL" target={row.channelId} version={row.version} status={row.status}
+                            label={row.channelCode + ' · ' + row.channelMerchantNo + ' · ' + row.currency} />
+                          <Link className="button ghost" state={{ channelSearch: search }}
+                            to={'/operation-logs?' + new URLSearchParams({ resourceType: 'PAYMENT_CHANNEL', resourceRef: row.channelId })}>查日志</Link>
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -82,7 +96,7 @@ export function PaymentChannelsPage() {
               </>
             )}
           </QueryGate>
-          <NumberedCursorPager numbered={query.numbered} onNumber={setPage} scope={['payment-channels']} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
+          <NumberedCursorPager numbered={query.numbered} onNumber={setPage} scope={['payment-channels']} after={after} onPage={value => setAfter(String(value))} pageSize={pageSize} onPageSize={setPageSize}
             rows={query.isSuccess ? query.data : undefined} getCursor={(row) => row.channelId} />
         </Panel>
         <Panel id="channel-form" tabIndex={-1} className="settings-form">

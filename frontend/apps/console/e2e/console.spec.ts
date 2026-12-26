@@ -89,6 +89,87 @@ test.describe('transaction console', () => {
     })
   })
 
+  test('全局搜索支持操作别名和明确单号，不请求输入中的编号', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    const lookups: string[] = []
+    page.on('request', req => { if (req.url().includes('/admin/orders/ORD-DIRECT')) lookups.push(req.url()) })
+    await page.goto('/members')
+    await expect(page.getByText('林若')).toBeVisible()
+    await page.keyboard.press('Control+k')
+    const dialog = page.getByRole('dialog')
+    const input = dialog.getByRole('textbox')
+    await input.fill('盘点')
+    await expect(dialog.getByRole('button', { name: /仓库与库存/ })).toBeVisible()
+    await input.fill('订单 ../admin')
+    await expect(dialog.getByText(/未找到匹配项/)).toBeVisible()
+    await input.fill('订单 ORD-DIRECT')
+    await expect(dialog.getByRole('button', { name: /打开详情/ })).toBeVisible()
+    expect(lookups).toEqual([])
+    await dialog.screenshot({ path: test.info().outputPath('search.png') })
+    await input.press('Enter')
+    await expect(page).toHaveURL(/orders\/ORD-DIRECT$/)
+    await expect.poll(() => lookups.length).toBeGreaterThan(0)
+  })
+
+  test('渠道按对象查日志，修改条件后可回原页', async ({ page }) => {
+    await page.route('**/admin/payment-channels?**', route => route.fulfill({ json: [{
+      channelId: '8', merchantNo: 'M-1', channelCode: 'TEST_A', channelMerchantNo: 'shop-18',
+      currency: 'CNY', returnUrlId: 'return', status: 'ACTIVE', version: 3,
+    }] }))
+    await page.route('**/admin/operation-audits**', route => route.fulfill({ json: { items: [], nextCursor: null } }))
+    await page.goto('/payment-channels?size=10')
+    await expect(page.getByRole('link', { name: '查日志' })).toBeVisible()
+    await page.locator('#channel-list').screenshot({ path: test.info().outputPath('channels.png') })
+    await page.getByRole('link', { name: '查日志' }).click()
+    await expect(page.getByLabel('对象编号', { exact: true })).toHaveValue('8')
+    expect(new URL(page.url()).searchParams.get('resourceType')).toBe('PAYMENT_CHANNEL')
+    await page.getByRole('button', { name: '清空筛选' }).click()
+    await page.getByRole('link', { name: '返回支付渠道' }).click()
+    await expect(page).toHaveURL(/payment-channels\?size=10$/)
+  })
+
+  test('复核前重读申请，替换申请与版本冲突均阻止继续确认', async ({ page }) => {
+    const ids = ['461081f3-7472-493a-97ec-0436a2ae33dc', '461081f3-7472-493a-97ec-0436a2ae33dd']
+    let replaced = false
+    let writes = 0
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/admin/payment-channels?**', route => route.fulfill({ json: [{
+      channelId: '8', merchantNo: 'M-1', channelCode: 'TEST_A', channelMerchantNo: 'shop-18',
+      currency: 'CNY', returnUrlId: 'return', status: writes ? 'FROZEN' : 'ACTIVE', version: writes ? 4 : 3,
+    }] }))
+    await page.route('**/admin/operations-reviews/CHANNEL/8**', route => {
+      const request = route.request()
+      if (request.method() === 'POST') {
+        writes++
+        expect(request.postDataJSON()).toEqual({ reviewNo: ids[1], action: 'APPROVED', expectedVersion: 3 })
+        expect(request.headers()['if-match']).toBe('"3"')
+        return route.fulfill({ status: 412, json: { code: 'VERSION_CONFLICT', message: '版本变更', retryable: false } })
+      }
+      const i = replaced ? 1 : 0
+      return route.fulfill({ json: { canRequest: false, canReview: true, reviewNo: ids[i],
+        ticket: 'OPS-' + (i + 1), action: 'FREEZE', status: 'PENDING' } })
+    })
+    await page.goto('/payment-channels')
+    await page.getByRole('button', { name: '启停复核' }).click()
+    const dialog = page.getByRole('dialog')
+    await expect(dialog.getByText('OPS-1')).toBeVisible()
+    replaced = true
+    await dialog.getByRole('button', { name: '通过申请' }).click()
+    await expect(dialog.getByText(/申请已变化/)).toBeVisible()
+    await expect(dialog.getByRole('button', { name: '确认通过' })).toHaveCount(0)
+    await dialog.getByRole('button', { name: '驳回申请' }).click()
+    await dialog.getByRole('button', { name: '取消决定' }).click()
+    expect(writes).toBe(0)
+    await dialog.getByRole('button', { name: '通过申请' }).click()
+    const confirm = dialog.getByRole('button', { name: '确认通过' })
+    await expect(confirm).toBeVisible()
+    await dialog.screenshot({ path: test.info().outputPath('review.png') })
+    await confirm.click()
+    await expect(dialog.getByText(/对象状态或版本已变化/)).toBeVisible()
+    await expect(confirm).toHaveCount(0)
+    expect(writes).toBe(1)
+  })
+
   test('会员详情按当前会员查订单和支付', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 840 })
     await page.route('**/admin/members?**', route => route.fulfill({ json: ['11', '12'].map(memberId => ({
@@ -653,6 +734,14 @@ test.describe('transaction console', () => {
       await page.route('**/admin/orders/ORD-AUDIT', route => route.fulfill({
         json: { ...order, orderNo: 'ORD-AUDIT', observedAt: order.updatedAt, items: [], fulfillment: null },
       }))
+      await page.getByRole('button', { name: '日志速览' }).click()
+      const logDialog = page.getByRole('dialog')
+      await expect(logDialog.getByRole('button', { name: '复制追踪编号' })).toBeVisible()
+      await logDialog.screenshot({ path: test.info().outputPath('audit-' + width + '.png') })
+      await logDialog.getByRole('link', { name: '查看对象详情' }).click()
+      await page.getByRole('link', { name: '返回操作日志' }).click()
+      await expect(logDialog).toContainText('ORD-AUDIT')
+      await logDialog.getByRole('button', { name: '关闭速览' }).click()
       await page.getByRole('link', { name: 'ORD-AUDIT' }).click()
       await page.getByRole('link', { name: '返回操作日志' }).click()
       await expect(page).toHaveURL(filteredUrl)
