@@ -12,7 +12,7 @@ export function ReceiptDetailPage() {
   const { receiptNo = '' } = useParams()
   const detail = useQuery({
     queryKey: ['admin-receipt', receiptNo],
-    queryFn: () => api.paymentReceipt(receiptNo),
+    queryFn: ({ signal }) => api.paymentReceipt(receiptNo, signal),
     retry: false,
     enabled: Boolean(receiptNo),
   })

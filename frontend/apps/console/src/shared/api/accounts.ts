@@ -4,8 +4,8 @@ import { resourceSchema, parseWith, parseArray } from './primitives'
 import { memberSchema, consentDocumentSchema, merchantSchema, customerEligibilityResultSchema } from './accountSchemas'
 
 export const accountsApi = {
-  members: (query: { after?: string; limit?: number; memberId?: string; status?: string; registeredFrom?: string; registeredTo?: string } = {}) =>
-    request(`${admin}/members${pageQuery(query)}`, undefined, (value) => parseArray(memberSchema, value)),
+  members: (query: { after?: string; limit?: number; memberId?: string; status?: string; registeredFrom?: string; registeredTo?: string } = {}, signal?: AbortSignal) =>
+    request(`${admin}/members${pageQuery(query)}`, { signal }, (value) => parseArray(memberSchema, value)),
   changeMemberStatus: (id: string, body: { expectedVersion: number; targetStatus: 'ACTIVE' | 'FROZEN'; reason: string }) =>
     request(`${admin}/members/${encodeURIComponent(id)}:change-status`, {
       method: 'POST',

@@ -1,3 +1,4 @@
+import { orderRecordListKey } from '../../shared/api/keys'
 import { SavedFilters } from '../../components/SavedFilters'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, pageProjection } from '../../shared/ui/useNumberedList'
@@ -49,8 +50,8 @@ export function ReceiptsPage() {
     Boolean(filters.confirmedFrom) !== Boolean(filters.confirmedTo)
 
   const query = useNumberedList({
-    queryKey: ['admin-receipts', after, pageSize, filters],
-    queryFn: () => api.paymentReceipts({ after, limit: pageSize, ...filters }),
+    queryKey: orderRecordListKey('admin-receipts', after, pageSize, filters),
+    queryFn: ({ signal }) => api.paymentReceipts({ after, limit: pageSize, ...filters }, signal),
     retry: false,
     enabled: !urlConflict && !incompleteWindow,
   }, { path: 'numbered-pages/payment-receipts', schema: adminReceiptViewSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageProjection)

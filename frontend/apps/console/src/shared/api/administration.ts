@@ -18,8 +18,8 @@ export const administrationApi = {
       { signal }, (value) => parseWith(operationAuditPageSchema, value))
   },
 
-  jobs: (query: Record<string, QueryScalar> = {}) =>
-    request(`${admin}/jobs${pageQuery(query)}`, undefined, (value) => parsePage(adminJobViewSchema, value)),
+  jobs: (query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
+    request(`${admin}/jobs${pageQuery(query)}`, { signal }, (value) => parsePage(adminJobViewSchema, value)),
   job: (jobId: string, signal?: AbortSignal) =>
     request(`${admin}/jobs/${encodeURIComponent(jobId)}`, { signal }, (value) => parseWith(adminJobDetailSchema, value)),
 

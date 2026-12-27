@@ -80,7 +80,7 @@ export function JobsPage() {
   const incompleteWindow = Boolean(filters.createdFrom) !== Boolean(filters.createdTo)
   const query = useNumberedList({
     queryKey: ['admin-jobs', after, pageSize, filters],
-    queryFn: () => api.jobs({ after, limit: pageSize, ...filters }),
+    queryFn: ({ signal }) => api.jobs({ after, limit: pageSize, ...filters }, signal),
     retry: false,
     enabled: !incompleteWindow,
   }, { path: 'numbered-pages/jobs', schema: adminJobViewSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageProjection)

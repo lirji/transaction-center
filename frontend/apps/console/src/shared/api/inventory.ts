@@ -20,8 +20,8 @@ export const inventoryApi = {
       method: 'PATCH', headers: commandHeaders(`inventory:reorder:${warehouse}:${sku}`, body, body.revision),
       body: JSON.stringify(body),
     }, (value) => parseWith(updateVersionSchema, value)),
-  inventories: (query: { after?: string; limit?: number; warehouseId?: string; skuId?: string; maxAvailable?: string } = {}) =>
-    request(`${admin}/inventories${pageQuery(query)}`, undefined, (value) => parseArray(balanceSchema, value)),
+  inventories: (query: { after?: string; limit?: number; warehouseId?: string; skuId?: string; maxAvailable?: string } = {}, signal?: AbortSignal) =>
+    request(`${admin}/inventories${pageQuery(query)}`, { signal }, (value) => parseArray(balanceSchema, value)),
   inventoryLedgers: (warehouseId: number, skuId: number, after = '0', limit = 20, signal?: AbortSignal) =>
     request(`${admin}/inventory-ledgers${cursorQuery(after, limit)}&warehouseId=${warehouseId}&skuId=${skuId}`, { signal }, (value) => parseArray(ledgerEntrySchema, value)),
   adjustInventory: async (

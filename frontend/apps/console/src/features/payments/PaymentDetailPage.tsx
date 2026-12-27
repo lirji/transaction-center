@@ -38,7 +38,7 @@ export function PaymentDetailPage() {
   })
   const attempts = useNumberedList({
     queryKey: ['admin-attempts', paymentNo, after, pageSize, status],
-    queryFn: () => api.paymentAttempts(paymentNo, { after, limit: pageSize, status: status || undefined }),
+    queryFn: ({ signal }) => api.paymentAttempts(paymentNo, { after, limit: pageSize, status: status || undefined }, signal),
     retry: false,
     enabled: detail.isSuccess,
   }, { path: `numbered-pages/payment-attempts/${encodeURIComponent(paymentNo)}`, schema: adminAttemptViewSchema, after: after, page: page, pageSize: pageSize, filters: { status: status || undefined } }, pageProjection)

@@ -1,4 +1,4 @@
-import { refundListKey } from '../../shared/api/keys'
+import { orderRecordListKey, refundListKey, type OrderRecordResource } from '../../shared/api/keys'
 import { NumberedPagePager, NumberedCursorPager } from '../../components/NumberedPager'
 import { useLocalListPage, useNumberedList, pageProjection, pageItems } from '../../shared/ui/useNumberedList'
 import type { ZodType } from 'zod'
@@ -40,7 +40,7 @@ export default function OrderRelatedRecords({ active, orderNo }: { active: Relat
 // 只挂载当前分区，关闭时由查询层取消不再需要的读取。
 function OrderRecords<T>({ orderNo, resource, numberedPath, schema, title, emptyTitle, read, children }: {
   orderNo: string
-  resource: string
+  resource: OrderRecordResource
   numberedPath: string
   schema: ZodType<T>
   title: string
@@ -53,7 +53,7 @@ function OrderRecords<T>({ orderNo, resource, numberedPath, schema, title, empty
   const [after, setAfter, page, setPage] = useLocalListPage<string>('0')
   const [pageSize, setPageSize] = usePageSize('order-detail-records', 20, () => setAfter('0'))
   const query = useNumberedList({
-    queryKey: [resource, orderNo, after, pageSize],
+    queryKey: orderRecordListKey(resource, after, pageSize, { orderNo }),
     queryFn: ({ signal }) => read({ orderNo, after, limit: pageSize }, signal),
     retry: false,
   }, { path: numberedPath, schema: schema, after: after, page: page, pageSize: pageSize, filters: { orderNo } }, pageProjection)
