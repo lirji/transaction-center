@@ -267,7 +267,7 @@ class FoundationTest {
         return new com.lrj.trade.order.OrderService(application.getBean(com.lrj.trade.order.mapper.OrderMapper.class),application.getBean(Commands.class),quotes,
             application.getBean(com.lrj.trade.member.MemberTradingPort.class),application.getBean(com.lrj.trade.order.mapper.OrderAttributionMapper.class),application.getBean(com.lrj.trade.order.OrderAttributionReplayReader.class),
             beans.getBeanProvider(com.lrj.trade.order.OrderAttributionVerifierPort.class),inventory,merchants,protector,auditWriter,outbox,clock,
-            application.getBean(AdmissionService.class),tradeFacts,jobLeases,transactions,900);
+            application.getBean(AdmissionService.class),tradeFacts,jobLeases,900);
     }
 
     @Test void financialObservationSnapshotsMatchAuthoritativeStatesAndUseCoveringIndexes() {
@@ -1914,7 +1914,7 @@ class FoundationTest {
         return new com.lrj.trade.order.OrderService(application.getBean(com.lrj.trade.order.mapper.OrderMapper.class),application.getBean(Commands.class),quotes,
             application.getBean(com.lrj.trade.member.MemberTradingPort.class),application.getBean(com.lrj.trade.order.mapper.OrderAttributionMapper.class),application.getBean(com.lrj.trade.order.OrderAttributionReplayReader.class),
             application.getBeanProvider(com.lrj.trade.order.OrderAttributionVerifierPort.class),inventory,merchants,application.getBean(com.lrj.trade.order.AddressProtector.class),
-            auditWriter,outbox,clock,application.getBean(AdmissionService.class),tradeFacts,jobLeases,transactions,900);
+            auditWriter,outbox,clock,application.getBean(AdmissionService.class),tradeFacts,jobLeases,900);
     }
 
     @Test void paidV1UsesConfirmationTimeAfterWaitingForMemberFactLock() throws Exception {
@@ -6161,7 +6161,7 @@ class FoundationTest {
             application.getBean(com.lrj.trade.order.OrderAttributionReplayReader.class),
             application.getBeanProvider(com.lrj.trade.order.OrderAttributionVerifierPort.class), stock, merchants,
             application.getBean(com.lrj.trade.order.AddressProtector.class), auditWriter, outbox, clock,
-            application.getBean(AdmissionService.class), tradeFacts, jobLeases, transactions, 900);
+            application.getBean(AdmissionService.class), tradeFacts, jobLeases, 900);
     }
 
     private long rowLockWaitMs() {

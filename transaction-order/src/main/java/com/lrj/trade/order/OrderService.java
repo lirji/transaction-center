@@ -15,10 +15,6 @@ import java.util.*;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.transaction.PlatformTransactionManager;
-import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.core.type.TypeReference;
@@ -49,21 +45,16 @@ public class OrderService implements OrderPaymentPort {
     private final AuditWriter audit;
     private final Outbox outbox;
     private final Clock clock;
-    private final TransactionTemplate orderRead;
     private final long ttl;
     /** 注入领域端口而不是他域Mapper，所有外部渠道网络调用留在后续支付模块。 */
     public OrderService(OrderMapper mapper,Commands commands,QuotePort quotes,MemberTradingPort members,
         com.lrj.trade.order.mapper.OrderAttributionMapper attributions,OrderAttributionReplayReader attributionReader,
         org.springframework.beans.factory.ObjectProvider<OrderAttributionVerifierPort> attributionVerifier,
         InventoryTradingPort inventory,MerchantService merchants,AddressProtector addresses,AuditWriter audit,
-        Outbox outbox,Clock clock,AdmissionService admission,MemberTradeFactPort tradeFacts,JobSchedulerPort jobs,
-        PlatformTransactionManager transactions,@Value("${trade.order.ttl-seconds:900}") long ttl) {
+        Outbox outbox,Clock clock,AdmissionService admission,MemberTradeFactPort tradeFacts,JobSchedulerPort jobs,@Value("${trade.order.ttl-seconds:900}") long ttl) {
         if(ttl<1 || ttl>1800) throw new IllegalArgumentException("订单有效期配置无效");
         this.mapper=mapper; this.attributions=attributions; this.attributionReader=attributionReader; this.attributionVerifier=attributionVerifier; this.commands=commands; this.quotes=quotes; this.members=members; this.inventory=inventory;
         this.merchants=merchants; this.addresses=addresses; this.audit=audit; this.outbox=outbox; this.clock=clock; this.ttl=ttl;
-        this.orderRead = new TransactionTemplate(transactions);
-        // 独立回读只利用 Spring 同步作用域复用连接，保留原自动提交语义，避免额外的事务控制往返。
-        this.orderRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_SUPPORTS);
         this.tradeFacts=tradeFacts;
         this.jobs=jobs; this.admission=admission;
     }
@@ -87,10 +78,10 @@ public class OrderService implements OrderPaymentPort {
         if(referralToken!=null) {
             previous=commands.completed(actor,"order.create",key,hash);
             if(previous!=null) return read(actor,previous);
-            if(TransactionSynchronizationManager.isActualTransactionActive())
+            if(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive())
                 throw new TradeException("ORDER_ATTRIBUTION_TRANSACTION","归因验签不能在业务事务内执行");
         }
-        boolean outerTransaction=TransactionSynchronizationManager.isActualTransactionActive();
+        boolean outerTransaction=org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive();
         VerifiedOrderAttribution attribution=null;
         if(referralToken!=null) {
             var verifier=attributionVerifier.getIfAvailable();
@@ -204,23 +195,7 @@ public class OrderService implements OrderPaymentPort {
         return row.orderNo();
     }
     /** 冻结会员仍可查询历史订单，地址明文不通过普通查询返回。 */
-    public OrderView read(Actor actor, String number) {
-        // 外层组合事务沿用原连接与异常边界。独立回读把会员、主单、明细三次查询放在同一连接上。
-        var snapshot = TransactionSynchronizationManager.isActualTransactionActive()
-            ? loadOrder(actor, number)
-            : orderRead.execute(status -> loadOrder(actor, number));
-        // 独立回读在释放连接之后再解析规格。
-        return view(snapshot.header(), snapshot.items());
-    }
-
-    private OrderSnapshot loadOrder(Actor actor, String number) {
-        var header = own(actor, members.memberId(actor), number, false);
-        return new OrderSnapshot(header, mapper.items(actor.tenantId(), Long.parseLong(header.orderId())));
-    }
-
-    /** 先完成会员归属校验，再按同一租户和内部订单编号取明细。 */
-    private record OrderSnapshot(OrderHeader header, List<OrderItemRow> items) {}
-
+    public OrderView read(Actor actor,String number) { return view(actor.tenantId(),own(actor,members.memberId(actor),number,false)); }
     /** 本人订单列表只查主表，避免有界列表内部产生逐订单明细查询。 */
     public List<OrderHeader> list(Actor actor,long after,int limit) {
         if(after<0 || limit<1 || limit>100) throw new TradeException("INVALID_ARGUMENT","分页参数无效");
@@ -344,8 +319,8 @@ public class OrderService implements OrderPaymentPort {
         return (lock?mapper.lockOwn(actor.tenantId(),member,number):mapper.findOwn(actor.tenantId(),member,number))
             .stream().findFirst().orElseThrow(()->new TradeException("NOT_FOUND","订单不存在"));
     }
-    private OrderView view(OrderHeader row, List<OrderItemRow> items) {
-        List<OrderLine> lines=items.stream().map(item->new OrderLine(
+    private OrderView view(long tenant,OrderHeader row) {
+        List<OrderLine> lines=mapper.items(tenant,Long.parseLong(row.orderId())).stream().map(item->new OrderLine(
             item.itemId(),item.skuId(),item.skuRevision(),item.title(),
             Map.copyOf(JSON.readValue(item.specification(),new TypeReference<Map<String,String>>() {})),
             item.stockType(),item.quantity(),item.unitPrice(),item.payableAmount())).toList();
