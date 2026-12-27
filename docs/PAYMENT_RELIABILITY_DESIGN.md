@@ -37,7 +37,7 @@
 
 ### E21、E22 隔离演练
 
-完整验收运行 `bash scripts/verify-tracing.sh --recovery`。需要 Java 21、Maven、Python 3、OpenSSL、curl 和支持容器暂停的 Docker Compose。单独运行 `mvn -B -Dtest=PaymentRecoveryIT -Dsurefire.failIfNoSpecifiedTests=false test` 仅验证资金恢复和发布重试，不生成完整验收证据。测试只使用本次 Testcontainers 启动的两个 MySQL 8.4.11 节点和单节点 Kafka 3.9.1，不能传入外部数据库或 Broker 地址。业务种子和模拟已验真资金事实通过领域服务写入。
+完整验收运行 `bash scripts/verify-tracing.sh --recovery`。需要 Java 21、Maven、Python 3、OpenSSL、curl 和支持容器暂停的 Docker Compose。Docker 默认地址池耗尽时，用 `TRADE_DRILL_SUBNET` 和 `TRADE_DRILL_DB_SUBNET` 分别为监控栈和双库指定两个互不重叠的空闲子网。单独运行 `mvn -B -Dtest=PaymentRecoveryIT -Dsurefire.failIfNoSpecifiedTests=false test` 仅验证资金恢复和发布重试，不生成完整验收证据。测试只使用本次 Testcontainers 启动的两个 MySQL 8.4.11 节点和单节点 Kafka 3.9.1，不能传入外部数据库或 Broker 地址。业务种子和模拟已验真资金事实通过领域服务写入。
 
 1. 在复制开始后由主库执行迁移。收款提交前主动回滚，退款提交后模拟丢失响应。冻结旧主并实测写入遭拒，读取最终 binlog 文件和位置。副本在 30 秒内未追平时中止，禁止带缺口提升。
 2. 停止复制，提升副本，替换测试连接池并核实服务端编号。按原号核实退款，再接收刚才回滚的收款并重放。核对有序账本、事件 ID、退款笔数及占用。切换时间从开始隔离旧主算至首次新的收款成功，包含核对开销。旧主保持拒写直至销毁。

@@ -1,5 +1,6 @@
 package com.lrj.trade.server.recovery;
 
+import com.github.dockerjava.api.model.Network.Ipam;
 import com.lrj.trade.catalog.QuoteService;
 import com.lrj.trade.catalog.model.QuoteSelection;
 import com.lrj.trade.core.*;
@@ -41,7 +42,14 @@ import static org.junit.jupiter.api.Assertions.*;
 @SpringBootTest(classes={TradeApplication.class,PaymentRecoveryIT.Config.class},
         webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT)
 class PaymentRecoveryIT {
-    private static final Network NETWORK=Network.newNetwork();
+    // 默认由 Docker 分配，地址池耗尽时仅为本轮双库创建独立子网。
+    private static Network databaseNetwork() {
+        String subnet=System.getenv("TRADE_DRILL_DB_SUBNET");
+        if(subnet==null || subnet.isBlank()) return Network.newNetwork();
+        return Network.builder().createNetworkCmdModifier(cmd->cmd.withIpam(
+                new Ipam().withConfig(new Ipam.Config().withSubnet(subnet)))).build();
+    }
+    private static final Network NETWORK=databaseNetwork();
     @Container static final MySQLContainer SOURCE=RecoveryDatabase.node(NETWORK,11);
     @Container static final MySQLContainer REPLICA=RecoveryDatabase.node(NETWORK,12);
     @Container static final KafkaContainer KAFKA=new KafkaContainer("apache/kafka:3.9.1");
