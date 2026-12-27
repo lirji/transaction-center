@@ -1,5 +1,6 @@
 package com.lrj.trade.server.wechat;
 
+import com.lrj.trade.core.TraceContext;
 import static com.lrj.trade.server.wechat.WechatFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 import com.lrj.trade.payment.*;
@@ -100,7 +101,7 @@ class WechatSimulatorTest {
     }
 
     @Test void noCloseEvidenceUntilOriginalOrderQueryConfirmsClosed() throws Exception {
-        try(var s=f.server()) {
+        try(var s=f.server();var scope=TraceContext.open(null)) {
             var unknown=PaymentChannelAdapter.State.UNKNOWN;
             assertEquals(unknown,s.adapter.execute(plan.withFence("CREATE",0),TIMEOUT).state());
             assertEquals(unknown,s.adapter.execute(plan.withFence("CLOSE",0),TIMEOUT).state());
@@ -118,6 +119,13 @@ class WechatSimulatorTest {
             assertEquals(unknown,s.adapter.execute(query,TIMEOUT).state());
             assertFalse(s.adapter.supportsSafeCloseReplay());
             assertFalse(s.adapter.supportsSafeCreateReplay());
+            assertEquals(s.paths.size(),s.traces.size());
+            assertEquals(s.traces.size(),s.traces.stream().distinct().count());
+            for(var value:s.traces) {
+                var child=TraceContext.parse(value);
+                assertEquals(TraceContext.current().traceId(),child.traceId());
+                assertNotEquals(TraceContext.current().spanId(),child.spanId());
+            }
         }
     }
 

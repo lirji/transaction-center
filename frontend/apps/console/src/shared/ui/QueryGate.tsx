@@ -7,7 +7,7 @@ import { ApiProblem } from '../api/session'
 import { isUncertainWrite, describeProblem, isVersionConflict } from '../api/transport'
 
 type QueryView<T> = Pick<UseQueryResult<T>, 'data' | 'isLoading' | 'isError' | 'error' | 'isFetching'>
-  & { refetch: () => Promise<unknown> }
+  & { isFetchedAfterMount?: boolean; refetch: () => Promise<unknown> }
 
 export function QueryError({ query }: { query: QueryView<unknown> }) {
   const problem = describeProblem(query.error)
@@ -47,14 +47,16 @@ function EmptyActions({ query, reset }: { query: QueryView<unknown>; reset?: () 
   </div>
 }
 
-export function QueryGate<T>({ query, emptyTitle, emptyDetail, onResetFilters, children }: {
+export function QueryGate<T>({ query, waitForFresh, emptyTitle, emptyDetail, onResetFilters, children }: {
   query: QueryView<T>
+  waitForFresh?: boolean
   emptyTitle: string
   emptyDetail: string
   onResetFilters?: () => void
   children: (data: T) => ReactNode
 }) {
-  if (query.isLoading) return <QuerySkeleton />
+  // 返回定位要等首次读取完成，防止焦点先落在缓存中已移出的记录上。
+  if (query.isLoading || (waitForFresh && query.isFetching && !query.isFetchedAfterMount)) return <QuerySkeleton />
   if (query.isError) return <QueryError query={query} />
   const data = query.data
   if (data === undefined || (Array.isArray(data) && data.length === 0)) {

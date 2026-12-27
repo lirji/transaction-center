@@ -121,11 +121,11 @@
   <!-- 可靠不可再成功结果才允许结束已派发申请并释放额度。 -->
   <update id="markFailed">UPDATE tc_refund SET status='FAILED',updated_at=#{now},version=version+1 WHERE tenant_id=#{tenant} AND refund_no=#{number} AND version=#{version} AND status='SUBMITTED'</update>
   <insert id="enqueueWorkflow">
-    INSERT INTO tc_refund_workflow(tenant_id,refund_no,event_id,payload,payload_hash,status,available_at,updated_at)
-    VALUES(#{tenant},#{start.refundNo},#{start.eventId},#{start.payload},#{start.payloadHash},'PENDING',#{now},#{now})
+    INSERT INTO tc_refund_workflow(tenant_id,refund_no,event_id,payload,payload_hash,trace_parent,status,available_at,updated_at)
+    VALUES(#{tenant},#{start.refundNo},#{start.eventId},#{start.payload},#{start.payloadHash},#{start.traceParent,jdbcType=VARCHAR},'PENDING',#{now},#{now})
   </insert>
   <select id="nextWorkflow" resultType="com.lrj.trade.refund.model.WorkflowStart" useCache="false">
-    SELECT refund_no AS refundNo,event_id AS eventId,payload,payload_hash AS payloadHash,attempts
+    SELECT refund_no AS refundNo,event_id AS eventId,payload,payload_hash AS payloadHash,attempts,trace_parent AS traceParent
     FROM tc_refund_workflow WHERE tenant_id=#{tenant} AND status='PENDING' AND available_at &lt;= #{now}
     ORDER BY available_at,refund_no LIMIT 1 FOR UPDATE SKIP LOCKED
   </select>

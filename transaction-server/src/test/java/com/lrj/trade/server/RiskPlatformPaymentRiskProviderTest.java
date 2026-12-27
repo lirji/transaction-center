@@ -24,6 +24,7 @@ class RiskPlatformPaymentRiskProviderTest {
         final HttpServer server;
         final AtomicInteger calls=new AtomicInteger();
         volatile String mode="ALLOW";
+        volatile String trace;
         volatile String auth;
         volatile JsonNode request;
         final SimpleMeterRegistry meters=new SimpleMeterRegistry();
@@ -32,6 +33,7 @@ class RiskPlatformPaymentRiskProviderTest {
             server.createContext("/api/v1/risk/evaluations",exchange->{
                 try(exchange) {
                     calls.incrementAndGet();
+                    trace=exchange.getRequestHeaders().getFirst("traceparent");
                     auth=exchange.getRequestHeaders().getFirst("Authorization");
                     request=JsonMapper.builder().build().readTree(exchange.getRequestBody().readAllBytes());
                     String txn=request.path("txnId").asString();
@@ -82,6 +84,12 @@ class RiskPlatformPaymentRiskProviderTest {
     @Test void originalMappingNeverUsesMemberNumberAndNeverRenewsApproval() throws Exception {
         try(var gateway=new Gateway();var provider=gateway.provider(1,Clock.fixed(NOW.plusSeconds(7),ZoneOffset.UTC))) {
             var e=input(1,"acct_alias_1");
+            try(var scope=com.lrj.trade.core.TraceContext.open(TraceContextTest.PARENT)) {
+                provider.evaluate(e,Duration.ofSeconds(3));
+                var child=com.lrj.trade.core.TraceContext.parse(gateway.trace);
+                assertEquals(com.lrj.trade.core.TraceContext.current().traceId(),child.traceId());
+                assertTrue(child.sampled());
+            }
             var result=provider.evaluate(e,Duration.ofSeconds(3));
             assertEquals(Action.ALLOW,result.action());
             assertEquals(NOW.plusSeconds(45),result.validUntil());

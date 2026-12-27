@@ -111,6 +111,20 @@ test.describe('transaction console', () => {
     await expect.poll(() => lookups.length).toBeGreaterThan(0)
   })
 
+  test('商户与准入变更日志各自返回原配置，直接访问不显示来源', async ({ page }) => {
+    await page.route('**/admin/operation-audits**', route => route.fulfill({ json: { items: [], nextCursor: null } }))
+    await page.route('**/admin/admission-policy', route => route.fulfill({ json: { orderEnabled: true, paymentEnabled: true, version: 1 } }))
+    for (const [url, name] of [['/merchant', '逻辑商户'], ['/admission', '准入策略']]) {
+      await page.goto(url)
+      await page.getByRole('link', { name: '查看变更日志' }).click()
+      await page.getByRole('link', { name: '返回' + name }).click()
+      await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+    }
+    await page.goto('/operation-logs?resourceType=MERCHANT&resourceRef=1')
+    await expect(page.getByRole('heading', { name: '操作日志', level: 1 })).toBeVisible()
+    await expect(page.getByRole('link', { name: '返回逻辑商户' })).toHaveCount(0)
+  })
+
   test('渠道按对象查日志，修改条件后可回原页', async ({ page }) => {
     await page.route('**/admin/payment-channels?**', route => route.fulfill({ json: [{
       channelId: '8', merchantNo: 'M-1', channelCode: 'TEST_A', channelMerchantNo: 'shop-18',
@@ -126,6 +140,98 @@ test.describe('transaction console', () => {
     await page.getByRole('button', { name: '清空筛选' }).click()
     await page.getByRole('link', { name: '返回支付渠道' }).click()
     await expect(page).toHaveURL(/payment-channels\?size=10$/)
+    await expect(page.getByRole('link', { name: '查日志' })).toBeFocused()
+  })
+
+  test('日志跨订单详情返回原差异，保留双表查询且不串行', async ({ page }) => {
+    const requests: string[] = []
+    const operations: string[] = []
+    let orderIds = ['11', '12']
+    await page.route('**/admin/reconciliation-cases?**', route => {
+      requests.push(route.request().url())
+      return route.fulfill({ json: orderIds.map(id => ({
+        id, caseNo: 'CASE-' + id, channelId: '8', statementDate: '2026-01-01',
+        differenceType: 'AMOUNT', status: 'PROCESSING', version: 1,
+      })) })
+    })
+    await page.route('**/admin/reconciliation-operations?**', route => {
+      operations.push(route.request().url())
+      return route.fulfill({ json: [] })
+    })
+    await page.route('**/admin/operation-audits**', route => route.fulfill({ json: { items: [{
+      id: 'E12', occurredAt: order.updatedAt, resourceType: 'ORDER', resourceId: 'ORD-1',
+      action: 'order.create', actorId: 'a'.repeat(64), result: 'RECORDED', traceId: 'b'.repeat(32), errorCode: null,
+    }], nextCursor: null } }))
+    await page.route('**/admin/orders/ORD-1', route => route.fulfill({
+      json: { ...order, observedAt: order.updatedAt, items: [], fulfillment: null },
+    }))
+    const url = '/reconciliation?state=PROCESSING&after=9007199254740993&size=10&opState=RUNNING&opAfter=77&opSize=20&opNumber=ROP-2'
+    await page.goto(url)
+    await expect.poll(() => operations.length).toBeGreaterThan(0)
+    await page.getByLabel('差异编号', { exact: true }).fill('UNAPPLIED')
+    const source = page.locator('#source-CASE-12').getByRole('link', { name: '查日志' })
+    await source.click()
+    await expect(page.getByLabel('对象编号', { exact: true })).toHaveValue('CASE-12')
+    await page.getByRole('button', { name: '清空筛选' }).click()
+    await page.getByRole('link', { name: 'ORD-1' }).click()
+    await page.getByRole('link', { name: '返回操作日志' }).click()
+    await page.reload()
+    orderIds = ['12', '11']
+    await page.getByRole('link', { name: '返回对账差异' }).click()
+    await expect(page).toHaveURL(url)
+    await expect(page.getByLabel('差异编号', { exact: true })).toHaveValue('')
+    await expect(page.getByLabel('操作编号', { exact: true })).toHaveValue('ROP-2')
+    await expect.poll(() => operations.length).toBeGreaterThan(1)
+    await expect(page.locator('#reconciliation-queue tbody tr').first()).toContainText('CASE-12')
+    await expect(source).toBeFocused()
+    await expect(source).toBeInViewport()
+    expect(new URL(requests.at(-1)!).searchParams.get('after')).toBe('9007199254740993')
+    expect(new URL(operations.at(-1)!).searchParams.get('after')).toBe('77')
+    await page.locator('#reconciliation-queue').screenshot({ animations: 'disabled', path: test.info().outputPath('case-return.png') })
+    await source.click()
+    orderIds = ['11']
+    await page.getByRole('link', { name: '返回对账差异' }).click()
+    await expect(page.getByText(/原记录已不在当前页/)).toBeVisible()
+    await expect(source).toHaveCount(0)
+    await expect(page.getByRole('region', { name: '对账差异列表' })).toBeFocused()
+    await page.getByRole('link', { name: '查日志' }).click()
+    orderIds = []
+    await page.getByRole('link', { name: '返回对账差异' }).click()
+    await expect(page.getByText(/原记录已不在当前页/)).toBeFocused()
+  })
+
+  test('差异队列切换页码和筛选时只重置本表，后退回到日志入口', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await page.route('**/admin/numbered-operations/reconciliation-cases?**', route => {
+      const params = new URL(route.request().url()).searchParams
+      const current = Number(params.get('page'))
+      return route.fulfill({ json: { page: current, pageSize: 10, totalCount: 11, totalPages: 2, observedAt: order.updatedAt,
+        items: [{ id: String(current), caseNo: 'CASE-' + current, channelId: '8', statementDate: '2026-01-01',
+          differenceType: 'AMOUNT', status: 'OPEN', version: 1 }] } })
+    })
+    await page.route('**/admin/reconciliation-operations?**', route => route.fulfill({ json: [] }))
+    await page.goto('/reconciliation?size=10&opState=QUEUED&opPage=3')
+    const list = page.locator('#reconciliation-queue')
+    await list.getByRole('button', { name: '下一页' }).click()
+    const source = page.locator('#source-CASE-2').getByRole('link', { name: '查日志' })
+    await source.click()
+    await expect(page.getByRole('link', { name: '返回对账差异' })).toBeVisible()
+    await page.goBack()
+    await expect(source).toBeFocused()
+    await expect(page.locator('#source-CASE-2 .audit-action-ref')).toBeInViewport()
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath('case-back.png') })
+    await list.getByLabel('差异编号', { exact: true }).fill('CASE-1')
+    await list.getByRole('button', { name: '精确查询' }).click()
+    await expect(list.getByText('当前差异编号', { exact: false })).toBeVisible()
+    const params = new URL(page.url()).searchParams
+    expect(params.has('page')).toBe(false)
+    expect(params.get('opPage')).toBe('3')
+    expect(params.get('opState')).toBe('QUEUED')
+    await page.reload()
+    await expect(list.getByLabel('差异编号', { exact: true })).toHaveValue('CASE-1')
+    await expect(page.locator('#source-CASE-1')).toBeVisible()
+    await page.screenshot({ animations: 'disabled', path: test.info().outputPath('case-mobile.png') })
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBe(0)
   })
 
   test('复核前重读申请，替换申请与版本冲突均阻止继续确认', async ({ page }) => {
@@ -413,6 +519,9 @@ test.describe('transaction console', () => {
       await dialog.screenshot({ path: test.info().outputPath('replay-' + failureStatus + '.png') })
       await dialog.getByRole('link', { name: '查看重放日志' }).click()
       await expect(page.getByLabel('对象编号', { exact: true })).toHaveValue(eventId)
+      await page.getByRole('link', { name: '返回发布隔离' }).click()
+      await expect(page.getByRole('link', { name: '查日志' })).toBeFocused()
+      await expect(page.getByRole('dialog')).toHaveCount(0)
       expect(versions).toEqual(['"3"'])
     })
   }
@@ -1266,6 +1375,7 @@ test.describe('transaction console', () => {
       await page.goto('/orders')
       if (width === 390) await page.getByRole('button', { name: '打开菜单' }).click()
       await page.getByRole('navigation', { name: '主导航' }).getByRole('link', { name: '操作日志' }).click()
+      await expect(page.getByRole('link', { name: /^返回/ })).toHaveCount(0)
       await expect(page.getByRole('heading', { name: '操作日志', level: 1 })).toBeVisible()
       await expect(page.getByText('2026/09/08 08:00:00')).toBeVisible()
       await expect(page.getByRole('link', { name: 'ORD-AUDIT' })).toHaveAttribute('href', '/orders/ORD-AUDIT')

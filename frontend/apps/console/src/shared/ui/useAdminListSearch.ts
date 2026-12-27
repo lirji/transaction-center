@@ -5,8 +5,8 @@ import { toDatetimeLocal } from '../api/validate'
 export function useAdminListSearch(sizeScope?: string) {
   const [params, setParams] = useSearchParams()
   const { pathname, state } = useLocation()
-  const channelOrigin = pathname === '/operation-logs' && typeof state?.channelSearch === 'string'
-    ? { channelSearch: state.channelSearch } : undefined
+  const auditOrigin = pathname === '/operation-logs' && state?.auditOrigin
+    ? { auditOrigin: state.auditOrigin } : undefined
   const [preferredSize, rememberSize] = usePageSize(sizeScope ?? pathname, 20)
   const after = params.get('after') || '0'
   const rawPage = params.get('page') ?? ''
@@ -21,7 +21,7 @@ export function useAdminListSearch(sizeScope?: string) {
     for (const [key, value] of Object.entries(next)) {
       if (value) search.set(key, value)
     }
-    setParams(search, { replace: true, state: channelOrigin })
+    setParams(search, { replace: true, state: auditOrigin })
   }
 
   function setAfter(value: string) {
@@ -30,7 +30,7 @@ export function useAdminListSearch(sizeScope?: string) {
     search.delete('page')
     if (!value || value === '0') search.delete('after')
     else search.set('after', value)
-    setParams(search, { replace: true, state: channelOrigin })
+    setParams(search, { replace: true, state: auditOrigin })
   }
 
   function setPage(value: number) {
@@ -39,7 +39,7 @@ export function useAdminListSearch(sizeScope?: string) {
     if (pageSize !== 20) search.set('size', String(pageSize))
     if (value === 1) search.delete('page')
     else search.set('page', String(value))
-    setParams(search, { replace: true, state: channelOrigin })
+    setParams(search, { replace: true, state: auditOrigin })
   }
 
   function setPageSize(value: number) {
@@ -49,7 +49,7 @@ export function useAdminListSearch(sizeScope?: string) {
     search.delete('after')
     search.delete('page')
     search.set('size', String(size))
-    setParams(search, { replace: true, state: channelOrigin })
+    setParams(search, { replace: true, state: auditOrigin })
   }
 
   function remove(keys: string[]) {
@@ -58,7 +58,7 @@ export function useAdminListSearch(sizeScope?: string) {
     search.delete('after')
     search.delete('page')
     if (pageSize !== 20) search.set('size', String(pageSize))
-    setParams(search, { replace: true, state: channelOrigin })
+    setParams(search, { replace: true, state: auditOrigin })
   }
 
   return { params, after, page, setPage, apply, remove, setAfter, pageSize, setPageSize }

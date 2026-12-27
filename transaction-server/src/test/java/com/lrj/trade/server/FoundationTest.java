@@ -3479,7 +3479,12 @@ class FoundationTest {
     @Test void workflowRetriesFrozenSignedCommandAndRejectsStaleAck() throws Exception {
         Fixture f=paymentFixture(1); long tenant=f.actor().tenantId();
         var order=paidRefundOrder(f,"workflow",1);
-        var refund=requestRefund(f,order,"apply",40);
+        com.lrj.trade.refund.model.RefundView refund;
+        TraceContext origin;
+        try(var scope=TraceContext.open(TraceContextTest.PARENT)) {
+            origin=TraceContext.current();
+            refund=requestRefund(f,order,"apply",40);
+        }
         assertEquals(refund,requestRefund(f,order,"apply",40));
         refundPolicies.configure(f.actor(),"change-policy","CNY",100,0);
         assertEquals(RefundWorkflowService.Outcome.IDLE,workflows.dispatch(tenant+100000,start->fail()));
@@ -3487,8 +3492,10 @@ class FoundationTest {
         var mock=new org.apache.kafka.clients.producer.MockProducer<String,String>(true,null,serializer,serializer);
         byte[] secret=new byte[32]; new java.security.SecureRandom().nextBytes(secret);
         var key=RefundWorkflowPublisher.signingKey(Base64.getUrlEncoder().encodeToString(secret));
-        try(var publisher=new RefundWorkflowPublisher(mock,key)) {
+        try(var publisher=new RefundWorkflowPublisher(mock,key);var unrelated=TraceContext.open(null)) {
+            var prior=TraceContext.current();
             assertEquals(RefundWorkflowService.Outcome.RETRY,workflows.dispatch(tenant,start->{
+                assertEquals(origin.parent(),start.traceParent());
                 publisher.publish(start);
                 throw new IllegalStateException("模拟确认丢失");
             }));
@@ -3503,10 +3510,17 @@ class FoundationTest {
                 return ack;
             }));
             assertEquals(RefundWorkflowService.Outcome.IDLE,workflows.dispatch(tenant,start->fail()));
+            assertSame(prior,TraceContext.current());
             assertEquals(3,mock.history().size());
             var first=mock.history().getFirst();
             var mac=javax.crypto.Mac.getInstance("HmacSHA256");mac.init(key);
+            var spans=new HashSet<String>();
             for(var record:mock.history()) {
+                var trace=TraceContext.parse(new String(record.headers().lastHeader("traceparent").value(),java.nio.charset.StandardCharsets.US_ASCII));
+                assertEquals(origin.traceId(),trace.traceId());
+                assertTrue(trace.sampled());
+                assertNotEquals(origin.spanId(),trace.spanId());
+                assertTrue(spans.add(trace.spanId()));
                 assertEquals("workflow.command.start.v1",record.topic());
                 assertEquals(refund.refundNo(),record.key());
                 assertEquals(first.value(),record.value());
@@ -3526,6 +3540,22 @@ class FoundationTest {
             assertEquals(1,count("SELECT COUNT(*) FROM tc_refund_workflow WHERE tenant_id=? AND status='SENT' AND broker_offset=2",tenant));
             assertEquals("WAIT_APPROVAL",prepareRefund(f,refund).action());
             assertApplicationAmounts(f,40,0);
+        }
+    }
+
+    @Test void workflowWithoutStoredParentDoesNotBorrowPollingContext() {
+        Fixture f=paymentFixture(1);
+        var order=paidRefundOrder(f,"legacy-workflow",1);
+        requestRefund(f,order,"legacy-apply",40);
+        try(var scope=TraceContext.open(TraceContextTest.PARENT)) {
+            var prior=TraceContext.current();
+            assertEquals(RefundWorkflowService.Outcome.RETRY,workflows.dispatch(f.actor().tenantId(),start->{
+                assertNull(start.traceParent());
+                assertFalse(TraceContext.current().sampled());
+                assertNotEquals(prior.traceId(),TraceContext.current().traceId());
+                throw new IllegalStateException("模拟失败");
+            }));
+            assertSame(prior,TraceContext.current());
         }
     }
 

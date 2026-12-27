@@ -11,11 +11,17 @@ import org.springframework.web.filter.OncePerRequestFilter;
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE+20)
 public class TraceContextFilter extends OncePerRequestFilter {
+    private final int rootSampling;
+    /** 缺省关闭新根采样，现有父链保持原有传播约定。 */
+    public TraceContextFilter(@org.springframework.beans.factory.annotation.Value("${trade.tracing.root-sampling-per-ten-thousand:0}") int rootSampling) {
+        if(rootSampling<0 || rootSampling>10000) throw new IllegalArgumentException("追踪采样万分比应在0至10000之间");
+        this.rootSampling=rootSampling;
+    }
     /** 不记录原始头或baggage，响应头关联请求；finally清理复用线程。 */
     @Override protected void doFilterInternal(HttpServletRequest request,HttpServletResponse response,FilterChain chain) throws ServletException,IOException {
         var values=request.getHeaders("traceparent");String parent=null;
         if(values!=null && values.hasMoreElements()) {parent=values.nextElement();if(values.hasMoreElements())parent=null;}
-        try(var scope=TraceContext.open(parent)) {
+        try(var scope=TraceContext.open(parent,rootSampling)) {
             response.setHeader("traceparent",TraceContext.currentParent());
             chain.doFilter(request,response);
         }

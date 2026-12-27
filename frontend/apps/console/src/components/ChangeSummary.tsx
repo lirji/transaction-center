@@ -1,5 +1,4 @@
 import { ArrowRight } from 'lucide-react'
-import { Link } from 'react-router-dom'
 import { Badge } from './ui'
 
 type Change = { label: string; before: boolean; after: boolean }
@@ -13,10 +12,4 @@ export function ChangeSummary({ rows, labels = ['暂停', '开放'] }: { rows: C
       {before === after ? <span>不变</span> : <Badge tone={after ? 'good' : 'warn'}>{labels[Number(after)]}</Badge>}
     </div>)}
   </div>
-}
-
-export function HistoryLink({ type, id }: { type: 'MERCHANT' | 'ADMISSION_POLICY' | 'OUTBOX'; id: string }) {
-  return <Link className="button secondary" to={'/operation-logs?' + new URLSearchParams({ resourceType: type, resourceRef: id })}>
-    {type === 'OUTBOX' ? '查看重放日志' : '查看变更日志'}
-  </Link>
 }

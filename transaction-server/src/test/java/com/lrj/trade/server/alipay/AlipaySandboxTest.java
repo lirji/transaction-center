@@ -1,5 +1,6 @@
 package com.lrj.trade.server.alipay;
 
+import com.lrj.trade.core.TraceContext;
 import static com.lrj.trade.server.alipay.AlipayFixture.*;
 import static org.junit.jupiter.api.Assertions.*;
 import com.lrj.trade.payment.*;
@@ -107,7 +108,7 @@ class AlipaySandboxTest {
     }
 
     @Test void refundNeedsOriginalTransactionAndIndependentQuery() throws Exception {
-        try(var s=f.server(now)) {
+        try(var s=f.server(now);var scope=TraceContext.open(null)) {
             var refunds=new AlipayRefundAdapter(f.bindings,s.gateway);
             var binding=new PaymentChannelBindingPort.Binding(1,4,"2",CODE,SELLER,"CNY","vault:ali/1",1,route);
             var create=new RefundExecutionPort.Plan(1,"rf","MRF-1","rc","4",CODE,SELLER,"123",30,"CNY","CREATE");
@@ -121,6 +122,13 @@ class AlipaySandboxTest {
             s.response=s.response.replace("MRF-1","MRF-2");
             assertEquals(RefundChannelAdapter.State.UNKNOWN,refunds.execute(query,binding,timeout).state());
             assertEquals(List.of("/v3/alipay/trade/refund","/v3/alipay/trade/fastpay/refund/query","/v3/alipay/trade/fastpay/refund/query"),s.paths);
+            assertEquals(s.paths.size(),s.traces.size());
+            assertEquals(s.traces.size(),s.traces.stream().distinct().count());
+            for(var value:s.traces) {
+                var child=TraceContext.parse(value);
+                assertEquals(TraceContext.current().traceId(),child.traceId());
+                assertNotEquals(TraceContext.current().spanId(),child.spanId());
+            }
         }
     }
 }

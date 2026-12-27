@@ -64,6 +64,7 @@ final class WechatGateway implements AutoCloseable {
             String auth=RSA+" mchid=\""+merchant+"\",nonce_str=\""+nonce+"\",timestamp=\""+time
                 +"\",serial_no=\""+entry.serial()+"\",signature=\""+Base64.getEncoder().encodeToString(rsa.sign())+"\"";
             var builder=HttpRequest.newBuilder(origin.resolve(path)).header("Authorization",auth)
+                .header("traceparent",com.lrj.trade.core.TraceContext.outboundParent())
                 .header("Accept","application/json").header("Content-Type","application/json")
                 .timeout(Duration.ofNanos(budget-(System.nanoTime()-start)));
             var request=("GET".equals(operation.method)?builder.GET():builder.POST(HttpRequest.BodyPublishers.ofString(body))).build();

@@ -81,6 +81,7 @@ public final class RiskPlatformPaymentRiskProvider implements PaymentRiskProvide
         try {
             var request=HttpRequest.newBuilder(endpoint).timeout(Duration.ofNanos(budget))
                 .header("Authorization","Bearer "+token).header("Content-Type","application/json")
+                .header("traceparent",com.lrj.trade.core.TraceContext.outboundParent())
                 .header("X-Correlation-Id",e.evaluationNo())
                 .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build();
             pending=client.sendAsync(request,info->new LimitedBody(MAX_BYTES));

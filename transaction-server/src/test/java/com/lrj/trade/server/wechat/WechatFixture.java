@@ -94,6 +94,7 @@ public class WechatFixture implements PaymentNotificationVerifier,PaymentProduct
         final WechatGateway gateway;
         public final PaymentChannelAdapter adapter;
         public final RefundChannelAdapter refunds;
+        final List<String> traces=new java.util.concurrent.CopyOnWriteArrayList<>();
         public final List<String> paths=new java.util.concurrent.CopyOnWriteArrayList<>();
         volatile String external,request;
         volatile long amount;
@@ -124,6 +125,7 @@ public class WechatFixture implements PaymentNotificationVerifier,PaymentProduct
                     signature.update((x.getRequestMethod()+"\n"+path+"\n"+parts.get("timestamp")+"\n"+parts.get("nonce_str")+"\n"+body+"\n").getBytes(UTF_8));
                     if(!auth.startsWith("WECHATPAY2-SHA256-RSA2048 ") || !MERCHANT.equals(parts.get("mchid"))
                         || !"AABB".equals(parts.get("serial_no")) || !signature.verify(Base64.getDecoder().decode(parts.get("signature")))) return;
+                    traces.add(x.getRequestHeaders().getFirst("traceparent"));
                     paths.add(path);
                     if(delay>0) Thread.sleep(delay);
                     var json=body.isEmpty()?null:JSON.readTree(body);

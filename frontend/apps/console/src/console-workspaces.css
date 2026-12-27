@@ -528,3 +528,19 @@
 .review-facts .copy-value { max-width: 100%; min-width: 0; }
 .review-facts .copy-value .mono { min-width: 0; overflow-wrap: anywhere; }
 .review-body .state-banner { overflow-wrap: anywhere; }
+
+.audit-return-notice {
+  display: flex; align-items: center; gap: var(--space-2); margin: 0 var(--panel-inset) var(--space-3);
+  padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface);
+  color: var(--ink-800); font-size: var(--font-size-table);
+}
+.audit-return-notice svg { flex: none; color: var(--accent); }
+.audit-action-ref { display: none; }
+@media (max-width: 800px) {
+  .data-table .audit-action-ref {
+    display: block; max-width: 200px; padding: 0 6px 3px;
+    white-space: normal; overflow-wrap: anywhere; color: var(--ink-600);
+    font-size: var(--font-size-caption); font-variant-numeric: tabular-nums;
+  }
+  .data-table tr:focus-within .audit-action-ref { color: var(--accent); font-weight: 600; }
+}

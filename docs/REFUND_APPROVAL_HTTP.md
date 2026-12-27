@@ -53,6 +53,7 @@ V063 新增 `tc_refund_workflow`。新版普通待审申请和异常实收全额
 |发起|Kafka 固定主题及 eventType 为 `workflow.command.start.v1`，contractVersion 为 1，source 与 initiator 为 `transaction-center`，tenantId 是十进制字符串|
 |实例去重|租户、流程定义 `tradeRefundReview`、businessKey 退款号、idempotencyKey 审批关联号组成唯一键。消息按退款号分区，重投保持 eventId 及 JSON 原文|
 |变量|approvalRef、amount（最小币种单位）、currency、policyVersion、policyLimit、applicantKey（摘要）、approvalDeadline（UTC）、compensation。流程端须按截止时间关闭过期任务|
+|追踪|V068 为独立审批队列增加可空 trace_parent。发送时新增 ASCII 头 `traceparent`，重投保留已存追踪根并更新 span。此头只作观测，未参与原文签名、身份认证或幂等判断，消费者需兼容历史无头消息|
 |发起验真|流程侧配置 source 与租户白名单、Kafka ACL 及强制验签。头 `workflow-signature-v1` 为原文 UTF-8 字节的 HMAC-SHA256，采用无填充 Base64URL|
 |决定回传|流程侧须按[回执合同](REFUND_APPROVAL_RECEIPT.md)签发并调用上方 HTTP 入口。普通工作流动作消息不具备资金许可。流程端需要将审批人映射至与申请人一致的身份源|
 

@@ -19,10 +19,11 @@ export function useListReturn(scroller: RefObject<HTMLDivElement | null>, scroll
     if (!node) return
     const previous = navigation === 'POP' ? entries.get(entry) : undefined
     if (!previous && !state?.restoreListScroll) return
+    if (!previous && state?.returnPanel && node.closest('section[id]')?.id !== state.returnPanel) return
     restoreListScroll(windowKey)
     const path = previous?.path ?? state?.returnPath
     if (typeof path !== 'string') return
-    const row = previous ? previous.row : state?.auditRow ? 'audit-row-' + state.auditRow : undefined
+    const row = previous ? previous.row : state?.returnRow ?? (state?.auditRow ? 'audit-row-' + state.auditRow : undefined)
     // 同一业务对象可能有多条操作日志。只匹配原行，不能根据旧序号选择替代对象。
     const links = Array.from(node.querySelectorAll<HTMLAnchorElement>('a[href]')).filter(link =>
       link.pathname === path && (!row || link.closest('tr, li')?.id === row) && link.getClientRects().length)
@@ -52,7 +53,7 @@ export function useListReturn(scroller: RefObject<HTMLDivElement | null>, scroll
     if (!link || link.origin !== window.location.origin || link.target === '_blank' || link.hasAttribute('download')) return
     rememberListScroll(windowKey)
     entries.delete(entry)
-    entries.set(entry, { path: link.pathname, row: link.closest('tr, li')?.id || undefined })
+    entries.set(entry, { path: link.pathname, row: link.dataset.sourceRow || link.closest('tr, li')?.id || undefined })
     if (entries.size > 32) entries.delete(entries.keys().next().value!)
   }
 }

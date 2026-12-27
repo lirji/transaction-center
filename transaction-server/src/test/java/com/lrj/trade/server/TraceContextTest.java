@@ -35,13 +35,33 @@ class TraceContextTest {
         } finally {pool.shutdownNow();}
     }
     @Test void filterHandlesMultipleValuesAndAlwaysCleansUp() throws Exception {
-        var filter=new TraceContextFilter();var request=new MockHttpServletRequest();var response=new MockHttpServletResponse();request.addHeader("traceparent",PARENT);
+        var filter=new TraceContextFilter(0);var request=new MockHttpServletRequest();var response=new MockHttpServletResponse();request.addHeader("traceparent",PARENT);
         filter.doFilter(request,response,(req,res)->assertEquals(TraceContext.parse(PARENT).traceId(),TraceContext.current().traceId()));
         assertNotEquals(PARENT,response.getHeader("traceparent"));assertEquals(TraceContext.parse(PARENT).traceId(),TraceContext.parse(response.getHeader("traceparent")).traceId());assertNull(TraceContext.current());
         request=new MockHttpServletRequest();response=new MockHttpServletResponse();request.addHeader("traceparent",PARENT);request.addHeader("traceparent",PARENT);
         filter.doFilter(request,response,(req,res)->assertNotEquals(TraceContext.parse(PARENT).traceId(),TraceContext.current().traceId()));assertNull(TraceContext.current());
         var failingRequest=new MockHttpServletRequest();var failingResponse=new MockHttpServletResponse();failingRequest.addHeader("traceparent",PARENT);
         assertThrows(jakarta.servlet.ServletException.class,()->filter.doFilter(failingRequest,failingResponse,(req,res)->{throw new jakarta.servlet.ServletException("test");}));assertNull(TraceContext.current());
+    }
+    @Test void onlyNewHttpRootsFollowLocalSamplingAndOutboundNeverLeaks() throws Exception {
+        assertThrows(IllegalArgumentException.class,()->new TraceContextFilter(-1));
+        assertThrows(IllegalArgumentException.class,()->new TraceContextFilter(10001));
+        var filter=new TraceContextFilter(10000);
+        var response=new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest(),response,(req,res)->{
+            var parent=TraceContext.current();
+            assertTrue(parent.sampled());
+            var child=TraceContext.parse(TraceContext.outboundParent());
+            assertTrue(child.sampled());
+            assertEquals(parent.traceId(),child.traceId());
+            assertNotEquals(parent.spanId(),child.spanId());
+            assertSame(parent,TraceContext.current());
+        });
+        var request=new MockHttpServletRequest();
+        request.addHeader("traceparent",PARENT.substring(0,53)+"00");
+        filter.doFilter(request,new MockHttpServletResponse(),(req,res)->assertFalse(TraceContext.current().sampled()));
+        assertFalse(TraceContext.parse(TraceContext.outboundParent()).sampled());
+        assertNull(TraceContext.current());
     }
     @Test void normalErrorsUseRequestTraceButApprovalKeepsPermanentAuditReference() {
         try(var scope=TraceContext.open(PARENT)) {

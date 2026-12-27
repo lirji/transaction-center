@@ -1,6 +1,7 @@
 package com.lrj.trade.refund;
 
 import com.lrj.trade.core.Checks;
+import com.lrj.trade.core.TraceContext;
 import com.lrj.trade.core.EventPublisherPort.Receipt;
 import com.lrj.trade.refund.mapper.RefundMapper;
 import com.lrj.trade.refund.model.WorkflowStart;
@@ -50,7 +51,8 @@ public class RefundWorkflowService {
             return finish(tenant,start,Outcome.SKIPPED,null);
 
         Receipt ack;
-        try {
+        // 重投沿首次申请的因果链创建独立发送 span，历史空值不能继承轮询线程的上下文。
+        try(var scope=TraceContext.open(start.traceParent())) {
             ack=send.apply(start);
         } catch(RuntimeException uncertain) {
             // 未知结果不换事件号，不记为退款失败，不将网络异常正文带入审计。
