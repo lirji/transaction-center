@@ -16,6 +16,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Propagation;
@@ -61,7 +62,8 @@ public class OrderService implements OrderPaymentPort {
         this.mapper=mapper; this.attributions=attributions; this.attributionReader=attributionReader; this.attributionVerifier=attributionVerifier; this.commands=commands; this.quotes=quotes; this.members=members; this.inventory=inventory;
         this.merchants=merchants; this.addresses=addresses; this.audit=audit; this.outbox=outbox; this.clock=clock; this.ttl=ttl;
         this.orderRead = new TransactionTemplate(transactions);
-        this.orderRead.setReadOnly(true);
+        // 独立回读只利用 Spring 同步作用域复用连接，保留原自动提交语义，避免额外的事务控制往返。
+        this.orderRead.setPropagationBehavior(TransactionDefinition.PROPAGATION_SUPPORTS);
         this.tradeFacts=tradeFacts;
         this.jobs=jobs; this.admission=admission;
     }

@@ -65,11 +65,15 @@ class HotInventoryIT {
         static final ThreadLocal<Probe> active=new ThreadLocal<>();
         int statements;
         boolean insert;
+        boolean checkAutoCommit;
         Runnable beforeInsert;
         @Override public Object intercept(Invocation invocation) throws Throwable {
             var sample=active.get();
             if(sample!=null) {
                 sample.statements++;
+                if (sample.checkAutoCommit) {
+                    assertTrue(((Connection) invocation.getArgs()[0]).getAutoCommit());
+                }
                 var sql=((StatementHandler)invocation.getTarget()).getBoundSql().getSql();
                 if(sql.stripLeading().toLowerCase(Locale.ROOT).startsWith("insert into tc_order(")) {
                     sample.insert=true;
@@ -169,11 +173,23 @@ class HotInventoryIT {
         var created = submit(first);
         assertNotNull(created.order);
         var baseline = poolSample();
-        var order = orders.read(first.actor, created.order);
+        var probe = new Probe();
+        probe.checkAutoCommit = true;
+        Probe.active.set(probe);
+        try {
+            assertEquals(2, orders.read(first.actor, created.order).items().size());
+            assertTrue(probe.statements > 0);
+        } finally {
+            Probe.active.remove();
+        }
         var delta = poolSample().since(baseline);
         assertEquals(1, delta.acquired());
         assertEquals(1, delta.returned());
-        assertEquals(2, order.items().size());
+        var deniedRead = assertThrows(TradeException.class, () -> orders.read(other.actor, created.order));
+        assertEquals("NOT_FOUND", deniedRead.code());
+        var afterFailure = poolSample().since(baseline);
+        assertEquals(2, afterFailure.acquired());
+        assertEquals(2, afterFailure.returned());
         new TransactionTemplate(transactions).executeWithoutResult(status -> {
             var nested = submit(other);
             assertNotNull(nested.order);
