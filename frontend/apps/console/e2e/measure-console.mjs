@@ -39,6 +39,7 @@ async function measure(page, build) {
     const url = new URL(route.request().url())
     if (url.origin !== 'https://console.test') return route.abort()
     const path = url.pathname
+    if (path === '/trade.svg') return route.fulfill({ path: join(build, 'trade.svg') })
     if (path === '/config.js') return route.fulfill({
       contentType: 'application/javascript',
       body: login
