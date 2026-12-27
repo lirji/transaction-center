@@ -16,7 +16,8 @@ public class AdminReturnQueryService {
     public AdminNumberedPage<AdminReturnView> numberedPage(long tenant, AdminQuery query, long page) {
         Checks.positive(tenant);
         var at = clock.instant();
-        return AdminNumberedPage.of(page, query.limit(), mapper.pageCount(tenant, query), at,
+        return AdminNumberedPage.read(page, query.limit(), at,
+                () -> mapper.pageCount(tenant, query),
                 offset -> mapper.pageAtOffset(tenant, query, offset));
     }
 

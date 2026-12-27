@@ -19,7 +19,8 @@ public class AdminAttemptQueryService {
             throw new TradeException("NOT_FOUND", "支付不存在");
         }
         var at = clock.instant();
-        return AdminNumberedPage.of(page, query.limit(), mapper.pageCount(tenant, query, paymentNo), at,
+        return AdminNumberedPage.read(page, query.limit(), at,
+                () -> mapper.pageCount(tenant, query, paymentNo),
                 offset -> mapper.pageAtOffset(tenant, query, paymentNo, offset));
     }
 

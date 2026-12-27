@@ -17,6 +17,42 @@ class AdminQueryTest {
     private LinkedMultiValueMap<String,String> params(String... values) {
         var p=new LinkedMultiValueMap<String,String>();for(int i=0;i<values.length;i+=2)p.add(values[i],values[i+1]);return p;
     }
+    @Test void exactPageCountsOnlyWhenNeededAndNeverReadsTheSamePageTwice() {
+        var at = Instant.EPOCH;
+        for (int size : List.of(0, 1, 2, 3, 5)) {
+            var rows = java.util.stream.IntStream.range(0, size).boxed().toList();
+            for (long requested : List.of(1L, 2L, AdminNumbers.MAX_SAFE_INTEGER)) {
+                var calls = new ArrayList<String>();
+                var result = AdminNumberedPage.read(requested, 2, at, () -> {
+                    calls.add("count");
+                    return rows.size();
+                }, offset -> {
+                    calls.add("rows");
+                    return rows.stream().skip(offset).limit(2).toList();
+                });
+                var expected = AdminNumberedPage.of(requested, 2, rows.size(), at,
+                        offset -> rows.stream().skip(offset).limit(2).toList());
+                assertEquals(expected, result);
+                if (requested == 1) {
+                    assertEquals(size < 2 ? List.of("rows") : List.of("rows", "count"), calls);
+                } else {
+                    assertEquals(size == 0 ? List.of("count") : List.of("count", "rows"), calls);
+                }
+            }
+        }
+    }
+
+    @Test void invalidPageBoundsNeverReachStorage() {
+        for (long page : List.of(0L, -1L, AdminNumbers.MAX_SAFE_INTEGER + 1)) {
+            assertThrows(TradeException.class, () -> AdminNumberedPage.read(page, 20, Instant.EPOCH,
+                    () -> fail("不应计数"), offset -> fail("不应取行")));
+        }
+        for (int limit : List.of(0, -1, AdminQuery.MAX_LIMIT + 1)) {
+            assertThrows(TradeException.class, () -> AdminNumberedPage.read(1, limit, Instant.EPOCH,
+                    () -> fail("不应计数"), offset -> fail("不应取行")));
+        }
+    }
+
     @Test void queryRejectsUnknownDuplicateOverflowAndAmbiguousWindows() {
         for(var p:List.of(params("tenantId","1"),params("limit","1","limit","2"),params("after","-1"),params("memberId","01"),params("memberId","9223372036854775808"),params("status","NOT_A_STATE"),params("limit","101"),params("createdFrom","2026-01-01T00:00:00Z"),params("createdFrom","2026-01-01T00:00:00Z","createdTo","2026-05-01T00:00:00Z"),params("createdFrom","2026-01-01T00:00:00.000001Z","createdTo","2026-01-02T00:00:00Z"))) {
             assertEquals("INVALID_ARGUMENT",assertThrows(TradeException.class,()->AdminQueryParameters.parse("order",p)).code());

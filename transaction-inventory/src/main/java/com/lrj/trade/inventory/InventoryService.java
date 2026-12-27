@@ -29,7 +29,8 @@ public class InventoryService implements InventoryTradingPort {
     @Transactional(readOnly = true, timeout = 3, isolation = Isolation.REPEATABLE_READ, propagation = Propagation.REQUIRES_NEW)
     public AdminNumberedPage<Warehouse> numberedWarehouses(long tenant, int limit, long page) {
         Checks.positive(tenant);
-        return AdminNumberedPage.of(page, limit, mapper.listWarehousesCount(tenant), Instant.now(),
+        return AdminNumberedPage.read(page, limit, Instant.now(),
+                () -> mapper.listWarehousesCount(tenant),
                 offset -> mapper.listWarehousesAtOffset(tenant, limit, offset));
     }
 
@@ -39,7 +40,8 @@ public class InventoryService implements InventoryTradingPort {
         Checks.positive(tenant);
         Checks.positive(warehouse);
         Checks.positive(sku);
-        return AdminNumberedPage.of(page, limit, mapper.listLedgerEntriesCount(tenant, warehouse, sku), Instant.now(),
+        return AdminNumberedPage.read(page, limit, Instant.now(),
+                () -> mapper.listLedgerEntriesCount(tenant, warehouse, sku),
                 offset -> mapper.listLedgerEntriesAtOffset(tenant, warehouse, sku, limit, offset));
     }
 
@@ -48,7 +50,8 @@ public class InventoryService implements InventoryTradingPort {
     public AdminNumberedPage<Balance> numberedPage(long tenant, AdminQuery query, long page) {
         Checks.positive(tenant);
         var at = Instant.now();
-        return AdminNumberedPage.of(page, query.limit(), mapper.listAdminBalancesCount(tenant, query), at,
+        return AdminNumberedPage.read(page, query.limit(), at,
+                () -> mapper.listAdminBalancesCount(tenant, query),
                 offset -> mapper.listAdminBalancesAtOffset(tenant, query, offset));
     }
 

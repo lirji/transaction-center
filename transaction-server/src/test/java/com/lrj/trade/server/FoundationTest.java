@@ -7315,6 +7315,62 @@ class FoundationTest {
         assertEquals(2, delivered.statements());
     }
 
+    /** 真实租户数据覆盖独立列表和支付子资源，保留支付归属检查与深页归正。 */
+    @Test void numberedTradeListsSkipRedundantCounts() {
+        var f = paymentFixture(5);
+        long tenant = f.actor().tenantId();
+        var order = paidRefundOrder(f, "short-page", 2);
+        var refund = requestRefund(f, order, "refund", 50);
+        var ingress = application.getBean(com.lrj.trade.order.FulfillmentIngressService.class);
+        ingress.deliver(f.actor(), "deliver", order.orderNo(), "source", "proof");
+        var returned = ingress.createReturn(f.actor(), "rma", Long.parseLong(order.items().getFirst().itemId()), f.warehouse(), 2);
+        var query = new com.lrj.trade.core.query.AdminQuery(0, 20, null, null, Map.of("orderNo", order.orderNo()));
+        var all = new com.lrj.trade.core.query.AdminQuery(0, 20, null, null, Map.of());
+        var paymentService = application.getBean(com.lrj.trade.payment.AdminPaymentQueryService.class);
+        var receiptService = application.getBean(com.lrj.trade.payment.AdminReceiptQueryService.class);
+        var attemptService = application.getBean(com.lrj.trade.payment.AdminAttemptQueryService.class);
+        var refundService = application.getBean(com.lrj.trade.refund.AdminRefundQueryService.class);
+        var returnService = application.getBean(com.lrj.trade.order.AdminReturnQueryService.class);
+        var payment = checkShortPage("payments", page -> paymentService.numberedPage(tenant, query, page), 1);
+        String paymentNo = payment.items().getFirst().paymentNo();
+        var attempt = checkShortPage("attempts", page -> attemptService.numberedPage(tenant, all, page, paymentNo), 2);
+        var receipt = checkShortPage("receipts", page -> receiptService.numberedPage(tenant, query, page), 1);
+        var queue = checkShortPage("refunds", page -> refundService.numberedPage(tenant, query, page), 1);
+        var returns = checkShortPage("returns", page -> returnService.numberedPage(tenant, query, page), 1);
+        checkShortPage("warehouses", page -> inventory.numberedWarehouses(tenant, 20, page), 1);
+        checkShortPage("balances", page -> inventory.numberedPage(tenant, all, page), 1);
+        var ledger = checkShortPage("ledger", page -> inventory.numberedLedger(tenant, f.warehouse(), f.sku(), 20, page), 1);
+        assertEquals(refund.refundNo(), queue.items().getFirst().refundNo());
+        assertEquals(returned.resourceNo(), returns.items().getFirst().returnNo());
+        assertEquals(paymentNo, receipt.items().getFirst().paymentNo());
+        assertEquals(paymentNo, attempt.items().getFirst().paymentNo());
+        assertCode("NOT_FOUND", () -> attemptService.numberedPage(tenant + 100000, all, 1, paymentNo));
+        assertEquals(0, paymentService.numberedPage(tenant + 100000, query, 1).totalCount());
+        var full = probe.measure(() -> inventory.numberedLedger(tenant, f.warehouse(), f.sku(), 1, 1));
+        var last = inventory.numberedLedger(tenant, f.warehouse(), f.sku(), 1, 999);
+        assertEquals(2, full.statements());
+        assertEquals(ledger.totalCount(), full.value().totalCount());
+        assertEquals(ledger.totalCount(), last.page());
+        assertEquals(ledger.items().getLast(), last.items().getFirst());
+    }
+
+    /** 用同一批不足一页的数据请求第二页，走原先的先计数路径，校正回第一页后逐项比较。 */
+    private <T> com.lrj.trade.core.query.AdminNumberedPage<T> checkShortPage(String name,
+            java.util.function.LongFunction<com.lrj.trade.core.query.AdminNumberedPage<T>> read, int expected) {
+        var first = probe.measure(() -> read.apply(1));
+        var counted = probe.measure(() -> read.apply(2));
+        var page = first.value();
+        assertFalse(page.items().isEmpty(), name);
+        assertEquals(counted.value().items(), page.items(), name);
+        assertEquals(counted.value().totalCount(), page.totalCount(), name);
+        assertEquals(1, counted.value().page(), name);
+        assertEquals(1, page.totalPages(), name);
+        System.out.printf("TRADE_SHORT_PAGE %s counted=%d first=%d%n", name, counted.statements(), first.statements());
+        assertEquals(expected + 1, counted.statements(), name);
+        assertEquals(expected, first.statements(), name);
+        return page;
+    }
+
     @Test void numberedOrderFirstPageUsesExactBoundedTotalsAndStableSort() {
         var f = orderFixture(8);
         var actor = f.actor();

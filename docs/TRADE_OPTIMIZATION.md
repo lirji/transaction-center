@@ -318,3 +318,11 @@ InventoryPage.test.tsx 让旧接口余额请求持续等待，改动前仓库无
 AdminOrderQueryService.detail 原先分别查主单、商品行、履约、报价业务号。在原有只读 RR 事务中，按租户和订单号定位主单，再用同租户的报价与单笔履约左关联，商品行仍单独读取。报价的 uk_quote_tenant_id 与履约的 uk_fulfillment_order 保证每个关联最多一行。履约列前缀避免完成时间、版本和业务号与主单混淆。未改列表 SQL、会员订单、写入路径或数据库结构。
 
 本地隔离 MySQL 8.4.11 运行 FoundationTest.adminDetailReadsAssociationsOnce，改造前 ADMIN_DETAIL pending=4 delivered=4，改造后 pending=2 delivered=2。统计同线程 MyBatis prepare 次数，未计事务控制或网络包，不能直接推断耗时降低一半。另验证主单字段一致、无履约、已交付、确认完成、跨租户拒绝、HTTP 结构和分页。可独立回退本批后端提交。
+
+## 第十六批，支付、售后和库存的首页计数
+
+基线 3b3021b。隔离 MySQL 8.4.11 的非空短页样本中，依次读取支付、支付尝试、实收、退款、退货、仓库、余额、库存流水，原来分别执行 2、3、2、2、2、2、2、2 条 MyBatis 语句。支付尝试额外核对父支付的租户归属。
+
+AdminNumberedPage.read 在同一只读 RR 快照中先取第一页。若行数小于页容量，直接使用实际行数。满页仍计数，后续页仍先计数并归正页码。不更改映射、排序、过滤、鉴权和响应格式。调用方必须保留 SQL 返回的全部行，不能在 Java 过滤后推断总量。已有订单的多读一行算法和库存预警的分类汇总保持原状。
+
+运行 FoundationTest.numberedTradeListsSkipRedundantCounts，以相同筛选和数据请求第二页，走原有先计数路径归正到第一页，逐项比较内容和总量。AdminQueryTest 覆盖空页、满页、超范围页码与非法参数。单独回退本批可恢复原计数顺序。
