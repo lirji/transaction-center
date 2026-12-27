@@ -37,6 +37,9 @@ server:
   shutdown: graceful
 trade:
   tracing:
+    otlp-enabled: ${TRADE_TRACING_OTLP_ENABLED:false}
+    otlp-endpoint: ${TRADE_TRACING_OTLP_ENDPOINT:}
+    max-spans-per-second: ${TRADE_TRACING_MAX_SPANS_PER_SECOND:100}
     root-sampling-per-ten-thousand: ${TRADE_TRACING_ROOT_SAMPLING_PER_TEN_THOUSAND:0}
   settlement:
     benefit-key: ${TRADE_SETTLEMENT_BENEFIT_KEY:}

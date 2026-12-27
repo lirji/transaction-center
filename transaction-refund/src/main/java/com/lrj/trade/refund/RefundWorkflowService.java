@@ -2,6 +2,7 @@ package com.lrj.trade.refund;
 
 import com.lrj.trade.core.Checks;
 import com.lrj.trade.core.TraceContext;
+import com.lrj.trade.core.TraceRecorder;
 import com.lrj.trade.core.EventPublisherPort.Receipt;
 import com.lrj.trade.refund.mapper.RefundMapper;
 import com.lrj.trade.refund.model.WorkflowStart;
@@ -16,6 +17,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 流程投递独立于资金恢复。即使消息长时间不可用，审批仍按原期限到期。 */
 @Service
 public class RefundWorkflowService {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private TraceRecorder recorder;
     private final RefundMapper mapper;
     private final TransactionTemplate tx;
     private final Clock clock;
@@ -52,8 +55,9 @@ public class RefundWorkflowService {
 
         Receipt ack;
         // 重投沿首次申请的因果链创建独立发送 span，历史空值不能继承轮询线程的上下文。
-        try(var scope=TraceContext.open(start.traceParent())) {
+        try(var scope=TraceContext.open(start.traceParent(),0,recorder,TraceRecorder.Operation.REFUND_WORKFLOW)) {
             ack=send.apply(start);
+            if(ack!=null && start.eventId().equals(ack.eventId()) && WorkflowStart.TOPIC.equals(ack.topic())) scope.completed();
         } catch(RuntimeException uncertain) {
             // 未知结果不换事件号，不记为退款失败，不将网络异常正文带入审计。
             return finish(tenant,start,start.attempts()>=9?Outcome.REVIEW:Outcome.RETRY,null);

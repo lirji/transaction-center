@@ -28,7 +28,12 @@ public class ReconciliationQueryWorker {
     /** 许可提交后再执行QUERY，远端证据即使失租仍可进入Inbox，本地状态须通过fencing。 */
     @Transactional(propagation=Propagation.NEVER)
     public Outcome processLease(JobLease lease) {
-        try(var scope=com.lrj.trade.core.TraceContext.open(lease==null?null:lease.traceParent())) {return processLeaseScoped(lease);}
+        try(var scope=com.lrj.trade.core.TraceContext.open(lease==null?null:lease.traceParent(),0,
+                jobs.traceRecorder(),com.lrj.trade.core.TraceRecorder.Operation.RECON_QUERY)) {
+            var result=processLeaseScoped(lease);
+            if(result!=Outcome.RETRY && result!=Outcome.REVIEW && result!=Outcome.LEASE_LOST) scope.completed();
+            return result;
+        }
     }
     // 仅包单任务执行，不让租户发现或下一任务继承本次上下文。
     private Outcome processLeaseScoped(JobLease lease) {

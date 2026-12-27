@@ -48,7 +48,12 @@ public class PaymentRecoveryWorker {
     /** 即使网络执行后租约失效，可信证据也先独立保存；失效工作者仅不能覆盖任务状态。 */
     @Transactional(propagation=Propagation.NEVER)
     public Outcome processLease(JobLease lease) {
-        try(var scope=com.lrj.trade.core.TraceContext.open(lease==null?null:lease.traceParent())) {return processLeaseScoped(lease);}
+        try(var scope=com.lrj.trade.core.TraceContext.open(lease==null?null:lease.traceParent(),0,
+                jobs.traceRecorder(),com.lrj.trade.core.TraceRecorder.Operation.PAYMENT_RECOVER)) {
+            var result=processLeaseScoped(lease);
+            if(result!=Outcome.RETRY && result!=Outcome.REVIEW && result!=Outcome.LEASE_LOST) scope.completed();
+            return result;
+        }
     }
     // 仅包单任务执行，不让租户发现或下一任务继承本次上下文。
     private Outcome processLeaseScoped(JobLease lease) {

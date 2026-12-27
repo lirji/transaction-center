@@ -15,6 +15,12 @@ import org.springframework.transaction.support.TransactionTemplate;
 /** 数据库租约协议；不执行网络，令牌失败通过调用方事务回滚防止旧工作者提交业务。 */
 @Service
 public class JobLeaseService implements JobSchedulerPort,OutboxReplaySchedulePort {
+    @org.springframework.beans.factory.annotation.Autowired(required=false)
+    private TraceRecorder recorder;
+
+    /** 从当前容器获取可选采集器，避免在多个应用上下文之间共享全局实例。 */
+    public TraceRecorder traceRecorder() { return recorder; }
+
     private final JobLeaseMapper mapper;
     private final long guardedTenant;
 

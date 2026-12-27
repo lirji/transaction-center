@@ -24,6 +24,10 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment: &trade-environment
+      TRADE_TRACING_OTLP_ENABLED: ${TRADE_TRACING_OTLP_ENABLED:-false}
+      TRADE_TRACING_OTLP_ENDPOINT: ${TRADE_TRACING_OTLP_ENDPOINT:-}
+      TRADE_TRACING_MAX_SPANS_PER_SECOND: ${TRADE_TRACING_MAX_SPANS_PER_SECOND:-100}
+      TRADE_TRACING_ROOT_SAMPLING_PER_TEN_THOUSAND: ${TRADE_TRACING_ROOT_SAMPLING_PER_TEN_THOUSAND:-0}
       SPRING_PROFILES_ACTIVE: ${TRADE_SPRING_PROFILES:-}
       TRADE_BIND: 0.0.0.0
       TRADE_DB_URL: ${TRADE_DB_URL:-jdbc:mysql://infra-mysql84:3306/transaction_center?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true}

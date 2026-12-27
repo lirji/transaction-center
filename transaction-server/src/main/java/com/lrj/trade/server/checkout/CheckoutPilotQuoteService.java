@@ -98,9 +98,11 @@ public class CheckoutPilotQuoteService {
     }
 
     private SourceEvidence source(String quoteId) {
-        try {
-            return commerce.get().uri(SOURCE_PATH, quoteId)
-                .header("traceparent",com.lrj.trade.core.TraceContext.outboundParent()).retrieve().body(SourceEvidence.class);
+        try(var scope=com.lrj.trade.core.TraceContext.outbound(com.lrj.trade.core.TraceRecorder.Operation.CHECKOUT_QUOTE)) {
+            var evidence=commerce.get().uri(SOURCE_PATH, quoteId)
+                .header("traceparent",com.lrj.trade.core.TraceContext.currentParent()).retrieve().body(SourceEvidence.class);
+            scope.completed();
+            return evidence;
         } catch (RestClientResponseException failure) {
             if (Set.of(404, 409).contains(failure.getStatusCode().value())) {
                 throw new TradeException(CONFLICT, "商城报价已失效或不在试点范围");

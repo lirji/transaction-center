@@ -52,13 +52,13 @@ final class AlipayGateway implements AutoCloseable {
         var limit=permits.computeIfAbsent(entry.profile().channelMerchantNo(),key->new Semaphore(4));
         if(!limit.tryAcquire()) { count(operation,"busy"); return null; }
         CompletableFuture<HttpResponse<byte[]>> future=null;
-        try {
+        try(var scope=com.lrj.trade.core.TraceContext.outbound(com.lrj.trade.core.TraceRecorder.Operation.ALIPAY)) {
             String body=AlipayBindings.JSON.writeValueAsString(fields);
             String auth="app_id="+entry.appId()+",nonce="+UUID.randomUUID()+",timestamp="+clock.millis();
             String signature=sign(entry.signer(),auth+"\nPOST\n"+operation.path+"\n"+body+"\n");
             var request=HttpRequest.newBuilder(origin.resolve(operation.path))
                 .header("Content-Type","application/json; charset=utf-8").header("Accept","application/json")
-                .header("traceparent",com.lrj.trade.core.TraceContext.outboundParent())
+                .header("traceparent",com.lrj.trade.core.TraceContext.currentParent())
                 .header("alipay-request-id",UUID.randomUUID().toString())
                 .header("Authorization",V3+" "+auth+",sign="+signature)
                 .POST(HttpRequest.BodyPublishers.ofString(body)).timeout(Duration.ofNanos(budget-(System.nanoTime()-start))).build();
@@ -80,6 +80,7 @@ final class AlipayGateway implements AutoCloseable {
             byte[] envelope=AlipayBindings.JSON.writeValueAsBytes(List.of(timestamp,nonce,proof,
                 Base64.getEncoder().encodeToString(response.body())));
             require(System.nanoTime()-start<budget);
+            scope.completed();
             count(operation,"verified");
             return new Signed(json,envelope,"ali-v3-"+Checks.hash(operation.name(),timestamp,nonce,proof));
         } catch(InterruptedException interrupted) {

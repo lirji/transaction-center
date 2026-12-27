@@ -36,7 +36,12 @@ public class RefundCompensationWorker {
     /** 旧租约不能提交申请；确定冲突转人工核对，数据库瞬态错误保留原号重试。 */
     @Transactional(propagation=Propagation.NEVER)
     public Outcome processLease(JobLease lease) {
-        try(var scope=com.lrj.trade.core.TraceContext.open(lease==null?null:lease.traceParent())) {return processLeaseScoped(lease);}
+        try(var scope=com.lrj.trade.core.TraceContext.open(lease==null?null:lease.traceParent(),0,
+                jobs.traceRecorder(),com.lrj.trade.core.TraceRecorder.Operation.REFUND_COMPENSATE)) {
+            var result=processLeaseScoped(lease);
+            if(result!=Outcome.RETRY && result!=Outcome.REVIEW && result!=Outcome.LEASE_LOST) scope.completed();
+            return result;
+        }
     }
     // 仅包单任务执行，不让租户发现或下一任务继承本次上下文。
     private Outcome processLeaseScoped(JobLease lease) {

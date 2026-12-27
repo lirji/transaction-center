@@ -54,7 +54,7 @@ final class WechatGateway implements AutoCloseable {
         var limit=permits.computeIfAbsent(merchant,key->new Semaphore(4));
         if(!limit.tryAcquire()) { count(operation,"busy"); return null; }
         CompletableFuture<HttpResponse<byte[]>> future=null;
-        try {
+        try(var scope=com.lrj.trade.core.TraceContext.outbound(com.lrj.trade.core.TraceRecorder.Operation.WECHAT)) {
             String path=operation.path.formatted(number,merchant);
             String nonce=UUID.randomUUID().toString().replace("-",""),time=Long.toString(clock.instant().getEpochSecond());
             String body=fields.isEmpty()?"":JSON.writeValueAsString(fields);
@@ -64,7 +64,7 @@ final class WechatGateway implements AutoCloseable {
             String auth=RSA+" mchid=\""+merchant+"\",nonce_str=\""+nonce+"\",timestamp=\""+time
                 +"\",serial_no=\""+entry.serial()+"\",signature=\""+Base64.getEncoder().encodeToString(rsa.sign())+"\"";
             var builder=HttpRequest.newBuilder(origin.resolve(path)).header("Authorization",auth)
-                .header("traceparent",com.lrj.trade.core.TraceContext.outboundParent())
+                .header("traceparent",com.lrj.trade.core.TraceContext.currentParent())
                 .header("Accept","application/json").header("Content-Type","application/json")
                 .timeout(Duration.ofNanos(budget-(System.nanoTime()-start)));
             var request=("GET".equals(operation.method)?builder.GET():builder.POST(HttpRequest.BodyPublishers.ofString(body))).build();
@@ -80,6 +80,7 @@ final class WechatGateway implements AutoCloseable {
             byte[] evidence=JSON.writeValueAsBytes(List.of(single(headers,"Wechatpay-Serial"),single(headers,"Wechatpay-Timestamp"),
                 single(headers,"Wechatpay-Nonce"),proof,Base64.getEncoder().encodeToString(raw)));
             require(System.nanoTime()-start<budget);
+            scope.completed();
             count(operation,"verified");
             return new Signed(node,"wx-v3-"+Checks.hash(operation.name(),number,proof),evidence);
         } catch(InterruptedException interrupted) {

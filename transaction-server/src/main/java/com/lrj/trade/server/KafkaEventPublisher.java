@@ -35,10 +35,13 @@ public final class KafkaEventPublisher implements EventPublisherPort,AutoCloseab
         if(topic==null) throw new IllegalArgumentException("事件类型不在固定主题映射内");
         var record=new ProducerRecord<String,String>(topic,message.partitionKey(),message.payload());
         record.headers().add("eventId",message.eventId().getBytes(StandardCharsets.UTF_8));
-        record.headers().add("traceparent",TraceContext.parentForEvent(message.traceId()).getBytes(StandardCharsets.UTF_8));
-        try {
+        // 仅同根事件可作为本次任务的子调用。历史重放保持原事件标识。
+        boolean related=TraceContext.current()!=null && TraceContext.current().uuid().equalsIgnoreCase(message.traceId());
+        try(var scope=related?TraceContext.outbound(TraceRecorder.Operation.KAFKA_PUBLISH):null) {
+            record.headers().add("traceparent",TraceContext.parentForEvent(message.traceId()).getBytes(StandardCharsets.UTF_8));
             var ack=producer.send(record).get(15000,TimeUnit.MILLISECONDS);
             if(ack==null || !topic.equals(ack.topic()) || !ack.hasOffset()) throw new IllegalStateException("Kafka确认与发送主题不一致");
+            if(scope!=null) scope.completed();
             return new Receipt(message.eventId(),ack.topic(),ack.partition(),ack.offset());
         } catch(InterruptedException interrupted) {
             Thread.currentThread().interrupt(); throw new IllegalStateException("Kafka发送等待被中断");

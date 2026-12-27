@@ -34,7 +34,12 @@ PILOT_DEFAULTS = {
     'TRADE_CHECKOUT_PILOT_MEMBER_LINKS': '',
     'TRADE_CHECKOUT_PILOT_SKU_LINKS': '',
 }
+TRACING_DEFAULTS = {
+    'TRADE_TRACING_OTLP_ENABLED': 'false', 'TRADE_TRACING_OTLP_ENDPOINT': '',
+    'TRADE_TRACING_MAX_SPANS_PER_SECOND': '100', 'TRADE_TRACING_ROOT_SAMPLING_PER_TEN_THOUSAND': '0',
+}
 DEFAULTS = {
+    **TRACING_DEFAULTS,
     **PILOT_DEFAULTS,
     'TRADE_WORKER_GUARDED_TENANT': '0',
     'TRADE_ADMIN_EVIDENCE_ENABLED': 'false', 'TRADE_ADMIN_QUERY_CONCURRENCY': '4',
@@ -94,6 +99,9 @@ def main():
     assert default['trade-worker']['environment']['TRADE_PAYMENT_RISK_ENABLED'] == 'false'
     assert roles['trade-worker']['environment']['TRADE_WORKER_GUARDED_TENANT'] == '17'
     custom = resolve(overrides)['services']
+    for key, value in TRACING_DEFAULTS.items():
+        assert default['trade-worker']['environment'][key] == value
+        assert custom['trade-worker']['environment'][key] == overrides[key]
     for key, value in overrides.items():
         assert custom['trade-api']['environment'][key] == value, key
     for key in ['TRADE_ADMIN_EVIDENCE_ENABLED', 'TRADE_ORDER_ATTRIBUTION_ENABLED',

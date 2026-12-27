@@ -78,10 +78,10 @@ public final class RiskPlatformPaymentRiskProvider implements PaymentRiskProvide
             "accountNo",e.accountRef(),"amount",e.amount(),"currency",e.currency(),
             "eventTime",e.requestedAt().toString(),"transactionStatus","UNKNOWN");
         CompletableFuture<HttpResponse<byte[]>> pending=null;
-        try {
+        try(var scope=com.lrj.trade.core.TraceContext.outbound(com.lrj.trade.core.TraceRecorder.Operation.RISK)) {
             var request=HttpRequest.newBuilder(endpoint).timeout(Duration.ofNanos(budget))
                 .header("Authorization","Bearer "+token).header("Content-Type","application/json")
-                .header("traceparent",com.lrj.trade.core.TraceContext.outboundParent())
+                .header("traceparent",com.lrj.trade.core.TraceContext.currentParent())
                 .header("X-Correlation-Id",e.evaluationNo())
                 .POST(HttpRequest.BodyPublishers.ofByteArray(JSON.writeValueAsBytes(body))).build();
             pending=client.sendAsync(request,info->new LimitedBody(MAX_BYTES));
@@ -93,6 +93,7 @@ public final class RiskPlatformPaymentRiskProvider implements PaymentRiskProvide
             var result=parse(e,txn,JSON.readTree(response.body()));
             if(System.nanoTime()-start>=budget) return waitFor(e,"timeout");
             count(result.action()==Action.WAIT?"review":result.action().name());
+            scope.completed();
             return result;
         } catch(InterruptedException interrupted) {
             Thread.currentThread().interrupt();
