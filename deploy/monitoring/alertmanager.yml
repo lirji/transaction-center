@@ -1,0 +1,42 @@
+# 交易中心专用路由。Prometheus external_labels 必须包含 environment 和 cluster。
+route:
+  # 缺失或未知等级走值班通道，避免新规则静默丢失。
+  receiver: trade-oncall
+  group_by: [environment, cluster, alertname, job, domain, state]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 30m
+  routes:
+    - matchers: ['severity="warning"']
+      receiver: trade-operations
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 4h
+
+inhibit_rules:
+  # 只压制同一资金状态已升级的低等级通知。缺标签时保留两条，不能跨库抑制。
+  - source_matchers:
+      - 'alertname="TradeFinancialBacklogSaturated"'
+      - 'severity="critical"'
+      - 'environment=~".+"'
+      - 'cluster=~".+"'
+      - 'domain=~".+"'
+      - 'state=~".+"'
+    target_matchers:
+      - 'alertname=~"TradeFinancialCallbackReview|TradeFinancialBacklogDelayed"'
+      - 'severity="warning"'
+    equal: [environment, cluster, domain, state]
+
+receivers:
+  - name: trade-oncall
+    webhook_configs:
+      - url_file: /run/secrets/trade-oncall-url
+        send_resolved: true
+        http_config:
+          follow_redirects: false
+  - name: trade-operations
+    webhook_configs:
+      - url_file: /run/secrets/trade-operations-url
+        send_resolved: true
+        http_config:
+          follow_redirects: false

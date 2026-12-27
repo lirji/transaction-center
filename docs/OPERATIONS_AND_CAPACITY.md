@@ -200,3 +200,20 @@ curl -fsS http://127.0.0.1:8400/actuator/health
 | TradeAutomaticAdmissionBlocked | 自动准入持续暂停 1 分钟 | 先确认采样有效，再核对磁盘与积压恢复水位和人工策略 |
 
 后两项仅在启用[磁盘与积压自动准入](AUTOMATIC_ADMISSION_DESIGN.md)后生效。比例以配置的暂停阈值为分母，可超过 1。无有效样本时返回 NaN，自动准入保持关闭。磁盘指标只来自已核对的数据库卷。上线前按真实容量校准阈值，使用 `bash scripts/verify-monitoring.sh` 离线回放，核对预警、暂停与恢复。告警本身不修改开关。
+
+## P13 告警通知与恢复
+
+[Alertmanager 配置](../deploy/monitoring/alertmanager.yml) 适用于交易中心专用实例。共用平台应将路由限定在交易中心子树内，并为抑制规则的来源和目标同时添加服务匹配条件，保留平台原有根路由。不要将此文件作为 Prometheus 规则加载。Prometheus 的 `rule_files` 仅加载 `*-alerts.yml`，用 `alerting.alertmanagers` 指向环境内的 Alertmanager。
+
+每套规则仍只覆盖一个环境的一套共享主库。Prometheus 在 `global.external_labels` 中提供非空 `environment` 和 `cluster`，后者在同一环境内唯一标识该套交易系统。同库高可用副本向 Alertmanager 发送前应统一副本标签，保留业务实例的 instance。分组键包含环境、集群、告警名、job、资金域与状态，同组各实例仍在 Webhook 的 alerts 数组中逐条呈现。
+
+| 等级 | 接收端 | 首次等待 | 同组变化检查 | 持续提醒 |
+| --- | --- | --- | --- | --- |
+| critical 或未识别等级 | trade-oncall | 10 秒 | 1 分钟 | 30 分钟 |
+| warning | trade-operations | 30 秒 | 5 分钟 | 4 小时 |
+
+两路都启用恢复通知。挂载只读 Secret 文件 `/run/secrets/trade-oncall-url` 和 `/run/secrets/trade-operations-url`，各含对应接收端的完整 HTTPS URL。配置禁止跟随重定向。不要把真实 URL、令牌、业务明细或审批凭证写进仓库和告警标签。装载前用 `amtool check-config` 校验，持久化 Alertmanager 数据目录以保留通知记录。接收端按环境、groupKey 和各条 fingerprint 维护状态，区分 firing 和 resolved，重复投递应幂等。网络超时可能发生在接收成功之后。
+
+同一环境、集群、资金域、状态的积压达到计数上限时，抑制对应的回调复核或积压超时提醒。四个标签任一缺失时保留通知。其他域、状态及观测失联告警照常投递。上限告警解除而低等级问题仍存在时，低等级通知重新生效。先核对每条告警的状态和样本新鲜度，再确认业务恢复，不能依据一条恢复消息执行补偿或解冻。
+
+执行 `bash scripts/verify-notifications.sh` 校验原配置并启动一次性无外网容器，仅缩短分组等待与变化检查间隔。两个本地回环路径接收合成通知，验证规则分流、跨环境隔离、重复上报、503 重试、抑制解除和恢复。CI 同步执行。长周期持续提醒、真实接收端、值班确认与高可用切换仍需在获授权环境单独验收。
