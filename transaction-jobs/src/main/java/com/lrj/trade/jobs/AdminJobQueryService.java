@@ -16,7 +16,8 @@ public class AdminJobQueryService {
     public AdminNumberedPage<AdminJobView> numberedPage(long tenant, AdminQuery query, long page) {
         Checks.positive(tenant);
         var at = mapper.now();
-        return AdminNumberedPage.of(page, query.limit(), mapper.pageCount(tenant, query, at), at,
+        return AdminNumberedPage.read(page, query.limit(), at,
+                () -> mapper.pageCount(tenant, query, at),
                 offset -> mapper.pageAtOffset(tenant, query, at, offset));
     }
 

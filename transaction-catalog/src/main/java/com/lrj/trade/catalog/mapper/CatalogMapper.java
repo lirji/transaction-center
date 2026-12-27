@@ -47,7 +47,7 @@ public interface CatalogMapper {
     List<AdminProduct> listAdminProducts(@Param("tenant") long tenant,@Param("q") AdminQuery query);
     /** 查询总量使用与游标列表相同的租户及筛选条件。 */
     long listAdminProductsCount(@Param("tenant") long tenant,@Param("q") AdminQuery query);
-    /** 在服务端核对过总量后对同一查询范围取指定页。 */
+    /** 按稳定顺序取指定偏移的页内记录，首页从零开始。 */
     List<AdminProduct> listAdminProductsAtOffset(@Param("tenant") long tenant,@Param("q") AdminQuery query, @Param("offset") long offset);
 
     /** 更新运营展示元数据，已冻结报价和 SKU 版本保持各自原有事实。 */

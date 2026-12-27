@@ -19,6 +19,6 @@ public interface ChannelMapper {
     List<ChannelConfiguration> list(@Param("tenant") long tenant,@Param("after") long after,@Param("limit") int limit);
     /** 与旧列表共享查询范围，计算指定条件下的全量条数。 */
     long listCount(@Param("tenant") long tenant);
-    /** 取准确总量已核对后的页内安全投影。 */
+    /** 按稳定顺序取指定偏移的页内记录，首页从零开始。 */
     List<ChannelConfiguration> listAtOffset(@Param("tenant") long tenant, @Param("limit") int limit, @Param("offset") long offset);
 }

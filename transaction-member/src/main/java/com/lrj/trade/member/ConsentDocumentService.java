@@ -22,7 +22,8 @@ public class ConsentDocumentService {
     @Transactional(readOnly = true, timeout = 3, isolation = Isolation.REPEATABLE_READ, propagation = Propagation.REQUIRES_NEW)
     public AdminNumberedPage<Document> numberedDocuments(long tenant, int limit, long page) {
         Checks.positive(tenant);
-        return AdminNumberedPage.of(page, limit, mapper.listDocumentsCount(tenant), Instant.now(),
+        return AdminNumberedPage.read(page, limit, Instant.now(),
+                () -> mapper.listDocumentsCount(tenant),
                 offset -> mapper.listDocumentsAtOffset(tenant, limit, offset));
     }
 

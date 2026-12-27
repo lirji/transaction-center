@@ -25,7 +25,8 @@ public class MemberService implements MemberTradingPort {
     public AdminNumberedPage<Member> numberedPage(long tenant, AdminQuery query, long page) {
         Checks.positive(tenant);
         var at = Instant.now();
-        return AdminNumberedPage.of(page, query.limit(), mapper.listAdminMembersCount(tenant, query), at,
+        return AdminNumberedPage.read(page, query.limit(), at,
+                () -> mapper.listAdminMembersCount(tenant, query),
                 offset -> mapper.listAdminMembersAtOffset(tenant, query, offset));
     }
 

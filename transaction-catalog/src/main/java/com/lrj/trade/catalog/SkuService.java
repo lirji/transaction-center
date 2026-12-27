@@ -25,7 +25,8 @@ public class SkuService {
     public AdminNumberedPage<Sku> numberedDraftSkus(long tenant, long product, int limit, long page) {
         Checks.positive(tenant);
         Checks.positive(product);
-        return AdminNumberedPage.of(page, limit, mapper.listDraftSkusCount(tenant, product), Instant.now(),
+        return AdminNumberedPage.read(page, limit, Instant.now(),
+                () -> mapper.listDraftSkusCount(tenant, product),
                 offset -> mapper.listDraftSkusAtOffset(tenant, product, limit, offset));
     }
 

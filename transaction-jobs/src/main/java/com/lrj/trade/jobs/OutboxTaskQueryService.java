@@ -20,7 +20,8 @@ public class OutboxTaskQueryService implements OutboxTaskQueryPort {
     public AdminNumberedPage<View> numberedPage(long tenant, String state, int limit, long page) {
         Checks.positive(tenant);
         if (state == null || !QUEUE_STATES.contains(state)) throw AdminQuery.invalid();
-        return AdminNumberedPage.of(page, limit, mapper.publicationTasksCount(tenant, state), Instant.now(),
+        return AdminNumberedPage.read(page, limit, Instant.now(),
+                () -> mapper.publicationTasksCount(tenant, state),
                 offset -> mapper.publicationTasksAtOffset(tenant, state, limit, offset).stream()
                         .map(OutboxTaskQueryService::safeView).toList());
     }

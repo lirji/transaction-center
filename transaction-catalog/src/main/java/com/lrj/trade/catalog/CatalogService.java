@@ -24,7 +24,8 @@ public class CatalogService implements CatalogPort {
     public AdminNumberedPage<AdminProduct> numberedPage(long tenant, AdminQuery query, long page) {
         Checks.positive(tenant);
         var at = Instant.now();
-        return AdminNumberedPage.of(page, query.limit(), mapper.listAdminProductsCount(tenant, query), at,
+        return AdminNumberedPage.read(page, query.limit(), at,
+                () -> mapper.listAdminProductsCount(tenant, query),
                 offset -> mapper.listAdminProductsAtOffset(tenant, query, offset));
     }
 

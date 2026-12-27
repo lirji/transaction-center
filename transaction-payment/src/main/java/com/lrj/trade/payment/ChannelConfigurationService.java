@@ -26,7 +26,8 @@ public class ChannelConfigurationService {
     @Transactional(readOnly = true, timeout = 3, isolation = Isolation.REPEATABLE_READ, propagation = Propagation.REQUIRES_NEW)
     public AdminNumberedPage<ChannelView> numberedChannels(long tenant, int limit, long page) {
         Checks.positive(tenant);
-        return AdminNumberedPage.of(page, limit, mapper.listCount(tenant), clock.instant(),
+        return AdminNumberedPage.read(page, limit, clock.instant(),
+                () -> mapper.listCount(tenant),
                 offset -> mapper.listAtOffset(tenant, limit, offset).stream()
                         .map(ChannelConfigurationService::safeView).toList());
     }

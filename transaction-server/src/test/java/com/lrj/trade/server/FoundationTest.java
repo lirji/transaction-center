@@ -7373,6 +7373,40 @@ class FoundationTest {
         assertEquals(ledger.items().getLast(), last.items().getFirst());
     }
 
+    /** 后台首页沿用同一分页策略，任务租约仍使用数据库时刻，发布任务不丢弃异常键。 */
+    @Test void numberedCatalogAndJobListsReuseShortPages() {
+        var f = paymentFixture(3);
+        long tenant = f.actor().tenantId();
+        var order = factOrder(f, "short-catalog");
+        publishDocument(f.actor(), "v1");
+        var all = new com.lrj.trade.core.query.AdminQuery(0, 20, null, null, Map.of());
+        var quoteService = application.getBean(com.lrj.trade.catalog.AdminQuoteQueryService.class);
+        var jobs = application.getBean(com.lrj.trade.jobs.AdminJobQueryService.class);
+        var events = application.getBean(OutboxOperationsService.class);
+        var tasks = application.getBean(OutboxTaskQueryPort.class);
+        var products = checkShortPage("products", page -> catalog.numberedPage(tenant, all, page), 1);
+        long product = Long.parseLong(products.items().getFirst().productId());
+        var variants = checkShortPage("skus", page -> skus.numberedDraftSkus(tenant, product, 20, page), 1);
+        assertEquals(Long.toString(f.sku()), variants.items().getFirst().skuId());
+        var quotesPage = checkShortPage("quotes", page -> quoteService.numberedPage(tenant, all, page), 1);
+        assertEquals(order.quoteId(), quotesPage.items().getFirst().quoteId());
+        checkShortPage("members", page -> members.numberedPage(tenant, all, page), 1);
+        checkShortPage("documents", page -> documents.numberedDocuments(tenant, 20, page), 1);
+        var channels = checkShortPage("channels", page -> paymentChannels.numberedChannels(tenant, 20, page), 1);
+        assertEquals(2, channels.totalCount());
+        checkShortPage("publications", page -> events.numberedPage(tenant, "PENDING", 100, page), 1);
+        checkShortPage("publication-tasks", page -> tasks.numberedPage(tenant, "READY", 100, page), 1);
+        var ready = new com.lrj.trade.core.query.AdminQuery(0, 100, null, null,
+                Map.of("jobType", "OUTBOX_PUBLISH", "leaseExpired", false));
+        var jobPage = checkShortPage("jobs", page -> jobs.numberedPage(tenant, ready, page), 2);
+        assertTrue(jobPage.items().stream().allMatch(row -> !row.leaseExpired() && "OUTBOX_PUBLISH".equals(row.jobType())));
+        assertEquals(0, skus.numberedDraftSkus(tenant + 100000, product, 20, 1).totalCount());
+        var full = probe.measure(() -> paymentChannels.numberedChannels(tenant, 2, 1));
+        assertEquals(2, full.statements());
+        assertEquals(channels.items(), full.value().items());
+        assertEquals(channels.items().getLast(), paymentChannels.numberedChannels(tenant, 1, 999).items().getFirst());
+    }
+
     /** 用同一批不足一页的数据请求第二页，走原先的先计数路径，校正回第一页后逐项比较。 */
     private <T> com.lrj.trade.core.query.AdminNumberedPage<T> checkShortPage(String name,
             java.util.function.LongFunction<com.lrj.trade.core.query.AdminNumberedPage<T>> read, int expected) {

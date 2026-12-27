@@ -24,7 +24,7 @@ public interface SkuMapper {
     List<Sku> listDraftSkus(@Param("tenant") long tenant, @Param("productId") long productId, @Param("after") long after, @Param("limit") int limit);
     /** 与旧列表共享查询范围，计算指定条件下的全量条数。 */
     long listDraftSkusCount(@Param("tenant") long tenant, @Param("productId") long productId);
-    /** 取准确总量已核对后的页内安全投影。 */
+    /** 按稳定顺序取指定偏移的页内记录，首页从零开始。 */
     List<Sku> listDraftSkusAtOffset(@Param("tenant") long tenant, @Param("productId") long productId, @Param("limit") int limit, @Param("offset") long offset);
 
     /** 会员只读取已发布版本快照，不暴露未发布草稿。 */

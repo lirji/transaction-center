@@ -22,7 +22,8 @@ public class OutboxOperationsService {
     public AdminNumberedPage<OutboxPublication> numberedPage(long tenant, String state, int limit, long page) {
         Checks.positive(tenant);
         if (state == null || !QUEUE_STATES.contains(state)) throw AdminQuery.invalid();
-        return AdminNumberedPage.of(page, limit, mapper.pageCount(tenant, state), Instant.now(),
+        return AdminNumberedPage.read(page, limit, Instant.now(),
+                () -> mapper.pageCount(tenant, state),
                 offset -> mapper.pageAtOffset(tenant, state, limit, offset));
     }
 
