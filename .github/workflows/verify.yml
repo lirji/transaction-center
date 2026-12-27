@@ -158,7 +158,7 @@ jobs:
           java-version: '21'
           cache: maven
       - name: Fence primary, promote replica and recover broker backlog
-        run: mvn -B -Dtest=PaymentRecoveryIT -Dsurefire.failIfNoSpecifiedTests=false test > build-recovery.log 2>&1
+        run: bash scripts/verify-tracing.sh --recovery > build-recovery.log 2>&1
       - name: Check recovery and capacity evidence
         id: evidence
         run: python3 scripts/readiness/payment.py recovery-drill

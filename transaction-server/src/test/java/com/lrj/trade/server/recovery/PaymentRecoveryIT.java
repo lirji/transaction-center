@@ -89,14 +89,18 @@ class PaymentRecoveryIT {
 
     @Test @Timeout(540)
     void fencedSwitchAndBrokerRecoveryConserveFunds() throws Exception {
-        var data=new ConsoleBusinessSeed(context,ISSUER).seed();
+        Map<String,String> data;
+        try(var scope=TraceContext.open(null,10000)) {
+            data=new ConsoleBusinessSeed(context,ISSUER).seed();
+        }
         switchDatabase(data);
         var docker=DockerClientFactory.instance().client();
         String bootstrap=KAFKA.getBootstrapServers();
         try(var publisher=new KafkaEventPublisher(new KafkaProducer<String,String>(
                 KafkaEventPublisher.producerProperties(bootstrap)),"drill.")) {
+            var probe=new RecoveryObservation(publisher,context.getBean(OutboxQueueSnapshotPort.class));
             var worker=new OutboxPublishWorker(context.getBean(JobLeaseService.class),
-                    context.getBean(OutboxDeliveryPort.class),publisher,transactions);
+                    context.getBean(OutboxDeliveryPort.class),probe,transactions);
             long outage=System.nanoTime();
             docker.pauseContainerCmd(KAFKA.getContainerId()).exec();
             try {
@@ -110,11 +114,14 @@ class PaymentRecoveryIT {
                 assertEquals(0,count("SELECT COUNT(*) FROM tc_outbox WHERE status='SENT'"));
                 assertEquals(2*SAMPLE+2,count("SELECT COUNT(*) FROM tc_payment_receipt WHERE disposition='NORMAL'"));
                 assertEquals(2*SAMPLE+2,count("SELECT COUNT(*) FROM tc_outbox WHERE event_type='trade.order-paid.v1'"));
+                probe.awaitNotification(false,evidence);
             } finally {
                 docker.unpauseContainerCmd(KAFKA.getContainerId()).exec();
             }
             evidence.put("brokerPauseMs",elapsed(outage));
             drain(worker,bootstrap);
+            probe.awaitNotification(true,evidence);
+            probe.writeCorrelation(Files.createDirectories(Path.of("target/recovery")));
         }
         Path file=Path.of("target/recovery/payment.json");
         Files.createDirectories(file.getParent());

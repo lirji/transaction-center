@@ -10,6 +10,8 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, build_opener, ProxyHandler
 
+if not __debug__:
+    raise RuntimeError('演练必须启用 Python 断言')
 port = int(sys.argv[1])
 url = f'http://127.0.0.1:{port}'
 auth = base64.b64encode(('admin:' + os.environ['TRADE_DRILL_PASSWORD']).encode()).decode()
@@ -47,6 +49,47 @@ if sys.argv[2:] == ['--ready']:
     # 首次启动先等待实际查询后端，避免首批日志在 Loki 就绪之前丢失。
     await_data('loki/loki/api/v1/labels', lambda data: data.get('status') == 'success')
     await_data('tempo/api/search?limit=1', lambda data: 'traces' in data or 'metrics' in data)
+    sys.exit(0)
+
+def verify_recovery():
+    directory = Path('transaction-server/target/recovery')
+    trace, failed, recovered = (directory / 'correlation.txt').read_text().splitlines()
+    assert re.fullmatch('[0-9a-f]{32}', trace)
+    assert failed != recovered and all(re.fullmatch('[0-9a-f]{16}', i) for i in (failed, recovered))
+
+    def attempts(data):
+        # 同一轮种子会产生多条事件，必须按实际发布尝试定位，不能只匹配操作名。
+        rows = spans(data)
+        selected = []
+        for attempt, result in [(failed, 'error'), (recovered, 'completed')]:
+            workers = [s for s in rows if hex_id(s['spanId']) == attempt and s['name'] == 'OUTBOX_PUBLISH']
+            sends = [s for s in rows if hex_id(s.get('parentSpanId', '')) == attempt and s['name'] == 'KAFKA_PUBLISH']
+            if len(workers) != 1 or len(sends) != 1:
+                return []
+            for span in workers + sends:
+                assert hex_id(span['traceId']) == trace
+                code = span.get('status', {}).get('code', 'STATUS_CODE_UNSET')
+                assert code == ('STATUS_CODE_ERROR' if result == 'error' else 'STATUS_CODE_UNSET')
+                selected.append((span, result))
+        assert selected[0][0]['parentSpanId'] == selected[2][0]['parentSpanId']
+        return selected
+
+    selected = attempts(await_data('tempo/api/traces/' + trace, attempts))
+    expected = {f"traceId={trace} spanId={hex_id(s['spanId'])} operation={s['name']} result={result}"
+                for s, result in selected}
+    assert len(expected) == 4
+    query = urlencode({'query': '{service_name="transaction-center"} |= "' + trace + '"', 'limit': 1000})
+    await_data('loki/loki/api/v1/query_range?' + query,
+               lambda data: expected <= {v[1] for stream in data['data']['result'] for v in stream['values']})
+    report = directory / 'payment.json'
+    metrics = json.loads(report.read_text())
+    metrics['correlatedPublishSpans'] = len(expected)
+    report.write_text(json.dumps(metrics, indent=2))
+    print('已核对同一事件失败和恢复的发布任务、Kafka 调用及对应日志')
+
+
+if sys.argv[2:] == ['--recovery']:
+    verify_recovery()
     sys.exit(0)
 
 trace = Path('transaction-server/target/otlp-drill-id').read_text()

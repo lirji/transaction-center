@@ -1,0 +1,16 @@
+# 仅供 verify-tracing.sh --recovery 使用，Grafana 与采集端沿用同一临时网络。
+services:
+  relay:
+    image: python:3.12-alpine@sha256:bc21b0346f531d55bcf3759f1f03df668fa0f0ba6bb1f5fa50f395f9dd680ea7
+    command: ["python", "-B", "/relay.py"]
+    volumes: ["../../../scripts/recovery-relay.py:/relay.py:ro"]
+    ports: ["127.0.0.1::8080"]
+  prometheus:
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    volumes:
+      - "./recovery-prometheus.yml:/etc/prometheus/prometheus.yml:ro"
+      - "${TRADE_DRILL_CONFIG:?}/rules.yml:/etc/prometheus/rules.yml:ro"
+  alertmanager:
+    image: prom/alertmanager:v0.28.1@sha256:27c475db5fb156cab31d5c18a4251ac7ed567746a2483ff264516437a39b15ba
+    command: ["--config.file=/run/secrets/drill.yml", "--cluster.listen-address="]
+    volumes: ["${TRADE_DRILL_CONFIG:?}:/run/secrets:ro"]

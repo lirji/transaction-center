@@ -36,10 +36,12 @@ class PaymentEvidenceTest(unittest.TestCase):
         sample = dict(concurrency=2, receipts=100, p95Micros=500, p99Micros=700, elapsedMs=40,
                       peakSampledConnections=2, poolLimit=10)
         metrics = dict(baseline=sample, burst=dict(sample, concurrency=4), brokerPauseMs=1000,
+                       firingWaitMs=900, resolvedWaitMs=100, correlatedPublishSpans=4,
                        switchThroughFirstNewReceiptMs=500, backlog=600, drainMs=2000, pendingAfterDrain=0,
                        verifiedEventsAtSwitch=50, missingCommittedLedgerRows=0, paidEventsRead=202,
                        verifiedLedgerRowsAtSwitch=6, verifiedFinalLedgerRows=207)
         for invalid in [dict(pendingAfterDrain=1), dict(missingCommittedLedgerRows=1),
+                        dict(firingWaitMs=1001), dict(resolvedWaitMs=0), dict(correlatedPublishSpans=3),
                         dict(paidEventsRead=201), dict(burst=sample), dict(baseline=dict(sample, p95Micros=800))]:
             jobs['recovery-drill']['outputs']['metrics'] = json.dumps(dict(metrics, **invalid))
             self.assertFalse(report(jobs, 'abc', '1')['repositoryVerified'])

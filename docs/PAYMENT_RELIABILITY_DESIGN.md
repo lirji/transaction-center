@@ -37,12 +37,14 @@
 
 ### E21、E22 隔离演练
 
-运行 `mvn -B -Dtest=PaymentRecoveryIT -Dsurefire.failIfNoSpecifiedTests=false test`。需要 Java 21、Maven 和支持容器暂停的 Docker。测试只使用本次 Testcontainers 启动的两个 MySQL 8.4.11 节点和单节点 Kafka 3.9.1，不能传入外部数据库或 Broker 地址。业务种子和模拟已验真资金事实通过领域服务写入。
+完整验收运行 `bash scripts/verify-tracing.sh --recovery`。需要 Java 21、Maven、Python 3、OpenSSL、curl 和支持容器暂停的 Docker Compose。单独运行 `mvn -B -Dtest=PaymentRecoveryIT -Dsurefire.failIfNoSpecifiedTests=false test` 仅验证资金恢复和发布重试，不生成完整验收证据。测试只使用本次 Testcontainers 启动的两个 MySQL 8.4.11 节点和单节点 Kafka 3.9.1，不能传入外部数据库或 Broker 地址。业务种子和模拟已验真资金事实通过领域服务写入。
 
 1. 在复制开始后由主库执行迁移。收款提交前主动回滚，退款提交后模拟丢失响应。冻结旧主并实测写入遭拒，读取最终 binlog 文件和位置。副本在 30 秒内未追平时中止，禁止带缺口提升。
 2. 停止复制，提升副本，替换测试连接池并核实服务端编号。按原号核实退款，再接收刚才回滚的收款并重放。核对有序账本、事件 ID、退款笔数及占用。切换时间从开始隔离旧主算至首次新的收款成功，包含核对开销。旧主保持拒写直至销毁。
 3. 暂停 Kafka 容器并要求发布工作者返回可重试结果。积压期间在同一租户分别用 2、4 个线程各提交 100 笔不同的正常收款。报价、下单和支付尝试在计时前准备。延迟按本地域事务耗时升序取第 95、99 项，连接数为采样值，吞吐含线程池启停。并发翻倍不等于请求率翻倍，不以单次 CI 数据承诺生产容量。
 4. 恢复 Kafka 后按生产退避策略每批最多处理 20 条，180 秒内核对全部 V1 事件的确认状态，按分区和偏移逐条比对支付事件原文。核对每笔实收、同币种流水、成功退款及占用上限。恢复期间不得增加或改写账本记录。
+5. 完整演练在暂停期间每秒采样真实队列，经临时中转端交给 Prometheus 抓取。保留 30 秒积压阈值与 60 秒新鲜度，将持续时间从 2 分钟缩短至 5 秒，Alertmanager 分组等待与间隔缩至 1 秒和 2 秒。隔离的 trade-operations Webhook 收到 firing 后才恢复 Kafka。排空并核账后重新采样，要求同一指纹与开始时间的 resolved 到达。两次等待耗时从各自采样开始计算，不代表生产通知时延。
+6. 以首次失败的真实事件为准，从 Grafana 查询 Tempo 和 Loki，核对同一追踪下失败及成功两次任务、对应 Kafka 子调用和四条结果日志。查询标识只写入本地临时文件。验收报告要求 `firingWaitMs`、`resolvedWaitMs` 为正且 `correlatedPublishSpans` 为 4。演练未连接生产告警接收人或生产采集器。
 
 本地结果在 `transaction-server/target/recovery/payment.json`。CI 的 `payment-recovery-evidence` 保留原报告，`payment-readiness.json` 中的 `jobs.recovery-drill.metrics` 包含同一提交的数据。报告缺失、样本不足、账本有缺口或积压未清均阻断仓库验收。失败时先检查复制位点、旧主拒写、事件状态和租约，禁止手改账本或任务状态。
 

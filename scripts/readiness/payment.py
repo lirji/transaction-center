@@ -94,8 +94,10 @@ def recovery_metrics(data):
         return value
 
     for key in ('switchThroughFirstNewReceiptMs', 'verifiedLedgerRowsAtSwitch', 'verifiedEventsAtSwitch',
-                'brokerPauseMs', 'drainMs', 'backlog', 'verifiedFinalLedgerRows', 'paidEventsRead'):
+                'brokerPauseMs', 'drainMs', 'firingWaitMs', 'resolvedWaitMs', 'backlog', 'verifiedFinalLedgerRows', 'paidEventsRead'):
         integer(data, key)
+    if integer(data, 'correlatedPublishSpans') != 4 or data['firingWaitMs'] > data['brokerPauseMs']:
+        raise ValueError('同一发布故障的告警或链路证据不完整')
     if integer(data, 'missingCommittedLedgerRows', 0) or integer(data, 'pendingAfterDrain', 0):
         raise ValueError('存在已提交账本缺口或待发布事件')
     for key, workers in [('baseline', 2), ('burst', 4)]:
