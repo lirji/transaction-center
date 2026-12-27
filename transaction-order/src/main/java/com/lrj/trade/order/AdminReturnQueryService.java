@@ -35,9 +35,15 @@ public class AdminReturnQueryService {
 
     /** 详情与子记录使用一个RR快照，资金和验收事实不由页面拼凑裁决。 */
     public Detail detail(long tenant,String number) {
-        Checks.positive(tenant);Instant at=clock.instant();
-        var view=mapper.find(tenant,number).stream().findFirst().orElseThrow(()->new TradeException("NOT_FOUND","资源不存在"));
-        return new Detail(view,at,view.receiptNo()==null?null:mapper.inspection(tenant,view.receiptNo()).stream().findFirst().orElseThrow(()->new TradeException("EVIDENCE_UNAVAILABLE","验收事实不完整")));
+        Checks.positive(tenant);
+        Instant at = clock.instant();
+        var row = mapper.detail(tenant, number);
+        if (row == null) throw new TradeException("NOT_FOUND", "资源不存在");
+        // 已记载验收编号却缺少同租户事实，不能按未验收返回。
+        if (row.summary().receiptNo() != null && row.inspection() == null) {
+            throw new TradeException("EVIDENCE_UNAVAILABLE", "验收事实不完整");
+        }
+        return new Detail(row.summary(), at, row.inspection());
     }
     /** 展开安全主记录，字段兼容列表，不展开内部持久化实体。 */
     public record Detail(@com.fasterxml.jackson.annotation.JsonUnwrapped AdminReturnView summary,Instant observedAt,AdminInspectionView inspection) {}

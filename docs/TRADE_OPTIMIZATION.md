@@ -326,3 +326,13 @@ AdminOrderQueryService.detail 原先分别查主单、商品行、履约、报�
 AdminNumberedPage.read 在同一只读 RR 快照中先取第一页。若行数小于页容量，直接使用实际行数。满页仍计数，后续页仍先计数并归正页码。不更改映射、排序、过滤、鉴权和响应格式。调用方必须保留 SQL 返回的全部行，不能在 Java 过滤后推断总量。已有订单的多读一行算法和库存预警的分类汇总保持原状。
 
 运行 FoundationTest.numberedTradeListsSkipRedundantCounts，以相同筛选和数据请求第二页，走原有先计数路径归正到第一页，逐项比较内容和总量。AdminQueryTest 覆盖空页、满页、超范围页码与非法参数。单独回退本批可恢复原计数顺序。
+
+### 同数据复测
+
+隔离 MySQL 8.4.11 输出 TRADE_SHORT_PAGE。七个列表各从 2 条降为 1 条，支付尝试从 3 条降为 2 条。八个样本合计 17 → 9 条，减少 47.1%。这是八次独立请求的语句总数。空页、满页及后续页不承诺减少，未测线上延迟。
+
+## 第十七批，退货申请与验收详情
+
+原先已验收详情按申请表 receipt_no 再查验收表 return_no。现按同租户和该编号做左关联，利用 uk_return_number 唯一约束，单独映射验收列，保持原申请编号、状态和版本。未验收返回空验收信息，申请已记载验收编号但关联缺失仍报 EVIDENCE_UNAVAILABLE。退款处理原因保留在任务域端口内，未为减少查询跨域拼接任务表。
+
+FoundationTest.adminQueryRefundsAndReturnInspection 在隔离 MySQL 8.4.11 输出 RETURN_DETAIL pending=1 inspected=1。已验收由原代码的两次读取合为一次，未验收仍为一次。核对退货业务号、验收编号、收货与回库数量、跨租户不可见及 HTTP 版本。缺失关联用模拟 Mapper 验证异常分支。可单独回退本批详情改动，无需改表。

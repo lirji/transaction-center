@@ -7259,8 +7259,27 @@ class FoundationTest {
         var ingress=application.getBean(com.lrj.trade.order.FulfillmentIngressService.class);ingress.deliver(f.actor(),"deliver",order.orderNo(),"source","proof");
         var rma=ingress.createReturn(f.actor(),"rma",Long.parseLong(order.items().getFirst().itemId()),f.warehouse(),2);
         var open=request("GET","/api/v1/trade/admin/returns?status=OPEN&orderNo="+order.orderNo(),"query-admin",null);assertEquals(1,json.readTree(open.body()).path("items").size());
+        var returnQueries = application.getBean(com.lrj.trade.order.AdminReturnQueryService.class);
+        long tenant = f.actor().tenantId();
+        var pending = probe.measure(() -> returnQueries.detail(tenant, rma.resourceNo()));
+        assertEquals(1, pending.statements());
+        assertNull(pending.value().inspection());
+        assertEquals(returnQueries.read(tenant, rma.resourceNo()), pending.value().summary());
         var before=request("GET","/api/v1/trade/admin/returns/"+rma.resourceNo(),"query-admin",null);assertEquals("\"0\"",before.headers().firstValue("ETag").orElseThrow());assertTrue(json.readTree(before.body()).path("inspection").isNull());
         ingress.inspect(f.actor(),"inspect",rma.resourceNo(),0,"PARTIAL",1,"safe-proof");
+        var inspected = probe.measure(() -> returnQueries.detail(tenant, rma.resourceNo()));
+        var summary = inspected.value().summary();
+        assertEquals(returnQueries.read(tenant, rma.resourceNo()), summary);
+        assertEquals(summary.receiptNo(), inspected.value().inspection().receiptNo());
+        assertEquals(inspected.value().inspection(), returnQueries.detail(tenant, summary.businessNo()).inspection());
+        System.out.printf("RETURN_DETAIL pending=%d inspected=%d%n", pending.statements(), inspected.statements());
+        assertEquals(1, inspected.statements());
+        // 模拟关联记录不可用，避免将已验收申请静默展示成待验收。
+        var missing = org.mockito.Mockito.mock(com.lrj.trade.order.mapper.AdminReturnMapper.class);
+        org.mockito.Mockito.when(missing.detail(tenant, rma.resourceNo()))
+            .thenReturn(new com.lrj.trade.order.mapper.AdminReturnMapper.DetailRow(summary, null));
+        var broken = new com.lrj.trade.order.AdminReturnQueryService(missing, clock);
+        assertCode("EVIDENCE_UNAVAILABLE", () -> broken.detail(tenant, rma.resourceNo()));
         var after=request("GET","/api/v1/trade/admin/returns/"+rma.resourceNo(),"query-admin",null);assertEquals(200,after.statusCode(),after.body());assertEquals("\"1\"",after.headers().firstValue("ETag").orElseThrow());
         var inspection=json.readTree(after.body()).path("inspection");assertEquals(2,inspection.path("receivedQuantity").asLong());assertEquals(1,inspection.path("restockQuantity").asLong());assertTrue(inspection.has("recordedAt"));
         assertEquals(404,request("GET","/api/v1/trade/admin/returns/"+rma.resourceNo(),"query-other",null).statusCode());

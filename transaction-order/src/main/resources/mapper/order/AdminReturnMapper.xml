@@ -44,9 +44,12 @@
     SELECT <include refid="columns"/> <include refid="pageScope"/>
     ORDER BY r.id ASC LIMIT #{q.limit} OFFSET #{offset}
   </select>
+  <sql id="byNumber">
+    WHERE r.tenant_id=#{tenant} AND <choose><when test='number.startsWith("TRD-RTN-")'>r.business_no=#{number}</when><otherwise>r.return_no=#{number}</otherwise></choose>
+  </sql>
   <select id="find" resultMap="View" useCache="false" timeout="3">
     SELECT <include refid="columns"/> <include refid="source"/>
-    WHERE r.tenant_id=#{tenant} AND <choose><when test='number.startsWith("TRD-RTN-")'>r.business_no=#{number}</when><otherwise>r.return_no=#{number}</otherwise></choose>
+    <include refid="byNumber"/>
   </select>
   <resultMap id="AdminInspectionView" type="com.lrj.trade.order.model.AdminInspectionView"><constructor>
     <arg column="receiptNo" javaType="java.lang.String"/>
@@ -55,7 +58,18 @@
     <arg column="recordedAt" javaType="java.time.Instant"/>
     <arg column="businessNo" javaType="java.lang.String"/>
   </constructor></resultMap>
-  <select id="inspection" resultMap="AdminInspectionView" useCache="false" timeout="3">
-    SELECT r.return_no AS receiptNo, r.received_quantity AS receivedQuantity, r.restock_quantity AS restockQuantity, r.created_at AS recordedAt,r.business_no AS businessNo FROM tc_return_receipt r WHERE r.tenant_id=#{tenant} AND r.return_no=#{number}
+  <resultMap id="DetailRow" type="com.lrj.trade.order.mapper.AdminReturnMapper$DetailRow">
+    <constructor>
+      <arg resultMap="View" javaType="com.lrj.trade.order.model.AdminReturnView"/>
+      <arg resultMap="AdminInspectionView" columnPrefix="i_" javaType="com.lrj.trade.order.model.AdminInspectionView"/>
+    </constructor>
+  </resultMap>
+  <!-- 申请的 receipt_no 对应验收表的 return_no，由 uk_return_number 保证同租户内唯一。 -->
+  <select id="detail" resultMap="DetailRow" useCache="false" timeout="3">
+    SELECT <include refid="columns"/>, i.return_no AS i_receiptNo, i.received_quantity AS i_receivedQuantity,
+           i.restock_quantity AS i_restockQuantity, i.created_at AS i_recordedAt, i.business_no AS i_businessNo
+    <include refid="source"/>
+    LEFT JOIN tc_return_receipt i ON i.tenant_id = r.tenant_id AND i.return_no = r.receipt_no
+    <include refid="byNumber"/>
   </select>
 </mapper>

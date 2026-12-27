@@ -15,6 +15,9 @@ public interface AdminReturnMapper {
     List<AdminReturnView> pageAtOffset(@Param("tenant") long tenant,@Param("q") AdminQuery q, @Param("offset") long offset);
     /** 精确查询仍必须限定租户，外租户与不存在相同。 */
     List<AdminReturnView> find(@Param("tenant") long tenant,@Param("number") String number);
-    /** 同租户已验证父资源的只读明细。 */
-    List<AdminInspectionView> inspection(@Param("tenant") long tenant,@Param("number") String number);
+    /** 以退货申请为根，同租户关联唯一验收事实，保留尚未验收的申请。 */
+    DetailRow detail(@Param("tenant") long tenant, @Param("number") String number);
+
+    /** 详情投影区分申请与验收两个编号，避免复用列名覆盖主记录。 */
+    record DetailRow(AdminReturnView summary, AdminInspectionView inspection) {}
 }
