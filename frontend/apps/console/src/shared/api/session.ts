@@ -1,4 +1,4 @@
-import type { Failure } from './schemas'
+import type { Failure } from './primitives'
 
 let accessTokenProvider: () => string | undefined = () => undefined
 let unauthorizedHandler: () => void = () => undefined
