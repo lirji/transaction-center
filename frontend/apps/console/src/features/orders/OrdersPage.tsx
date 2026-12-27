@@ -111,7 +111,7 @@ export function OrdersPage({ preview }: { preview?: DesignVariant } = {}) {
     queryKey: ['admin-orders', after, page, pageSize, filters],
     queryFn: async (context) => {
       const numbered = after === '0' ? await api.numberedOrders(page, pageSize, filters, context.signal) : undefined
-      return numbered ?? api.orders({ after, limit: pageSize, ...filters })
+      return numbered ?? api.orders({ after, limit: pageSize, ...filters }, context.signal)
     },
     retry: false,
     enabled: !memberUrlError && !incompleteWindow,

@@ -45,7 +45,7 @@ export function MembersPage() {
   const [reason, setReason] = useState('')
   const [formError, setFormError] = useState('')
   const queryClient = useQueryClient()
-  const query = useNumberedList({ queryKey: ['members', after, pageSize, filters], queryFn: () => api.members({ after, limit: pageSize, ...filters }) }, { path: 'numbered-pages/members', schema: memberSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageItems)
+  const query = useNumberedList({ queryKey: ['members', after, pageSize, filters], queryFn: ({ signal }) => api.members({ after, limit: pageSize, ...filters }, signal) }, { path: 'numbered-pages/members', schema: memberSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageItems)
   const [preview, setPreview] = useState<string>()
   const rowsOnPage = query.data ?? []
   const index = rowsOnPage.findIndex(row => row.memberId === preview)

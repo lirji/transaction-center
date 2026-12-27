@@ -14,10 +14,10 @@ export const paymentsApi = {
     request(`${admin}/payments${pageQuery(query)}`, { signal }, (value) => parsePage(adminPaymentViewSchema, value)),
   payment: (paymentNo: string, signal?: AbortSignal) =>
     request(`${admin}/payments/${encodeURIComponent(paymentNo)}`, { signal }, (value) => parseWith(adminPaymentDetailSchema, value)),
-  paymentAttempts: (paymentNo: string, query: Record<string, QueryScalar> = {}) =>
-    request(`${admin}/payments/${encodeURIComponent(paymentNo)}/attempts${pageQuery(query)}`, undefined, (value) => parsePage(adminAttemptViewSchema, value)),
+  paymentAttempts: (paymentNo: string, query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
+    request(`${admin}/payments/${encodeURIComponent(paymentNo)}/attempts${pageQuery(query)}`, { signal }, (value) => parsePage(adminAttemptViewSchema, value)),
   paymentReceipts: (query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
     request(`${admin}/payment-receipts${pageQuery(query)}`, { signal }, (value) => parsePage(adminReceiptViewSchema, value)),
-  paymentReceipt: (receiptNo: string) =>
-    request(`${admin}/payment-receipts/${encodeURIComponent(receiptNo)}`, undefined, (value) => parseWith(adminReceiptDetailSchema, value)),
+  paymentReceipt: (receiptNo: string, signal?: AbortSignal) =>
+    request(`${admin}/payment-receipts/${encodeURIComponent(receiptNo)}`, { signal }, (value) => parseWith(adminReceiptDetailSchema, value)),
 }

@@ -70,8 +70,8 @@ export function InventoryPage() {
   const [formError, setFormError] = useState('')
   const [confirmation, setConfirmation] = useState<{ payload: Parameters<typeof api.adjustInventory>[0]; balance?: Balance }>()
   const queryClient = useQueryClient()
-  const balances = useNumberedList({ queryKey: ['inventories', balAfter, pageSize, balanceFilters], queryFn: () => api.inventories({ after: balAfter, limit: pageSize, ...balanceFilters }) }, { path: 'numbered-pages/inventories', schema: balanceSchema, after: balAfter, page: balPage, pageSize: pageSize, filters: balanceFilters }, pageItems)
-  const warehouses = useNumberedList({ queryKey: ['warehouses', whAfter, warehouseSize], enabled: balances.isFetched, queryFn: ({ signal }) => api.warehouses(whAfter, warehouseSize, signal) }, { path: 'numbered-pages/warehouses', schema: warehouseSchema, after: whAfter, page: warehousePage, pageSize: warehouseSize }, pageItems)
+  const balances = useNumberedList({ queryKey: ['inventories', balAfter, pageSize, balanceFilters], queryFn: ({ signal }) => api.inventories({ after: balAfter, limit: pageSize, ...balanceFilters }, signal) }, { path: 'numbered-pages/inventories', schema: balanceSchema, after: balAfter, page: balPage, pageSize: pageSize, filters: balanceFilters }, pageItems)
+  const warehouses = useNumberedList({ queryKey: ['warehouses', whAfter, warehouseSize], queryFn: ({ signal }) => api.warehouses(whAfter, warehouseSize, signal) }, { path: 'numbered-pages/warehouses', schema: warehouseSchema, after: whAfter, page: warehousePage, pageSize: warehouseSize }, pageItems)
   const ledgers = useNumberedList({
     queryKey: ['ledgers', ledgerSelection, ledgerAfter, ledgerSize],
     queryFn: ({ signal }) => ledgerSelection
@@ -256,7 +256,7 @@ export function InventoryPage() {
         filters={{ warehouseId: balanceFilters.warehouseId, skuId: balanceFilters.skuId }} />
       <Panel className="table-panel" id="inventory-warehouses" tabIndex={-1}>
           <h2 className="table-title">仓库</h2>
-          {balances.isFetched ? <QueryGate query={warehouses} emptyTitle="没有仓库" emptyDetail="先创建仓库，再做盘点。">
+          <QueryGate query={warehouses} emptyTitle="没有仓库" emptyDetail="先创建仓库，再做盘点。">
             {(rows) => (
               <>
                 <DataTable label="仓库列表">
@@ -269,7 +269,7 @@ export function InventoryPage() {
                 </DataTable>
               </>
             )}
-          </QueryGate> : <StateBanner tone="loading" title="正在读取仓库" detail="先读取当前库存余额，仓库清单随后显示。" />}
+          </QueryGate>
           <NumberedCursorPager numbered={warehouses.numbered} onNumber={setWarehousePage} scope={['warehouses']} after={whAfter} onPage={setWhAfter} pageSize={warehouseSize} onPageSize={setWarehouseSize}
             rows={warehouses.isSuccess ? warehouses.data : undefined} getCursor={(row) => row.id} />
         </Panel>

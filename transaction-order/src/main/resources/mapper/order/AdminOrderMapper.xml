@@ -80,12 +80,12 @@
     WHERE r.tenant_id=#{tenant}
     <include refid="sort"/>
   </select>
+  <sql id="byNumber">
+    WHERE r.tenant_id=#{tenant} AND <choose><when test='number.startsWith("TRD-ORD-")'>r.business_no=#{number}</when><otherwise>r.order_no=#{number}</otherwise></choose>
+  </sql>
   <select id="find" resultMap="View" useCache="false" timeout="3">
     SELECT <include refid="columns"/> <include refid="source"/>
-    WHERE r.tenant_id=#{tenant} AND <choose><when test='number.startsWith("TRD-ORD-")'>r.business_no=#{number}</when><otherwise>r.order_no=#{number}</otherwise></choose>
-  </select>
-  <select id="quoteNumber" resultType="java.lang.String" useCache="false" timeout="3">
-    SELECT business_no FROM tc_quote WHERE tenant_id=#{tenant} AND id=#{quoteId}
+    <include refid="byNumber"/>
   </select>
   <resultMap id="AdminOrderItem" type="com.lrj.trade.order.model.AdminOrderItem"><constructor>
     <arg column="itemId" javaType="java.lang.String"/>
@@ -109,7 +109,21 @@
     <arg column="version" javaType="_long"/>
     <arg column="businessNo" javaType="java.lang.String"/>
   </constructor></resultMap>
-  <select id="fulfillment" resultMap="AdminFulfillmentView" useCache="false" timeout="3">
-    SELECT f.fulfillment_no AS fulfillmentNo, f.delivered_at AS deliveredAt, f.completed_at AS completedAt, f.version AS version,f.business_no AS businessNo FROM tc_order_fulfillment f WHERE f.tenant_id=#{tenant} AND f.order_id=#{number}
+  <resultMap id="DetailHeader" type="com.lrj.trade.order.mapper.AdminOrderMapper$DetailHeader">
+    <constructor>
+      <arg resultMap="View" javaType="com.lrj.trade.order.model.AdminOrderView"/>
+      <arg column="quoteBusinessNo" javaType="java.lang.String"/>
+      <arg resultMap="AdminFulfillmentView" columnPrefix="f_" javaType="com.lrj.trade.order.model.AdminFulfillmentView"/>
+    </constructor>
+  </resultMap>
+  <!-- 两个关联均有租户内唯一键。保留无履约记录的主单，明细另查以避免放大行数。 -->
+  <select id="detailHeader" resultMap="DetailHeader" useCache="false" timeout="3">
+    SELECT <include refid="columns"/>, q.business_no AS quoteBusinessNo,
+           f.fulfillment_no AS f_fulfillmentNo, f.delivered_at AS f_deliveredAt,
+           f.completed_at AS f_completedAt, f.version AS f_version, f.business_no AS f_businessNo
+    <include refid="source"/>
+    LEFT JOIN tc_quote q ON q.tenant_id = r.tenant_id AND q.id = r.quote_id
+    LEFT JOIN tc_order_fulfillment f ON f.tenant_id = r.tenant_id AND f.order_id = r.id
+    <include refid="byNumber"/>
   </select>
 </mapper>

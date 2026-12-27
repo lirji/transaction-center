@@ -55,6 +55,13 @@ export type RefundQueueQuery = {
   approvalDeadlineTo?: string
 }
 
+export type OrderRecordResource = 'admin-payments' | 'admin-receipts' | 'admin-returns'
+
+// 列表与订单分区使用相同的分页投影。页码由 useNumberedList 追加，概览的原始数组独立缓存。
+export function orderRecordListKey(resource: OrderRecordResource, after: string, limit: number, filters: Record<string, QueryScalar>) {
+  return [resource, after, limit, filters] as const
+}
+
 // 编号分页由 useNumberedList 追加页码。概览使用原始数组，单独保留缓存。
 export function refundListKey(filters: Omit<RefundQueueQuery, 'after' | 'limit'>, after: string, limit: number) {
   return ['refunds', after, limit, { ...filters, status: filters.status ?? 'PENDING_APPROVAL' }] as const

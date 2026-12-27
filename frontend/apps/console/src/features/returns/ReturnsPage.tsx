@@ -1,3 +1,4 @@
+import { orderRecordListKey } from '../../shared/api/keys'
 import { useDraftGuard } from '../../shared/ui/useDraftGuard'
 import { focusWorkSection } from '../../shared/ui/listScroll'
 import { WorkSections } from '../../components/WorkspaceNavigation'
@@ -60,14 +61,14 @@ export function ReturnsPage() {
   const incompleteWindow = Boolean(filters.createdFrom) !== Boolean(filters.createdTo)
 
   const list = useNumberedList({
-    queryKey: ['admin-returns', after, pageSize, filters],
-    queryFn: () => api.returns({ after, limit: pageSize, ...filters }),
+    queryKey: orderRecordListKey('admin-returns', after, pageSize, filters),
+    queryFn: ({ signal }) => api.returns({ after, limit: pageSize, ...filters }, signal),
     retry: false,
     enabled: !memberUrlError && !incompleteWindow,
   }, { path: 'numbered-pages/returns', schema: adminReturnViewSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageProjection)
   const detail = useQuery({
     queryKey: ['return', activeNo],
-    queryFn: () => api.returnByNo(activeNo),
+    queryFn: ({ signal }) => api.returnByNo(activeNo, signal),
     enabled: Boolean(activeNo),
     retry: false,
   })

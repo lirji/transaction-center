@@ -50,3 +50,22 @@ it('cancels legacy cursor queries before sending them', async () => {
   await expect(pending).rejects.toBe(parent.signal.reason)
   expect(fetcher).not.toHaveBeenCalled()
 })
+
+it('skips obsolete cursor and detail requests even after a numbered endpoint fallback', async () => {
+  const fetcher = vi.fn()
+  vi.stubGlobal('fetch', fetcher)
+  const parent = new AbortController()
+  const { signal } = parent
+  const cursor = { after: '9007199254740993' }
+  const requests = [
+    api.members(cursor, signal), api.searchProducts(cursor, signal), api.inventories(cursor, signal),
+    api.orders(cursor, signal), api.quotes(cursor, signal), api.jobs(cursor, signal),
+    api.payments(cursor, signal), api.paymentAttempts('PAY-1', cursor, signal),
+    api.paymentReceipts(cursor, signal), api.paymentReceipt('R-1', signal),
+    api.returns(cursor, signal), api.returnByNo('RET-1', signal),
+  ]
+  parent.abort()
+  const results = await Promise.allSettled(requests)
+  for (const result of results) expect(result).toEqual({ status: 'rejected', reason: signal.reason })
+  expect(fetcher).not.toHaveBeenCalled()
+})

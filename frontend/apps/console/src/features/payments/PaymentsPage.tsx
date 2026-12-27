@@ -1,3 +1,4 @@
+import { orderRecordListKey } from '../../shared/api/keys'
 import { SavedFilters } from '../../components/SavedFilters'
 import { paymentLabels } from './paymentLabels'
 import { NumberedPagePager } from '../../components/NumberedPager'
@@ -39,8 +40,8 @@ export function PaymentsPage() {
   const incompleteWindow = Boolean(filters.createdFrom) !== Boolean(filters.createdTo)
 
   const query = useNumberedList({
-    queryKey: ['admin-payments', after, pageSize, filters],
-    queryFn: () => api.payments({ after, limit: pageSize, ...filters }),
+    queryKey: orderRecordListKey('admin-payments', after, pageSize, filters),
+    queryFn: ({ signal }) => api.payments({ after, limit: pageSize, ...filters }, signal),
     retry: false,
     enabled: !memberUrlError && !incompleteWindow,
   }, { path: 'numbered-pages/payments', schema: adminPaymentViewSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageProjection)

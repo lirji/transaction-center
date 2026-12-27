@@ -58,7 +58,7 @@ export function QuotesPage() {
   const incompleteWindow = Boolean(filters.createdFrom) !== Boolean(filters.createdTo)
   const query = useNumberedList({
     queryKey: ['admin-quotes', after, pageSize, filters],
-    queryFn: () => api.quotes({ after, limit: pageSize, ...filters }),
+    queryFn: ({ signal }) => api.quotes({ after, limit: pageSize, ...filters }, signal),
     retry: false,
     enabled: !memberUrlError && !incompleteWindow,
   }, { path: 'numbered-pages/quotes', schema: adminQuoteViewSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageProjection)

@@ -12,8 +12,8 @@ import {
 } from './catalogSchemas'
 
 export const catalogApi = {
-  searchProducts: (query: { after?: string; limit?: number; productNo?: string; skuNo?: string; name?: string; status?: string } = {}) =>
-    request(`${admin}/products/search${pageQuery(query)}`, undefined, (value) => parseArray(adminProductSchema, value)),
+  searchProducts: (query: { after?: string; limit?: number; productNo?: string; skuNo?: string; name?: string; status?: string } = {}, signal?: AbortSignal) =>
+    request(`${admin}/products/search${pageQuery(query)}`, { signal }, (value) => parseArray(adminProductSchema, value)),
   product: (id: string, signal?: AbortSignal) =>
     request(`${admin}/products/${encodeURIComponent(id)}`, { signal }, (value) => parseWith(productSchema, value)),
   createProduct: (body: { productNo: string; name: string; skuNo: string; unitPrice: number; currency: string }) =>
@@ -73,8 +73,8 @@ export const catalogApi = {
       body: JSON.stringify(body),
     }, (value) => parseWith(resourceSchema, value)),
 
-  quotes: (query: Record<string, QueryScalar> = {}) =>
-    request(`${admin}/quotes${pageQuery(query)}`, undefined, (value) => parsePage(adminQuoteViewSchema, value)),
+  quotes: (query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
+    request(`${admin}/quotes${pageQuery(query)}`, { signal }, (value) => parsePage(adminQuoteViewSchema, value)),
   quote: (quoteId: string, signal?: AbortSignal) =>
     request(`${admin}/quotes/${encodeURIComponent(quoteId)}`, { signal }, (value) => parseWith(adminQuoteDetailSchema, value)),
 }

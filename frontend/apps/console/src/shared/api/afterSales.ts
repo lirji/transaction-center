@@ -34,8 +34,8 @@ export const afterSalesApi = {
 
   returns: (query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
     request(`${admin}/returns${pageQuery(query)}`, { signal }, (value) => parsePage(adminReturnViewSchema, value)),
-  returnByNo: (returnNo: string) =>
-    request(`${admin}/returns/${encodeURIComponent(returnNo)}`, undefined, (value) => parseWith(adminReturnDetailSchema, value)),
+  returnByNo: (returnNo: string, signal?: AbortSignal) =>
+    request(`${admin}/returns/${encodeURIComponent(returnNo)}`, { signal }, (value) => parseWith(adminReturnDetailSchema, value)),
   createReturn: (body: { orderItemId: string; warehouseId: string; quantity: number }) =>
     request(`${admin}/returns`, {
       method: 'POST',

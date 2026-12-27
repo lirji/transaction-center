@@ -54,7 +54,7 @@ export function ProductsPage() {
   const [currency, setCurrency] = useState('CNY')
   const [formError, setFormError] = useState('')
   const queryClient = useQueryClient()
-  const query = useNumberedList({ queryKey: ['products', after, pageSize, filters], queryFn: () => api.searchProducts({ after, limit: pageSize, ...filters }) }, { path: 'numbered-pages/products', schema: adminProductSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageItems)
+  const query = useNumberedList({ queryKey: ['products', after, pageSize, filters], queryFn: ({ signal }) => api.searchProducts({ after, limit: pageSize, ...filters }, signal) }, { path: 'numbered-pages/products', schema: adminProductSchema, after: after, page: page, pageSize: pageSize, filters: filters }, pageItems)
   const [preview, setPreview] = useState<string>()
   const rowsOnPage = query.data ?? []
   const index = rowsOnPage.findIndex(row => row.productId === preview)

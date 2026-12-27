@@ -26,8 +26,8 @@ export const ordersApi = {
     for (const [key, value] of Object.entries(filters)) if (value !== undefined && value !== '') query.set(key, String(value))
     return request(`${admin}/exports/orders?${query}`, undefined, (value) => value as Blob, 'blob')
   },
-  orders: (query: Record<string, QueryScalar> = {}) =>
-    request(`${admin}/orders${pageQuery(query)}`, undefined, (value) => parsePage(adminOrderViewSchema, value)),
+  orders: (query: Record<string, QueryScalar> = {}, signal?: AbortSignal) =>
+    request(`${admin}/orders${pageQuery(query)}`, { signal }, (value) => parsePage(adminOrderViewSchema, value)),
   numberedOrders: async (page: number, limit: number, filters: Record<string, QueryScalar>, signal?: AbortSignal) => {
     try {
       return await request(`${admin}/order-pages${numberedPageQuery(page, limit, filters)}`,
