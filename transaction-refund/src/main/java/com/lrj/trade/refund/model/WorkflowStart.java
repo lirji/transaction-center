@@ -1,11 +1,12 @@
 package com.lrj.trade.refund.model;
 
 import com.lrj.trade.core.Checks;
+import com.lrj.trade.core.TraceContext;
 import java.util.UUID;
 import tools.jackson.databind.json.JsonMapper;
 
 /** 对齐 workflow-platform 的 EventEnvelopeV1 和 StartProcessCommandV1，重投使用首次原文。 */
-public record WorkflowStart(String refundNo,String eventId,String payload,String payloadHash,int attempts) {
+public record WorkflowStart(String refundNo,String eventId,String payload,String payloadHash,int attempts,String traceParent) {
     public static final String TOPIC="workflow.command.start.v1";
     private static final JsonMapper JSON=JsonMapper.builder().build();
     /** 流程平台 V1 信封，事件号和租户随首次投递固定。 */
@@ -26,7 +27,7 @@ public record WorkflowStart(String refundNo,String eventId,String payload,String
         var command=new Command("tradeRefundReview",row.refundNo(),row.approvalRef(),"transaction-center",variables);
         String raw=JSON.writeValueAsString(new Envelope(event,1,TOPIC,row.createdAt().toString(),"transaction-center",
             Long.toString(tenant),row.refundNo(),null,command));
-        return new WorkflowStart(row.refundNo(),event,raw,Checks.hash(tenant,row.refundNo(),event,raw),0);
+        return new WorkflowStart(row.refundNo(),event,raw,Checks.hash(tenant,row.refundNo(),event,raw),0,TraceContext.currentParent());
     }
     /** 签名之前拒绝损坏或串租户的持久化消息。 */
     public boolean intact(long tenant) { return payloadHash.equals(Checks.hash(tenant,refundNo,eventId,payload)); }

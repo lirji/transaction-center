@@ -1,3 +1,7 @@
+logging:
+  pattern:
+    # 只关联已规范化的本地 MDC，保留原有日志级别和输出频率。
+    correlation: '[traceId=%X{traceId:-} spanId=%X{spanId:-}] '
 spring:
   application:
     name: transaction-center
@@ -32,6 +36,8 @@ server:
   address: ${TRADE_BIND:127.0.0.1}
   shutdown: graceful
 trade:
+  tracing:
+    root-sampling-per-ten-thousand: ${TRADE_TRACING_ROOT_SAMPLING_PER_TEN_THOUSAND:0}
   settlement:
     benefit-key: ${TRADE_SETTLEMENT_BENEFIT_KEY:}
     marketing-key: ${TRADE_SETTLEMENT_MARKETING_KEY:}

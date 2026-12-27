@@ -1,6 +1,7 @@
 package com.lrj.trade.server;
 
 import com.lrj.trade.core.EventPublisherPort.Receipt;
+import com.lrj.trade.core.TraceContext;
 import com.lrj.trade.refund.model.WorkflowStart;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
@@ -37,6 +38,8 @@ final class RefundWorkflowPublisher implements AutoCloseable {
             mac.init(key);
             var signature=mac.doFinal(item.payload().getBytes(StandardCharsets.UTF_8));
             record.headers().add("workflow-signature-v1",Base64.getUrlEncoder().withoutPadding().encode(signature));
+            // 追踪头只用于观测，流程签名与实例去重仍只依赖原始合同。
+            record.headers().add("traceparent",TraceContext.currentParent().getBytes(StandardCharsets.US_ASCII));
             var ack=producer.send(record).get(15,TimeUnit.SECONDS);
             if(!ack.hasOffset()) throw new IllegalStateException("缺少审批投递位置");
             return new Receipt(item.eventId(),ack.topic(),ack.partition(),ack.offset());

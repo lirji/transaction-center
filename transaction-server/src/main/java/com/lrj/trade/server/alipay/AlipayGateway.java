@@ -58,6 +58,7 @@ final class AlipayGateway implements AutoCloseable {
             String signature=sign(entry.signer(),auth+"\nPOST\n"+operation.path+"\n"+body+"\n");
             var request=HttpRequest.newBuilder(origin.resolve(operation.path))
                 .header("Content-Type","application/json; charset=utf-8").header("Accept","application/json")
+                .header("traceparent",com.lrj.trade.core.TraceContext.outboundParent())
                 .header("alipay-request-id",UUID.randomUUID().toString())
                 .header("Authorization",V3+" "+auth+",sign="+signature)
                 .POST(HttpRequest.BodyPublishers.ofString(body)).timeout(Duration.ofNanos(budget-(System.nanoTime()-start))).build();

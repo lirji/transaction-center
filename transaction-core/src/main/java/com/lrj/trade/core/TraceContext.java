@@ -26,6 +26,11 @@ public record TraceContext(String traceId,String spanId,boolean sampled) {
     public static TraceContext root() { return new TraceContext(randomHex(16),randomHex(8),false); }
     /** 每次服务或任务处理创建新span，保持同一追踪根和采样位。 */
     public TraceContext child() { return new TraceContext(traceId,randomHex(8),sampled); }
+    /** 每次出站独立生成客户端 span，不污染调用线程或把外部响应头当父上下文。 */
+    public static String outboundParent() {
+        var current=CURRENT.get();
+        return (current==null?root():current.child()).parent();
+    }
     /** 坏头忽略；较新版本仅解释已知前缀，扩展内容从不存储或输出。 */
     public static TraceContext parse(String value) {
         if(value==null || value.length()<55 || value.length()>512 || value.indexOf(',')>=0) return null;
@@ -39,7 +44,14 @@ public record TraceContext(String traceId,String spanId,boolean sampled) {
         return new TraceContext(trace,span,(Integer.parseInt(prefix.substring(53,55),16)&1)!=0);
     }
     /** 入口和持久任务均创建子span，显式close恢复嵌套线程及MDC状态。 */
-    public static Scope open(String parent) { var parsed=parse(parent);return new Scope(parsed==null?root():parsed.child()); }
+    public static Scope open(String parent) { return open(parent,0); }
+    /** 仅对缺少合法上游的入口根按万分比采样，持久任务和有效父链保持原采样位。 */
+    public static Scope open(String parent,int rootSamplePerTenThousand) {
+        var parsed=parse(parent);
+        if(parsed!=null) return new Scope(parsed.child());
+        boolean sample=rootSamplePerTenThousand>0 && java.util.concurrent.ThreadLocalRandom.current().nextInt(10000)<rootSamplePerTenThousand;
+        return new Scope(new TraceContext(randomHex(16),randomHex(8),sample));
+    }
     /** Kafka按持久事件根发送；补漏或人工重放不得用当前请求根覆盖原事件。 */
     public static String parentForEvent(String uuid) {
         String trace=UUID.fromString(uuid).toString().replace("-","");

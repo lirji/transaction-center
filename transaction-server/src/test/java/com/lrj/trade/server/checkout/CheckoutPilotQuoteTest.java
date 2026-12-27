@@ -712,6 +712,7 @@ class CheckoutPilotQuoteTest {
                 try (exchange) {
                     String path = exchange.getRequestURI().getPath();
                     if (!("Bearer " + OUTGOING_TOKEN).equals(exchange.getRequestHeaders().getFirst("Authorization"))
+                            || com.lrj.trade.core.TraceContext.parse(exchange.getRequestHeaders().getFirst("traceparent"))==null
                             || !TENANT.equals(exchange.getRequestHeaders().getFirst("X-Trade-Tenant"))) {
                         exchange.sendResponseHeaders(403, -1);
                     } else if (path.endsWith("/" + UNAVAILABLE_QUOTE)) {

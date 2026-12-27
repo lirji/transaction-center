@@ -99,7 +99,8 @@ public class CheckoutPilotQuoteService {
 
     private SourceEvidence source(String quoteId) {
         try {
-            return commerce.get().uri(SOURCE_PATH, quoteId).retrieve().body(SourceEvidence.class);
+            return commerce.get().uri(SOURCE_PATH, quoteId)
+                .header("traceparent",com.lrj.trade.core.TraceContext.outboundParent()).retrieve().body(SourceEvidence.class);
         } catch (RestClientResponseException failure) {
             if (Set.of(404, 409).contains(failure.getStatusCode().value())) {
                 throw new TradeException(CONFLICT, "商城报价已失效或不在试点范围");

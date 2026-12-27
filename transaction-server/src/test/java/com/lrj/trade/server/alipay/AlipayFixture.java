@@ -60,6 +60,7 @@ public class AlipayFixture implements PaymentNotificationVerifier, PaymentProduc
         public final PaymentChannelAdapter adapter;
         public final com.lrj.trade.refund.RefundChannelAdapter refunds;
         private volatile String refundRequest;
+        final List<String> traces=new java.util.concurrent.CopyOnWriteArrayList<>();
         public final List<String> paths=new java.util.concurrent.CopyOnWriteArrayList<>();
         public volatile String external,amount;
         volatile String response;
@@ -77,6 +78,7 @@ public class AlipayFixture implements PaymentNotificationVerifier, PaymentProduc
                     check.initVerify(app.getPublic());
                     check.update((parts[0]+"\n"+x.getRequestMethod()+"\n"+path+"\n"+body+"\n").getBytes(UTF_8));
                     if(!parts[0].startsWith("app_id="+APP+",nonce=") || !check.verify(Base64.getDecoder().decode(parts[1]))) return;
+                    traces.add(x.getRequestHeaders().getFirst("traceparent"));
                     paths.add(path);
                     if(delay>0) Thread.sleep(delay);
                     var json=AlipayBindings.JSON.readTree(body);
