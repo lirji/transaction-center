@@ -1,4 +1,4 @@
-import { Link, useLocation } from 'react-router-dom'
+import { HistoryLink } from '../components/AuditNavigation'
 import { Select } from '../components/Select'
 import { useDraftGuard } from '../shared/ui/useDraftGuard'
 import { ApiProblem, isUncertainWrite, isVersionConflict } from '../shared/api/client'
@@ -36,7 +36,6 @@ function ReviewDialog({ kind, target, version, status, label, changed, close }: 
   const client = useQueryClient()
   const channel = kind === 'CHANNEL'
   const [ticket, setTicket] = useState('')
-  const { search } = useLocation()
   const initial = channel ? (status === 'ACTIVE' ? 'FREEZE' : 'REOPEN') : 'ESCALATE'
   const [action, setAction] = useState<keyof typeof actions>(initial)
   const validTicket = ticketPattern.test(ticket)
@@ -66,7 +65,6 @@ function ReviewDialog({ kind, target, version, status, label, changed, close }: 
   const guard = useDraftGuard(channel ? '渠道启停申请' : '差异复核意见',
     !checkFirst && Boolean(ticket || action !== initial))
   const trace = submit.error instanceof ApiProblem && submit.error.traceId ? ' 追踪编号 ' + submit.error.traceId : ''
-  const logSearch = new URLSearchParams({ resourceType: channel ? 'PAYMENT_CHANNEL' : 'RECONCILIATION_CASE', resourceRef: target })
   const submitted = submit.variables
   const confirmBox = useRef<HTMLDivElement>(null)
   const result = useRef<HTMLDivElement>(null)
@@ -146,8 +144,7 @@ function ReviewDialog({ kind, target, version, status, label, changed, close }: 
           {!checkFirst && !changed && !row.canRequest && !row.canReview && <p>{row.status === 'PENDING' ? '等待其他有权限的人员复核。' : '当前版本无可执行操作。'}</p>}
         </> : null}
         {(checkFirst || query.isError) && <footer className="modal-actions">
-          <Link className="button secondary" state={channel ? { channelSearch: search } : undefined}
-            to={'/operation-logs?' + logSearch}>查看操作日志</Link>
+          <HistoryLink type={channel ? 'PAYMENT_CHANNEL' : 'RECONCILIATION_CASE'} id={target} label="查看操作日志" />
           <Button loading={query.isFetching} onClick={() => void query.refetch()}>{query.isError ? '重试读取申请' : '重新核对申请'}</Button>
         </footer>}
       </div>

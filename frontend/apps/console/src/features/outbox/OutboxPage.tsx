@@ -1,14 +1,13 @@
 import { useDraftGuard } from '../../shared/ui/useDraftGuard'
-import { HistoryLink } from '../../components/ChangeSummary'
 import { operationLabel } from '../../shared/ui/operationLabels'
 import { WorkSections } from '../../components/WorkspaceNavigation'
 import { NumberedCursorPager } from '../../components/NumberedPager'
 import { outboxPublicationSchema, outboxTaskSchema } from '../../shared/api/schemas'
-import { useLocalListPage, useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
-import { usePageSize } from '../../shared/ui/usePageSize'
+import { useNumberedList, pageItems } from '../../shared/ui/useNumberedList'
+import { useQueueSearch } from '../../shared/ui/useQueueSearch'
 import { Select } from '../../components/Select'
 import { useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { AuditRowNotice, HistoryLink } from '../../components/AuditNavigation'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Field, Modal, PageHeader, Panel, StateBanner, DataTable } from '../../components/ui'
 import { api, ApiProblem, isUncertainWrite, isVersionConflict, type OutboxPublication } from '../../shared/api/client'
@@ -22,18 +21,16 @@ const queueStates = ['REVIEW', 'PENDING', 'SENT'] as const
 export function OutboxPage() {
   const auth = useAuth()
   const canReplay = auth.hasScope(TRADE_EVENTS_REPLAY)
-  const [params, setParams] = useSearchParams()
-  const state = queueStates.find((value) => value === params.get('state')) ?? 'REVIEW'
-  const [taskState, setTaskState] = useState<'READY' | 'RUNNING' | 'DONE' | 'REVIEW'>('REVIEW')
-  const [after, setAfter, page, setPage] = useLocalListPage<string>('0')
-  const [pageSize, setPageSize] = usePageSize('outbox', 50, () => setAfter('0'))
-  const [taskAfter, setTaskAfter, taskPage, setTaskPage] = useLocalListPage<string>('0')
-  const [taskSize, setTaskSize] = usePageSize('outbox-tasks', 50, () => setTaskAfter('0'))
+  const { state, setState, after, setAfter, page, setPage, pageSize, setPageSize } =
+    useQueueSearch('outbox', queueStates)
+  const { state: taskState, setState: setTaskState, after: taskAfter, setAfter: setTaskAfter,
+    page: taskPage, setPage: setTaskPage, pageSize: taskSize, setPageSize: setTaskSize } =
+    useQueueSearch('outbox-tasks', ['REVIEW', 'READY', 'RUNNING', 'DONE'], 'task')
   const [selected, setSelected] = useState<OutboxPublication>()
   const [reason, setReason] = useState('')
   const [ticketRef, setTicketRef] = useState('')
   const queryClient = useQueryClient()
-  const publications = useNumberedList({ queryKey: ['outbox', state, after, pageSize], queryFn: ({ signal }) => api.outboxPublications(state, after, pageSize, signal) }, { path: 'numbered-operations/outbox-publications', schema: outboxPublicationSchema, after: after, page: page, pageSize: pageSize, filters: { state } }, pageItems)
+  const publications = useNumberedList({ refetchOnMount: 'always', queryKey: ['outbox', state, after, pageSize], queryFn: ({ signal }) => api.outboxPublications(state, after, pageSize, signal) }, { path: 'numbered-operations/outbox-publications', schema: outboxPublicationSchema, after: after, page: page, pageSize: pageSize, filters: { state } }, pageItems)
   const tasks = useNumberedList({ queryKey: ['outbox-tasks', taskState, taskAfter, taskSize], enabled: publications.isFetched, queryFn: ({ signal }) => api.outboxTasks(taskState, taskAfter, taskSize, signal) }, { path: 'numbered-operations/outbox-tasks', schema: outboxTaskSchema, after: taskAfter, page: taskPage, pageSize: taskSize, filters: { state: taskState } }, pageItems)
   const replay = useMutation({
     mutationFn: (payload: { eventId: string; expectedVersion: number; reason: string; ticketRef: string }) =>
@@ -84,26 +81,28 @@ export function OutboxPage() {
         <div className="queue-heading"><h2 className="table-title">发布事件</h2><p>按发布状态筛选后核对事件与业务对象。</p></div>
         <div className="queue-filter queue-filter-inline">
           <Field label="发布状态">
-            <Select value={state} onChange={(value) => { setParams({ state: value }, { replace: true }); setAfter('0') }}>
+            <Select value={state} onChange={setState}>
               <option value="REVIEW">{operationLabel('REVIEW')}</option>
               <option value="PENDING">{operationLabel('PENDING')}</option>
               <option value="SENT">{operationLabel('SENT')}</option>
             </Select>
           </Field>
         </div>
-        <QueryGate query={publications} emptyTitle="没有发布记录" emptyDetail="当前状态下没有 Outbox 元数据。">
+        {publications.isSuccess && !publications.isFetching && <AuditRowNotice ids={publications.data.map(row => row.eventId)} />}
+        <QueryGate waitForFresh query={publications} emptyTitle="没有发布记录" emptyDetail="当前状态下没有 Outbox 元数据。">
           {(rows) => (
             <>
               <DataTable label="事件发布列表" className="trade-list-table pin-actions">
                 <thead><tr><th>事件编号</th><th>事件类型</th><th>业务对象 ID</th><th>发布状态</th><th>失败次数</th><th className="time-cell">最近失败（北京时间）</th><th>最近错误</th><th>重放次数</th><th>操作</th></tr></thead>
                 <tbody>
                   {rows.map((row) => (
-                    <tr key={row.id}>
+                    <tr key={row.id} id={`source-${row.eventId}`}>
                       <td className="mono">{row.eventId}</td>
                       <td>{row.eventType}</td><td className="mono">{row.aggregateId}</td>
                       <td><Badge tone={row.status === 'REVIEW' ? 'warn' : 'neutral'}>{operationLabel(row.status)}</Badge></td>
                       <td>{row.failureCount}</td><td className="time-cell">{formatBeijingTime(row.lastFailureAt)}</td><td>{row.lastError ?? '—'}</td><td>{row.replayCount}</td>
                       <td>
+                        <span className="audit-action-ref" aria-hidden="true">事件 {row.eventId}</span>
                         <Button
                           tone="ghost"
                           aria-haspopup="dialog"
@@ -112,6 +111,7 @@ export function OutboxPage() {
                         >
                           重放
                         </Button>
+                        <HistoryLink type="OUTBOX" id={row.eventId} inline />
                       </td>
                     </tr>
                   ))}
@@ -127,7 +127,7 @@ export function OutboxPage() {
         <h2 className="table-title">维护任务</h2>
         <div className="queue-filter queue-filter-inline">
           <Field label="维护任务状态">
-            <Select value={taskState} onChange={(value) => { setTaskState(value as typeof taskState); setTaskAfter('0') }}>
+            <Select value={taskState} onChange={setTaskState}>
               <option value="REVIEW">{operationLabel('REVIEW')}</option>
               <option value="READY">{operationLabel('READY')}</option>
               <option value="RUNNING">{operationLabel('RUNNING')}</option>

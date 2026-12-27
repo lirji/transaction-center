@@ -1,5 +1,6 @@
+import { HistoryLink } from '../../components/AuditNavigation'
 import { DraftReset } from '../../shared/ui/DraftReset'
-import { ChangeSummary, HistoryLink } from '../../components/ChangeSummary'
+import { ChangeSummary } from '../../components/ChangeSummary'
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, ConfirmDialog, Field, PageHeader, Panel, StackForm, StateBanner, CopyValue } from '../../components/ui'

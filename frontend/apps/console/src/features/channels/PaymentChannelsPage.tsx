@@ -1,6 +1,6 @@
 import { DraftReset } from '../../shared/ui/DraftReset'
 import { validCursor } from '../../shared/api/keys'
-import { Link, useLocation } from 'react-router-dom'
+import { AuditRowNotice, HistoryLink } from '../../components/AuditNavigation'
 import { useAdminListSearch } from '../../shared/ui/useAdminListSearch'
 import { OperationsReview } from '../OperationsReview'
 import { WorkSections } from '../../components/WorkspaceNavigation'
@@ -15,7 +15,6 @@ import { MutationBanner, QueryGate } from '../../shared/ui/QueryGate'
 import { parseChannelCode, parseCurrencyCode, parseHttpsUrl } from '../../shared/api/validate'
 
 export function PaymentChannelsPage() {
-  const { search } = useLocation()
   const { after: cursor, setAfter, page, setPage, pageSize, setPageSize } = useAdminListSearch('payment-channels')
   const after = validCursor(cursor) ? cursor : '0'
   const [channelCode, setChannelCode] = useState('')
@@ -37,7 +36,7 @@ export function PaymentChannelsPage() {
   }
 
   const queryClient = useQueryClient()
-  const query = useNumberedList({ queryKey: ['payment-channels', after, pageSize], queryFn: ({ signal }) => channelApi.paymentChannels(after, pageSize, signal) }, { path: 'numbered-pages/payment-channels', schema: channelViewSchema, after: after, page: page, pageSize: pageSize }, pageItems)
+  const query = useNumberedList({ refetchOnMount: 'always', queryKey: ['payment-channels', after, pageSize], queryFn: ({ signal }) => channelApi.paymentChannels(after, pageSize, signal) }, { path: 'numbered-pages/payment-channels', schema: channelViewSchema, after: after, page: page, pageSize: pageSize }, pageItems)
   const create = useMutation({
     mutationFn: channelApi.createPaymentChannel,
     onSuccess: async () => {
@@ -78,7 +77,8 @@ export function PaymentChannelsPage() {
       <div className="registry-layout">
         <Panel id="channel-list" tabIndex={-1} className="table-panel">
           <h2 className="table-title">渠道绑定</h2>
-          <QueryGate query={query} emptyTitle="没有渠道" emptyDetail="尚未登记支付渠道。">
+          {query.isSuccess && !query.isFetching && <AuditRowNotice ids={query.data.map(row => row.channelId)} />}
+          <QueryGate waitForFresh query={query} emptyTitle="没有渠道" emptyDetail="尚未登记支付渠道。">
             {(rows) => (
               <>
                 <div className="channel-counts">
@@ -90,7 +90,7 @@ export function PaymentChannelsPage() {
                   <thead><tr><th>渠道编码</th><th>渠道 ID</th><th>逻辑商户号</th><th>渠道商户号</th><th>币种</th><th>回跳配置编号</th><th>绑定状态</th><th>版本</th><th>操作</th></tr></thead>
                   <tbody>
                     {rows.map((row) => (
-                      <tr key={row.channelId}>
+                      <tr key={row.channelId} id={`source-${row.channelId}`}>
                         <td>{row.channelCode}</td>
                         <td className="mono">{row.channelId}</td>
                         <td className="mono">{row.merchantNo}</td>
@@ -100,10 +100,10 @@ export function PaymentChannelsPage() {
                         <td><Badge tone={row.status === 'ACTIVE' ? 'good' : 'danger'}>{row.status === 'ACTIVE' ? '已启用' : '已冻结'}</Badge></td>
                         <td>{row.version}</td>
                         <td className="channel-actions">
+                          <span className="audit-action-ref" aria-hidden="true">渠道 {row.channelId} · {row.channelCode}</span>
                           <OperationsReview kind="CHANNEL" target={row.channelId} version={row.version} status={row.status}
                             label={row.channelCode + ' · ' + row.channelMerchantNo + ' · ' + row.currency} />
-                          <Link className="button ghost" state={{ channelSearch: search }}
-                            to={'/operation-logs?' + new URLSearchParams({ resourceType: 'PAYMENT_CHANNEL', resourceRef: row.channelId })}>查日志</Link>
+                          <HistoryLink type="PAYMENT_CHANNEL" id={row.channelId} inline />
                         </td>
                       </tr>
                     ))}

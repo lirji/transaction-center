@@ -1,3 +1,4 @@
+import { AuditSourceLink } from '../../components/AuditNavigation'
 import { ReviewDrawer } from '../../components/ReviewDrawer'
 import { NumberedPagePager } from '../../components/NumberedPager'
 import { useNumberedList, auditProjection } from '../../shared/ui/useNumberedList'
@@ -82,7 +83,7 @@ function ResourceReference({ row }: { row: OperationAuditEntry }) {
   const { search, state } = useLocation()
   const route = detailRoutes.get(row.resourceType)
   return route && row.resourceId
-    ? <Link state={{ fromAudit: search, channelSearch: state?.channelSearch, auditRow: row.id }} to={`${route}/${encodeURIComponent(row.resourceId)}`} className="mono">{row.resourceId}</Link>
+    ? <Link state={{ fromAudit: search, auditOrigin: state?.auditOrigin, auditRow: row.id }} to={`${route}/${encodeURIComponent(row.resourceId)}`} className="mono">{row.resourceId}</Link>
     : <span className="mono">{dash(row.resourceId)}</span>
 }
 
@@ -121,7 +122,7 @@ function OperationRows({ rows }: { rows: OperationAuditEntry[] }) {
       footer={<>
         <Button onClick={() => setPreview(undefined)}>关闭速览</Button>
         {route && current.resourceId && <Link className="button primary"
-          state={{ fromAudit: search, auditPreview: current.id, auditRow: current.id, channelSearch: state?.channelSearch }}
+          state={{ fromAudit: search, auditPreview: current.id, auditRow: current.id, auditOrigin: state?.auditOrigin }}
           to={route + '/' + encodeURIComponent(current.resourceId)}>查看对象详情</Link>}
       </>}>
       <div><dt>结果</dt><dd><Badge tone={statusTone(current.result)}>{current.result === 'RECORDED' ? '已记录' : refundAuditResults[current.result] ?? current.result}</Badge></dd></div>
@@ -207,9 +208,7 @@ export function OperationLogsPage() {
 
   return (
     <div className="workspace queue-workspace">
-      <PageHeader title="操作日志" actions={typeof state?.channelSearch === 'string' &&
-        <Link className="button secondary" to={{ pathname: '/payment-channels', search: state.channelSearch }}
-          state={{ restoreListScroll: true }}>返回支付渠道</Link>} description="查看当前租户已记录的交易业务操作。" />
+      <PageHeader title="操作日志" actions={state?.auditOrigin && <AuditSourceLink />} description="查看当前租户已记录的交易业务操作。" />
       <div className="section-gap">
         <Panel className="table-panel queue-results">
           <div className="queue-heading"><h2 className="table-title">操作日志记录</h2><p>按业务对象与时间范围追溯操作。</p></div>
