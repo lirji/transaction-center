@@ -336,3 +336,15 @@ AdminNumberedPage.read 在同一只读 RR 快照中先取第一页。若行数�
 原先已验收详情按申请表 receipt_no 再查验收表 return_no。现按同租户和该编号做左关联，利用 uk_return_number 唯一约束，单独映射验收列，保持原申请编号、状态和版本。未验收返回空验收信息，申请已记载验收编号但关联缺失仍报 EVIDENCE_UNAVAILABLE。退款处理原因保留在任务域端口内，未为减少查询跨域拼接任务表。
 
 FoundationTest.adminQueryRefundsAndReturnInspection 在隔离 MySQL 8.4.11 输出 RETURN_DETAIL pending=1 inspected=1。已验收由原代码的两次读取合为一次，未验收仍为一次。核对退货业务号、验收编号、收货与回库数量、跨租户不可见及 HTTP 版本。缺失关联用模拟 Mapper 验证异常分支。可单独回退本批详情改动，无需改表。
+
+## 第十八批，商品、会员、渠道和任务分页
+
+商品、草稿 SKU、报价、会员、协议文档、支付渠道、事件、投递任务和后台任务共九类列表复用 AdminNumberedPage.read。首页非空且不足一页时直接用返回行数作为总数。满页仍精确计数，后续页先查总数再归正偏移。后台任务仍从数据库读取一次时间，租约筛选与展示共用该时间。
+
+FoundationTest.numberedCatalogAndJobListsReuseShortPages 对同一数据集请求首页与越界第二页，比较总数、顺序、完整内容和 SQL 次数，并覆盖跨租户、恰好满页和超大页码。[分支验证](https://github.com/lirji/transaction-center/actions/runs/52049224985) 的隔离 MySQL 8.4 中八类样本各从 2 条降至 1 条，后台任务从 3 条降至 2 条，九次请求合计 19 → 10 条。
+
+## 第十九批，审计、资金和对账分页
+
+操作审计、退款历史、资金明细、对账差异和处置指令使用相同策略。退款历史保留独立快照、查阅登记和结果留痕。订单的额外一行探测、库存预警与关联报表已有的聚合总数继续沿用各自实现。
+
+FoundationTest.numberedAuditAndFinancialListsKeepEvidence 和 numberedReconciliationListsKeepFilters 核对两种读取顺序、币种、编号、状态和租户隔离。[分支验证](https://github.com/lirji/transaction-center/actions/runs/52049224985) 的隔离 MySQL 8.4 中退款历史 5 → 4 条，其余四类各 2 → 1 条。两批合计 14 次非空且不足一页的独立请求，SQL 从 32 条降至 18 条，减少 43.75%。空页、满页与后续页不承诺节省语句，实际响应时间仍需按流量分布测量。两批均可按提交独立回退，无表结构或接口变更。
