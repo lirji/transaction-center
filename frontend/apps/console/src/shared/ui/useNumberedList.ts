@@ -29,6 +29,7 @@ export function useNumberedList<Row, Data>(options: {
   queryFn: (context: QueryFunctionContext) => Promise<Data>
   enabled?: boolean
   retry?: boolean
+  refetchOnMount?: 'always'
 }, source: NumberedSource<Row>, project: (data: NumberedPage<Row>) => Data) {
   const result = useQuery({
     ...options,
