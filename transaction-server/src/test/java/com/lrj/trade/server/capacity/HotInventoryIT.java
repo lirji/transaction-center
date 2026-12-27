@@ -159,6 +159,34 @@ class HotInventoryIT {
 
     @Autowired PlatformTransactionManager transactions;
 
+    /** 直接读取只借还一次，组合事务能读取未提交订单，跨会员失败不污染调用方事务。 */
+    @Test
+    void orderReadSharesConnectionAndRespectsOwnership() {
+        gate.current = new HotSkuAdmission(32, 4096);
+        var requests = seed(101, 100, 2);
+        var first = requests.getFirst();
+        var other = requests.getLast();
+        var created = submit(first);
+        assertNotNull(created.order);
+        var baseline = poolSample();
+        var order = orders.read(first.actor, created.order);
+        var delta = poolSample().since(baseline);
+        assertEquals(1, delta.acquired());
+        assertEquals(1, delta.returned());
+        assertEquals(2, order.items().size());
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            var nested = submit(other);
+            assertNotNull(nested.order);
+            assertEquals(nested.order, orders.read(other.actor, nested.order).orderNo());
+            var denied = assertThrows(TradeException.class, () -> orders.read(other.actor, created.order));
+            assertEquals("NOT_FOUND", denied.code());
+            assertFalse(status.isRollbackOnly());
+            status.setRollbackOnly();
+        });
+        assertEquals(0, gate.current.trackedKeys());
+        verifyStock(first.actor.tenantId(), List.of(created));
+    }
+
     @Test @Timeout(60)
     void busyLastSkuSkipsWritesAndAllowsReplayAndRetry() throws Exception {
         gate.current=new HotSkuAdmission(1,4096);
