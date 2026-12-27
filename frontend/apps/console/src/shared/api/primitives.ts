@@ -44,3 +44,26 @@ export function parseWith<T>(schema: z.ZodType<T>, value: unknown): T {
 export function parseArray<T>(schema: z.ZodType<T>, value: unknown): T[] {
   return parseWith(z.array(schema), value)
 }
+
+export const commandResourceSchema = z.object({
+  resourceNo: z.string(),
+  status: z.string(),
+  version: z.number().int().min(0),
+})
+export type CommandResource = z.infer<typeof commandResourceSchema>
+
+export const updateVersionSchema = z.object({ version: z.int().nonnegative() })
+
+export function pageSchema<T extends z.ZodType>(item: T) {
+  return z.object({
+    items: z.array(item),
+    nextAfter: z.string().regex(/^[1-9][0-9]{0,18}$/).nullable(),
+    hasMore: z.boolean(),
+    observedAt: isoDateTime,
+  })
+}
+export type Page<T> = { items: T[]; nextAfter: string | null; hasMore: boolean; observedAt: string }
+
+export function parsePage<T>(schema: z.ZodType<T>, value: unknown): Page<T> {
+  return parseWith(pageSchema(schema), value)
+}

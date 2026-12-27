@@ -10,6 +10,7 @@ import com.lrj.trade.order.MerchantService;
 import com.lrj.trade.order.model.ShippingAddress;
 import com.lrj.trade.server.TradeApplication;
 import com.zaxxer.hikari.HikariDataSource;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.file.*;
 import java.sql.Connection;
 import java.util.*;
@@ -38,6 +39,7 @@ class HotInventoryIT {
     private static final String ISSUER="https://hot.test";
     @Container static final MySQLContainer MYSQL=new MySQLContainer("mysql:8.4.11").withDatabaseName("transaction_hot_it");
     @Autowired HikariDataSource pool;
+    @Autowired MeterRegistry meters;
     @Autowired JdbcTemplate jdbc;
     @Autowired MemberService members;
     @Autowired MerchantService merchants;
@@ -63,11 +65,15 @@ class HotInventoryIT {
         static final ThreadLocal<Probe> active=new ThreadLocal<>();
         int statements;
         boolean insert;
+        boolean checkAutoCommit;
         Runnable beforeInsert;
         @Override public Object intercept(Invocation invocation) throws Throwable {
             var sample=active.get();
             if(sample!=null) {
                 sample.statements++;
+                if (sample.checkAutoCommit) {
+                    assertTrue(((Connection) invocation.getArgs()[0]).getAutoCommit());
+                }
                 var sql=((StatementHandler)invocation.getTarget()).getBoundSql().getSql();
                 if(sql.stripLeading().toLowerCase(Locale.ROOT).startsWith("insert into tc_order(")) {
                     sample.insert=true;
@@ -98,7 +104,23 @@ class HotInventoryIT {
     record Request(Actor actor,long warehouse,String key,long quote,String first,String second) {}
     record Result(Request request,String order,long micros,int statements,boolean insert) {}
     record Row(int pool,int permits,int hotPercent,int accepted,int busy,double acceptedPerSecond,
-               long p95Micros,long p99Micros,double acceptedSql,double busySql,long busyInserts,long lockWaitMs) {}
+               long p95Micros,long p99Micros,double acceptedSql,double busySql,long busyInserts,long lockWaitMs,
+               PoolSample connections) {}
+
+    /** 使用同一连接池的累计计时器，借还次数用于识别组外流量，耗时不作为固定通过阈值。 */
+    record PoolSample(long acquired, long returned, double acquireMicros, double usageMicros) {
+        PoolSample since(PoolSample start) {
+            return new PoolSample(acquired - start.acquired, returned - start.returned,
+                acquireMicros - start.acquireMicros, usageMicros - start.usageMicros);
+        }
+    }
+
+    private PoolSample poolSample() {
+        var acquire = meters.get("hikaricp.connections.acquire").tag("pool", pool.getPoolName()).timer();
+        var usage = meters.get("hikaricp.connections.usage").tag("pool", pool.getPoolName()).timer();
+        return new PoolSample(acquire.count(), usage.count(),
+            acquire.totalTime(TimeUnit.MICROSECONDS), usage.totalTime(TimeUnit.MICROSECONDS));
+    }
 
     List<Request> seed(int id,int hot,int count) {
         var actor=new Actor(9100000L+id,ISSUER,"buyer");
@@ -140,6 +162,46 @@ class HotInventoryIT {
     }
 
     @Autowired PlatformTransactionManager transactions;
+
+    /** 独立回读及时归还连接，组合事务能读取未提交订单，跨会员失败不污染调用方事务。 */
+    @Test
+    void orderReadReleasesConnectionsAndRespectsOwnership() {
+        gate.current = new HotSkuAdmission(32, 4096);
+        var requests = seed(101, 100, 2);
+        var first = requests.getFirst();
+        var other = requests.getLast();
+        var created = submit(first);
+        assertNotNull(created.order);
+        var baseline = poolSample();
+        var probe = new Probe();
+        probe.checkAutoCommit = true;
+        Probe.active.set(probe);
+        try {
+            assertEquals(2, orders.read(first.actor, created.order).items().size());
+            assertTrue(probe.statements > 0);
+        } finally {
+            Probe.active.remove();
+        }
+        var delta = poolSample().since(baseline);
+        assertTrue(delta.acquired() > 0);
+        assertEquals(delta.acquired(), delta.returned());
+        var deniedRead = assertThrows(TradeException.class, () -> orders.read(other.actor, created.order));
+        assertEquals("NOT_FOUND", deniedRead.code());
+        var afterFailure = poolSample().since(baseline);
+        assertTrue(afterFailure.acquired() > delta.acquired());
+        assertEquals(afterFailure.acquired(), afterFailure.returned());
+        new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            var nested = submit(other);
+            assertNotNull(nested.order);
+            assertEquals(nested.order, orders.read(other.actor, nested.order).orderNo());
+            var denied = assertThrows(TradeException.class, () -> orders.read(other.actor, created.order));
+            assertEquals("NOT_FOUND", denied.code());
+            assertFalse(status.isRollbackOnly());
+            status.setRollbackOnly();
+        });
+        assertEquals(0, gate.current.trackedKeys());
+        verifyStock(first.actor.tenantId(), List.of(created));
+    }
 
     @Test @Timeout(60)
     void busyLastSkuSkipsWritesAndAllowsReplayAndRetry() throws Exception {
@@ -218,14 +280,21 @@ class HotInventoryIT {
                 var requests=seed(rows.size(),hot,100);
                 var results=new ArrayList<Result>();
                 long before=lockTime(),elapsed;
+                PoolSample poolDelta;
                 try(var executor=Executors.newFixedThreadPool(24)) {
                     var start=new CountDownLatch(1);
                     var jobs=new ArrayList<Future<Result>>();
                     for(var request:requests) jobs.add(executor.submit(()->{start.await();return submit(request);}));
+                    // 仅包围并发下单，排除造数、锁等待查询和库存核对本身对连接池的占用。
+                    var baseline = poolSample();
                     long begin=System.nanoTime();
                     start.countDown();
                     for(var job:jobs) results.add(job.get(90,TimeUnit.SECONDS));
                     elapsed=System.nanoTime()-begin;
+                    poolDelta = poolSample().since(baseline);
+                    assertTrue(poolDelta.acquired() >= requests.size());
+                    assertTrue(poolDelta.returned() >= requests.size());
+                    assertTrue(poolDelta.acquireMicros() >= 0 && poolDelta.usageMicros() >= 0);
                 }
                 long wait=lockTime()-before;
                 var ok=results.stream().filter(r->r.order!=null).sorted(Comparator.comparingLong(Result::micros)).toList();
@@ -241,7 +310,7 @@ class HotInventoryIT {
                     ok.get((ok.size()*95-1)/100).micros,ok.get((ok.size()*99-1)/100).micros,
                     ok.stream().mapToInt(Result::statements).average().orElseThrow(),
                     busy.stream().mapToInt(Result::statements).average().orElse(0),
-                    busy.stream().filter(Result::insert).count(),wait));
+                    busy.stream().filter(Result::insert).count(),wait,poolDelta));
             }
         }
         assertEquals(36,rows.size());
