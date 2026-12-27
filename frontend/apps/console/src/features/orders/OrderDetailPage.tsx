@@ -1,27 +1,22 @@
-import { refundListKey } from '../../shared/api/keys'
 import type { AdminOrderDetail } from '../../shared/api/schemas'
 import { AuditReturn } from '../../components/WorkspaceNavigation'
-import { NumberedPagePager, NumberedCursorPager } from '../../components/NumberedPager'
-import { useLocalListPage, useNumberedList, pageProjection, pageItems } from '../../shared/ui/useNumberedList'
-import type { ZodType } from 'zod'
-import { usePageSize } from '../../shared/ui/usePageSize'
-import { useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { Badge, Button, DataTable, PageHeader, Panel, StateBanner } from '../../components/ui'
 import { api } from '../../shared/api/client'
 import { formatMinor } from '../../shared/api/money'
-import { PageQueryGate, QueryError, QueryGate } from '../../shared/ui/QueryGate'
+import { QueryError, QueryGate } from '../../shared/ui/QueryGate'
 import { dash, formatBeijingTime, statusTone } from '../../shared/ui/display'
-import { financialStatusSchema, orderStatusSchema, adminPaymentViewSchema, adminReceiptViewSchema, adminReturnViewSchema, refundQueueItemSchema } from '../../shared/api/schemas'
+import { financialStatusSchema, orderStatusSchema } from '../../shared/api/schemas'
 import { useAuth } from '../../shared/auth/useAuth'
 import { TRADE_ADMIN_EVIDENCE_READ, TRADE_FULFILLMENT_WRITE } from '../../shared/auth/auth-context'
-import { PaymentRows } from '../payments/PaymentsPage'
-import { ReceiptRows } from '../receipts/ReceiptsPage'
-import { RefundRows } from '../refunds/RefundRows'
-import { ReturnRows } from '../returns/ReturnRows'
 import { financialLabels, orderLabels } from './orderStatus'
 import { previewPath, type DesignVariant } from '../design-preview/previewRoutes'
+import { ErrorBoundary } from '../../components/ErrorBoundary'
+
+const loadRelatedRecords = () => import('./OrderRelatedRecords')
+const OrderRelatedRecords = lazy(loadRelatedRecords)
 
 const sections = [
   { id: 'items', label: '商品明细' },
@@ -54,6 +49,7 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
   const canEvidence = auth.hasScope(TRADE_ADMIN_EVIDENCE_READ)
   const visibleSections = sections.filter(({ id }) => id !== 'evidence' || canEvidence)
   const active = visibleSections.find(({ id }) => id === params.get('section'))?.id ?? 'items'
+  const related = active === 'payments' || active === 'receipts' || active === 'returns' || active === 'refunds'
   const allowedGroups = sectionGroups.filter(({ children }) => canEvidence || children[0] !== 'evidence')
   const activeGroup = allowedGroups.find(({ children }) => children.some((id) => id === active))
   const listPath = preview ? previewPath(preview, 'orders') : '/orders'
@@ -64,6 +60,10 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
     retry: false,
     enabled: Boolean(orderNo),
   })
+  // 直达关联分区时并行加载代码。接口仍等待主单成功后使用服务端返回的订单号。
+  useEffect(() => {
+    if (related && detail.isLoading) void loadRelatedRecords().catch(() => undefined)
+  }, [related, detail.isLoading])
   const returnLink = <Link className="button secondary" to={{ pathname: listPath, search: listSearch }}
     state={{ returnedOrder: orderNo, orderPreview: location.state?.orderPreview, returnPath: location.pathname,
       restoreListScroll: typeof location.state?.ordersSearch === 'string' }}>返回订单列表</Link>
@@ -182,77 +182,16 @@ function OrderDetail({ orderNo, preview }: { orderNo: string; preview?: DesignVa
             </tbody>
           </DataTable>
         </Panel> : null}
-        {active === 'payments' && !detail.isFetching ? (
-          <OrderRecords key="payments" orderNo={order.orderNo} resource="admin-payments" numberedPath="numbered-pages/payments" schema={adminPaymentViewSchema} title="支付意图" emptyTitle="本单无支付意图" read={api.payments}>
-            {(rows) => <PaymentRows rows={rows} />}
-          </OrderRecords>
-        ) : null}
-        {active === 'receipts' && !detail.isFetching ? (
-          <OrderRecords key="receipts" orderNo={order.orderNo} resource="admin-receipts" numberedPath="numbered-pages/payment-receipts" schema={adminReceiptViewSchema} title="实收" emptyTitle="本单无实收" read={api.paymentReceipts}>
-            {(rows) => <ReceiptRows rows={rows} />}
-          </OrderRecords>
-        ) : null}
-        {active === 'refunds' && !detail.isFetching ? <OrderRefunds orderNo={order.orderNo} /> : null}
-        {active === 'returns' && !detail.isFetching ? (
-          <OrderRecords key="returns" orderNo={order.orderNo} resource="admin-returns" numberedPath="numbered-pages/returns" schema={adminReturnViewSchema} title="退货" emptyTitle="本单无退货" read={api.returns}>
-            {(rows) => <ReturnRows rows={rows} />}
-          </OrderRecords>
+        {related && !detail.isFetching ? (
+          <ErrorBoundary key={active}>
+            <Suspense fallback={<p role="status">正在加载关联记录…</p>}>
+              <OrderRelatedRecords active={active} orderNo={order.orderNo} />
+            </Suspense>
+          </ErrorBoundary>
         ) : null}
         {active === 'evidence' && !detail.isFetching ? <OrderEvidence orderNo={order.orderNo} /> : null}
       </div>
     </div>
-  )
-}
-
-// 只挂载当前分区，关闭时由查询层取消不再需要的读取。
-function OrderRecords<T>({ orderNo, resource, numberedPath, schema, title, emptyTitle, read, children }: {
-  orderNo: string
-  resource: string
-  numberedPath: string
-  schema: ZodType<T>
-  title: string
-  emptyTitle: string
-  read: (query: { orderNo: string; after: string; limit: number }, signal: AbortSignal) => Promise<{
-    items: T[]; nextAfter: string | null; hasMore: boolean; observedAt: string
-  }>
-  children: (rows: T[]) => ReactNode
-}) {
-  const [after, setAfter, page, setPage] = useLocalListPage<string>('0')
-  const [pageSize, setPageSize] = usePageSize('order-detail-records', 20, () => setAfter('0'))
-  const query = useNumberedList({
-    queryKey: [resource, orderNo, after, pageSize],
-    queryFn: ({ signal }) => read({ orderNo, after, limit: pageSize }, signal),
-    retry: false,
-  }, { path: numberedPath, schema: schema, after: after, page: page, pageSize: pageSize, filters: { orderNo } }, pageProjection)
-  return (
-    <Panel className="table-panel">
-      <h2 className="table-title">{title}</h2>
-      <PageQueryGate query={query} emptyTitle={emptyTitle} emptyDetail="当前订单没有匹配记录。">
-        {(page) => children(page.items)}
-      </PageQueryGate>
-      <NumberedPagePager numbered={query.numbered} onNumber={setPage} scope={[`order-detail-${resource}`, orderNo]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
-        result={query.isSuccess ? query.data : undefined} />
-    </Panel>
-  )
-}
-
-function OrderRefunds({ orderNo }: { orderNo: string }) {
-  const [after, setAfter, refundPage, setRefundPage] = useLocalListPage<string>('0')
-  const [pageSize, setPageSize] = usePageSize('order-detail-refunds', 20, () => setAfter('0'))
-  const query = useNumberedList({
-    queryKey: refundListKey({ orderNo, status: 'ALL' }, after, pageSize),
-    queryFn: ({ signal }) => api.refunds({ orderNo, status: 'ALL', after, limit: pageSize }, signal),
-    retry: false,
-  }, { path: 'numbered-pages/refunds', schema: refundQueueItemSchema, after: after, page: refundPage, pageSize: pageSize, filters: { orderNo, status: 'ALL' } }, pageItems)
-  return (
-    <Panel className="table-panel">
-      <h2 className="table-title">退款</h2>
-      <QueryGate query={query} emptyTitle="本单无退款" emptyDetail="当前订单没有退款记录。">
-        {(rows) => <RefundRows rows={rows} />}
-      </QueryGate>
-      <NumberedCursorPager numbered={query.numbered} onNumber={setRefundPage} scope={['order-detail-refunds', orderNo]} after={after} onPage={setAfter} pageSize={pageSize} onPageSize={setPageSize}
-        rows={query.isSuccess ? query.data : undefined} getCursor={(row) => row.cursor} />
-    </Panel>
   )
 }
 

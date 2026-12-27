@@ -9,7 +9,6 @@ import { ApiProblem } from './shared/api/session'
 import { runtimeConfigError } from './shared/config/runtime'
 import '@fontsource-variable/manrope'
 import './styles.css'
-import './console-workspaces.css'
 
 const queryClient = new QueryClient({
   defaultOptions: {

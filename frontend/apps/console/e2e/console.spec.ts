@@ -2090,3 +2090,43 @@ test('订单资金汇总失败不显示零，重试可核对异常实收', async
   await expect(page.getByText('CNY 0.60')).toBeVisible()
   await expect(page.getByText(/含异常实收/)).toBeVisible()
 })
+
+test('订单关联记录按当前分区查询，使用主单返回的编号并保留返回入口', async ({ page }) => {
+  const lookups = new Set<string>()
+  await page.route('**/admin/numbered-pages/**', route => {
+    const url = new URL(route.request().url())
+    lookups.add(url.pathname.split('/').at(-1) + ':' + url.searchParams.get('orderNo'))
+    return route.fulfill({ json: { page: 1, pageSize: 20, totalCount: 0, totalPages: 0, items: [], observedAt: order.updatedAt } })
+  })
+  await page.route('**/admin/orders/lookup', route => route.fulfill({
+    json: { ...order, observedAt: order.updatedAt, items: [], fulfillment: null },
+  }))
+  await page.goto('/orders/lookup?section=payments')
+  await expect(page.getByText('本单无支付意图')).toBeVisible()
+  expect([...lookups]).toEqual(['payments:ORD-1'])
+  const groups = page.getByRole('navigation', { name: '订单业务分组' })
+  const tabs = page.getByRole('navigation', { name: '当前业务明细' })
+  await tabs.getByRole('button', { name: '实收' }).click()
+  await expect(page.getByText('本单无实收')).toBeVisible()
+  await groups.getByRole('button', { name: '履约与售后' }).click()
+  await expect(page.getByText('尚无履约记录。')).toBeVisible()
+  expect([...lookups]).toEqual(['payments:ORD-1', 'payment-receipts:ORD-1'])
+  await tabs.getByRole('button', { name: '退货' }).click()
+  await expect(page.getByText('本单无退货')).toBeVisible()
+  await tabs.getByRole('button', { name: '退款' }).click()
+  await expect(page.getByText('本单无退款')).toBeVisible()
+  expect([...lookups]).toEqual(['payments:ORD-1', 'payment-receipts:ORD-1', 'returns:ORD-1', 'refunds:ORD-1'])
+  await groups.getByRole('button', { name: '订单概况' }).click()
+  await expect(page.getByRole('heading', { name: '冻结商品' })).toBeVisible()
+  await expect(page.getByRole('link', { name: '返回订单列表' })).toBeVisible()
+})
+
+test('主单拒绝访问时不查询关联记录', async ({ page }) => {
+  const reads: string[] = []
+  page.on('request', req => { if (req.url().includes('/admin/numbered-pages/')) reads.push(req.url()) })
+  await page.route('**/admin/orders/blocked', route => route.fulfill({ status: 403 }))
+  await page.goto('/orders/blocked?section=refunds')
+  await expect(page.getByRole('link', { name: '返回订单列表' })).toBeVisible()
+  await expect(page.getByRole('alert')).toBeVisible()
+  expect(reads).toEqual([])
+})

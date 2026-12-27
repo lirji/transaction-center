@@ -28,6 +28,8 @@ async function measure(page, build) {
   const requests = []
   let cancelled = 0
   const scripts = []
+  const styles = []
+  const orderRequests = []
   let login = true
   page.setDefaultTimeout(8000)
   page.on('requestfailed', request => {
@@ -54,9 +56,25 @@ async function measure(page, build) {
       return route.fulfill({ json: { page: number, pageSize: 20, totalCount: 21, totalPages: 2,
         observedAt: '2026-12-26T00:00:00Z', items } })
     }
-    if (path === '/payment-channels' || path === '/login') return route.fulfill({ path: join(build, 'index.html') })
+    if (path.startsWith('/api/')) orderRequests.push(path)
+    if (path === '/api/v1/trade/admin/orders/ORD-1') {
+      const at = '2026-12-26T00:00:00Z'
+      return route.fulfill({ json: {
+        orderId: '1', orderNo: 'ORD-1', memberId: '11', quoteId: 'Q-1', merchantNo: 'M', warehouseId: null,
+        status: 'PAID', financialStatus: 'PAID', payableAmount: 199, currency: 'CNY', expiresAt: at, paidAt: at,
+        completedAt: null, createdAt: at, version: 1, paymentStartedAt: at, cancelledAt: null, updatedAt: at,
+        observedAt: at, items: [], fulfillment: null,
+      } })
+    }
+    if (path === '/api/v1/trade/admin/numbered-pages/payments') {
+      assert.equal(url.searchParams.get('orderNo'), 'ORD-1')
+      return route.fulfill({ json: { page: 1, pageSize: 20, totalCount: 0, totalPages: 0,
+        observedAt: '2026-12-26T00:00:00Z', items: [] } })
+    }
+    if (path === '/payment-channels' || path === '/login' || path === '/orders/ORD-1') return route.fulfill({ path: join(build, 'index.html') })
     if (!/^\/assets\/[\w.-]+\.(js|css|woff2)$/.test(path)) return route.fulfill({ status: 404 })
     const file = join(build, path)
+    if (path.endsWith('.css')) styles.push(file)
     if (path.endsWith('.js')) scripts.push(file)
     return route.fulfill({ path: file })
   })
@@ -75,6 +93,7 @@ async function measure(page, build) {
   await page.getByRole('heading', { name: '登录交易中枢' }).waitFor()
   login = false
   const loginScripts = scripts.splice(0)
+  const loginStyles = styles.splice(0)
   await page.goto('https://console.test/payment-channels')
   await page.getByText('CHANNEL_20', { exact: true }).waitFor()
   await page.waitForFunction(() => window.sample.lcp !== null)
@@ -88,5 +107,17 @@ async function measure(page, build) {
     const sizes = await Promise.all(files.map(async file => gzipSync(await readFile(file)).length))
     return sizes.reduce((a, b) => a + b, 0)
   }
-  return { ...await page.evaluate(() => window.sample), loginGzip: await gzipBytes(loginScripts), jsGzip: await gzipBytes(initial), requests, cancelled }
+  const channel = await page.evaluate(() => window.sample)
+  scripts.length = 0
+  await page.goto('https://console.test/orders/ORD-1')
+  await page.getByRole('heading', { name: '冻结商品', exact: true }).waitFor()
+  const detail = scripts.slice()
+  assert.deepEqual(orderRequests, ['/api/v1/trade/admin/orders/ORD-1'])
+  await page.getByRole('navigation', { name: '订单业务分组' }).getByRole('button', { name: '资金' }).click()
+  await page.getByText('本单无支付意图', { exact: true }).waitFor()
+  assert.deepEqual(orderRequests, ['/api/v1/trade/admin/orders/ORD-1', '/api/v1/trade/admin/numbered-pages/payments'])
+  return { ...channel, loginGzip: await gzipBytes(loginScripts), loginCssGzip: await gzipBytes(loginStyles),
+    jsGzip: await gzipBytes(initial), detailGzip: await gzipBytes(detail), detailFiles: detail.length,
+    withPaymentsGzip: await gzipBytes(scripts), requests, orderRequests, cancelled }
+
 }
