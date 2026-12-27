@@ -35,7 +35,8 @@ public class OperationAuditQuery {
     @Transactional(readOnly = true, timeout = 3, isolation = Isolation.REPEATABLE_READ)
     public AdminNumberedPage<Entry> numberedPage(long tenant, AdminQuery query, long page) {
         Instant observedAt = Instant.now();
-        return AdminNumberedPage.of(page, query.limit(), mapper.operationHistoryCount(tenant, query), observedAt,
+        return AdminNumberedPage.read(page, query.limit(), observedAt,
+                () -> mapper.operationHistoryCount(tenant, query),
                 offset -> mapper.operationHistory(tenant, query, null, query.limit(), offset, offset + query.limit()));
     }
 

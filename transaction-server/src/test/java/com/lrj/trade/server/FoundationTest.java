@@ -7407,6 +7407,44 @@ class FoundationTest {
         assertEquals(channels.items().getLast(), paymentChannels.numberedChannels(tenant, 1, 999).items().getFirst());
     }
 
+    /** 查阅记录仍然落库，且查阅动作本身不能改变退款历史的总数与顺序。 */
+    @Test void numberedAuditAndFinancialListsKeepEvidence() {
+        var f = paymentFixture(3);
+        long tenant = f.actor().tenantId();
+        var order = paidRefundOrder(f, "audit-short-page", 1);
+        var refund = requestRefund(f, order, "short-refund", 50);
+        var operations = application.getBean(com.lrj.trade.core.query.OperationAuditQuery.class);
+        var query = new com.lrj.trade.core.query.AdminQuery(0, 20, null, null,
+                Map.of("resourceType", "REFUND", "resourceRef", refund.refundNo()));
+        checkShortPage("operations", page -> operations.numberedPage(tenant, query, page), 1);
+        // 两次尝试登记语句、一次取页和一次成功留痕。省去的只有总数查询。
+        checkShortPage("refund-history", page -> auditWriter.numberedRefundHistory(f.actor(), refund.refundNo(), 20, page), 4);
+        var report = application.getBean(com.lrj.trade.server.operations.OperationsReportService.class);
+        var now = clock.instant();
+        var window = new com.lrj.trade.core.query.AdminQuery(0, 20, now.minusSeconds(600), now.plusSeconds(600),
+                Map.of("scope", "NET"));
+        var facts = checkShortPage("financial-facts", page -> report.numberedFacts(tenant, "CNY", window, page), 1);
+        assertEquals(1, facts.totalCount());
+        assertEquals(0, report.numberedFacts(tenant, "USD", window, 1).totalCount());
+    }
+
+    /** 对账差异与处置指令分别按编号和状态过滤，敏感字段仍走原安全投影。 */
+    @Test void numberedReconciliationListsKeepFilters() {
+        var f = paymentFixture(1);
+        long tenant = f.actor().tenantId();
+        var caseNo = queryCase(f, "short-page");
+        var cases = application.getBean(ReconciliationCaseService.class);
+        var operations = application.getBean(ReconciliationOperationService.class);
+        var open = checkShortPage("cases", page -> cases.numberedPage(tenant, "OPEN", 20, page, caseNo), 1);
+        assertEquals(caseNo, open.items().getFirst().caseNo());
+        var operation = operations.request(f.actor(), "query", caseNo, 0, "QUERY_PAYMENT", "核对", "ticket");
+        var queued = checkShortPage("reconciliation-operations",
+                page -> operations.numberedPage(tenant, "QUEUED", 20, page, operation.operationNo()), 1);
+        assertEquals(caseNo, queued.items().getFirst().caseNo());
+        assertEquals(0, cases.numberedPage(tenant, "OPEN", 20, 1, caseNo).totalCount());
+        assertEquals(0, operations.numberedPage(tenant + 100000, "QUEUED", 20, 1, operation.operationNo()).totalCount());
+    }
+
     /** 用同一批不足一页的数据请求第二页，走原先的先计数路径，校正回第一页后逐项比较。 */
     private <T> com.lrj.trade.core.query.AdminNumberedPage<T> checkShortPage(String name,
             java.util.function.LongFunction<com.lrj.trade.core.query.AdminNumberedPage<T>> read, int expected) {

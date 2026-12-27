@@ -49,7 +49,8 @@ public class OperationsReportService {
     @Transactional(readOnly = true, timeout = 3, isolation = Isolation.REPEATABLE_READ)
     public AdminNumberedPage<OperationsReport.Fact> numberedFacts(long tenant, String currency, AdminQuery query, long page) {
         Instant observed = Instant.now();
-        return AdminNumberedPage.of(page, query.limit(), mapper.factCount(tenant, currency, query), observed,
+        return AdminNumberedPage.read(page, query.limit(), observed,
+                () -> mapper.factCount(tenant, currency, query),
                 offset -> mapper.factsAtOffset(tenant, currency, query, offset));
     }
 

@@ -123,8 +123,8 @@ public class AuditWriter {
     public AdminNumberedPage<Row> numberedRefundHistory(Actor actor, String refundNo, int limit, long page) {
         return capture(actor, READ_REFUND_AUDIT, refundNo, attempt -> {
             var observedAt = Instant.now();
-            var result = historySnapshot.execute(status -> AdminNumberedPage.of(page, limit,
-                    mapper.refundHistoryCount(actor.tenantId(), refundNo), observedAt,
+            var result = historySnapshot.execute(status -> AdminNumberedPage.read(page, limit, observedAt,
+                    () -> mapper.refundHistoryCount(actor.tenantId(), refundNo),
                     offset -> mapper.refundHistory(actor.tenantId(), refundNo, null, null, limit, offset, offset + limit)));
             expectWritten(mapper.insertOutcome(actor.tenantId(), attempt, "SUCCEEDED", null, refundNo, null));
             return result;

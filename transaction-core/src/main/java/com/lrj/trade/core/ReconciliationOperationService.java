@@ -22,7 +22,8 @@ public class ReconciliationOperationService {
         Checks.positive(tenant);
         if (state == null || !QUEUE_STATES.contains(state)) throw AdminQuery.invalid();
         if (number != null) Checks.text(number, 64);
-        return AdminNumberedPage.of(page, limit, mapper.pageCount(tenant, state, number), Instant.now(),
+        return AdminNumberedPage.read(page, limit, Instant.now(),
+                () -> mapper.pageCount(tenant, state, number),
                 offset -> mapper.pageAtOffset(tenant, state, number, limit, offset).stream().map(ReconciliationOperationService::safeView).toList());
     }
 
