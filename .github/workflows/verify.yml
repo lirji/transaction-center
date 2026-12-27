@@ -220,6 +220,8 @@ jobs:
         if: always()
         with:
           name: payment-readiness
-          path: payment-readiness.json
+          path: |
+            payment-readiness.json
+            payment-admission-template.json
           if-no-files-found: error
           retention-days: 7

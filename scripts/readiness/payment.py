@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import xml.etree.ElementTree as ET
 
+from checklist import CHECKS, template
+
 SERVER = 'com.lrj.trade.server.'
 POLICY = 'com.lrj.trade.payment.statemachine.PaymentAttemptPolicyTest'
 FOUNDATION = SERVER + 'FoundationTest'
@@ -133,7 +135,7 @@ def report(needs, sha, run):
         except (KeyError, TypeError, ValueError, AttributeError):
             recovery.update(verified=False, passed=None)
     return {'commit': sha, 'run': run, 'jobs': jobs, 'repositoryVerified': all(j['verified'] for j in jobs.values()),
-            'externalIntegration': 'NOT_RUN', 'production': 'BLOCKED'}
+            'externalIntegration': 'NOT_RUN', 'production': 'BLOCKED', 'requiredExternalChecks': list(CHECKS)}
 
 
 def main():
@@ -152,6 +154,7 @@ def main():
         return
     result = report(json.loads(os.environ['PAYMENT_JOBS']), sha, run)
     Path('payment-readiness.json').write_text(json.dumps(result, indent=2) + '\n')
+    Path('payment-admission-template.json').write_text(json.dumps(template(sha, run), indent=2) + '\n')
     with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
         print(f'## P11 交易侧联验\n\n提交 `{sha}`\n\n| 作业 | 已核对 JUnit 用例数 | 覆盖 |\n|---|---|---|', file=out)
         for name, job in result['jobs'].items():
@@ -164,6 +167,9 @@ def main():
                 row = metrics[key]
                 print(f"\n本地收款 {row['concurrency']} 并发，P95 {row['p95Micros']} μs，"
                       f"P99 {row['p99Micros']} μs，连接池采样峰值 {row['peakSampledConnections']}。", file=out)
+        print('\n## P13 外部验收清单\n\n| 编号 | 责任方 | 待核对内容 | 状态 |\n|---|---|---|---|', file=out)
+        for key, (owner, requirement) in CHECKS.items():
+            print(f'| {key} | {owner} | {requirement} | NOT_RUN |', file=out)
         print('\n外部联调未执行。生产准入仍阻断，须另行核对商户限额、值班、容灾和审批。', file=out)
     if not result['repositoryVerified']:
         raise SystemExit('联验证据不完整，详见作业报告')
