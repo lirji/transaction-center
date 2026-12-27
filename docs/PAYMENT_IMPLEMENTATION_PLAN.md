@@ -1,10 +1,39 @@
 # 支付实施计划与复查问题清单
 
+## 2026-12-27 P13 · 外部联调与生产准入材料核对
+
+**当前外部联调未执行，生产放量仍阻断。** 每次 CI 在摘要中列出[必检项与责任方](../scripts/readiness/checklist.py)，在 `payment-readiness` 制品内附带 `payment-readiness.json` 和空白 `payment-admission-template.json`。清单覆盖签约、实收、风控、退款审批、原路退、日切、外围系统、容量、主备接警、容灾与回退。支付宝沙箱、微信模拟器和随行付禁用合同均不能作为生产通道签收依据。
+
+### 取证与核对
+
+1. 从目标仓库已成功的主线运行独立核对完整提交 SHA 和运行编号，下载对应制品。在同一提交的工作目录运行核对工具。用受控目录保存材料，不提交到 Git 或上传至公共 CI。
+2. 一次核对一个租户、商户、渠道、产品及币种。由复核人从已批准的灰度范围单独取得 `approved-scope.json`，内容是模板的 `scope` 对象本身。不得从待核对的材料反向生成审批基线。业务、财务及技术目标尚未获批时保持空白。
+3. 联调负责人复制空白模板为 `evidence.json`，保留提交和运行编号，按实际受测范围填写 `scope`、`measures` 及全部 `checks`。每项由责任方复核原始记录后填写 `PASSED`、受控证据编号 `evidenceRef`、责任主体编号 `ownerRef` 和复核时间 `reviewedAt`。失败或未执行项保留 `FAILED` 或 `NOT_RUN`。未开放的外围场景须提供禁用证据。原始记录需能追溯双方版本、同一脱敏订单、渠道原号及遗留限制，见[联调合同](PAYMENT_SYSTEM_INTEGRATION.md)。
+4. 设置 `REVIEW_DIR`、`REVIEW_SHA`、`REVIEW_RUN` 后在仓库根目录执行以下命令。工具只读本地文件，不访问渠道、审批系统、凭据或生产环境。
+
+```bash
+python3 scripts/readiness/admission.py \
+  --report "$REVIEW_DIR/payment-readiness.json" \
+  --scope "$REVIEW_DIR/approved-scope.json" \
+  --evidence "$REVIEW_DIR/evidence.json" \
+  --commit "$REVIEW_SHA" --run "$REVIEW_RUN"
+```
+
+| 字段 | 核对口径 |
+| --- | --- |
+| scope | tenantRef、merchantRef、channel、product、environmentRef、approvalRef 逐项匹配。编号为 1 至 128 位字母数字或点、下划线、短横线，以字母数字开头。禁止原始身份、签名、密钥、URL 和报文 |
+| artifactDigest、rollbackDigest | 发布及回退制品均使用 sha256 加冒号和 64 位小写十六进制摘要。复核人从构建记录核对来源及兼容性 |
+| currency、singleLimitMinor、dailyLimitMinor | 三位大写币种，金额按最小货币单位填正整数，单笔不得超过每日上限 |
+| windowStart、windowEnd、reviewedAt | UTC 秒精度，如 `2026-12-27T12:00:00Z`。允许提前准备材料，窗口必须有序且未过期，复核时间不得在未来 |
+| measures | unexplainedDifferences、missingCommittedLedgerRows 均须为零。实测 peakRps、burstRps 分别达到获批峰值及两倍，实测 rtoSeconds、rpoSeconds 不超过批准值。按整数填写，恢复耗时有小数时向上取整 |
+
+退出码非零时按 blockers 补证。INPUT 检查文件、重复键和时间格式，REPOSITORY 检查 CI 报告及恢复数据，REVISION 检查材料版本，SCOPE 检查审批范围与窗口，MEASURES 检查实测值，CHECKLIST 检查项目集合，其余按项目编号定位。退出码零仅表示材料结构和数值满足复核条件（READY_FOR_REVIEW）。工具无法鉴别线下文件真伪、验证签收人权限或证明已部署版本。独立复核人仍须逐项查验原件、灰度窗口和停新权限，另行取得上线授权。任何结果都保持 production 为 BLOCKED。
+
 ## 2026-12-26 P11 · 仓库联验与生产准入
 
 **当前结论为禁止生产放量。** 未取得商户范围、单笔及日累计限额、峰值渠道预算、灰度窗口或值班签收。灰度商户清单为空，新增生产额度为零。这里记录审批边界，不修改现网策略。
 
-[验证工作流](../.github/workflows/verify.yml) 依次核对每个作业的 JUnit 报告，再汇总同一次运行、同一提交的四组结果。下载该次的 `payment-readiness` 制品查看 `payment-readiness.json`，按 commit 和 run 定位对应的原始证据。任一作业失败、取消、证据缺失、测试跳过或用例改名未更新映射时，仓库联验不能通过。JUnit 数量不含浏览器和 Python 的独立用例数。绿色结果仅表示仓库验证通过。
+[验证工作流](../.github/workflows/verify.yml) 依次核对每个作业的 JUnit 报告，再汇总同一次运行、同一提交的五组结果。下载该次的 `payment-readiness` 制品查看 `payment-readiness.json`，按 commit 和 run 定位对应的原始证据。任一作业失败、取消、证据缺失、测试跳过或用例改名未更新映射时，仓库联验不能通过。JUnit 数量不含浏览器和 Python 的独立用例数。绿色结果仅表示仓库验证通过。
 
 | 验收类型 | 证据与复核入口 | 仍需补证 |
 | --- | --- | --- |
