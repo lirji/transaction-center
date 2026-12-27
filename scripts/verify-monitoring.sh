@@ -9,3 +9,8 @@ run_promtool() {
 }
 run_promtool check rules *-alerts.yml
 run_promtool test rules *-alerts.test.yml
+
+python3 ../../scripts/grafana-dashboard.py --check
+# promtool 支持 JSON 格式的规则测试，直接从只读看板提取实际查询。
+python3 ../../scripts/grafana-queries.py | docker run -i --rm --network none --entrypoint /bin/promtool \
+  "$image" test rules /dev/stdin

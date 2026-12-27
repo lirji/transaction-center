@@ -1,0 +1,1035 @@
+{
+  "uid": "trade-finance",
+  "title": "交易中心 · 资金与运行状态",
+  "schemaVersion": 41,
+  "tags": [
+    "transaction-center"
+  ],
+  "timezone": "browser",
+  "refresh": "30s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "支付与退款资金 · 观测",
+      "description": "至少一个 Worker 提供新鲜样本，且每个预期状态都有有效计数和年龄。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "stat",
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count((trade:financial_backlog_lower_bound:max{domain=\"payment\",state=~\"payment_unknown|refund_held|refund_submitted|callback_pending|callback_review\"} >= 0) and on(domain,state) (trade:financial_oldest_age_seconds:max{domain=\"payment\",state=~\"payment_unknown|refund_held|refund_submitted|callback_pending|callback_review\"} >= 0)) == bool 5) or vector(0)",
+          "legendFormat": "支付与退款资金",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "无数据",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "失联或缺项",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "数据完整",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "退款回调 · 观测",
+      "description": "至少一个 Worker 提供新鲜样本，且每个预期状态都有有效计数和年龄。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "stat",
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count((trade:financial_backlog_lower_bound:max{domain=\"refund\",state=~\"callback_pending|callback_review\"} >= 0) and on(domain,state) (trade:financial_oldest_age_seconds:max{domain=\"refund\",state=~\"callback_pending|callback_review\"} >= 0)) == bool 2) or vector(0)",
+          "legendFormat": "退款回调",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "无数据",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "失联或缺项",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "数据完整",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "对账差异 · 观测",
+      "description": "至少一个 Worker 提供新鲜样本，且每个预期状态都有有效计数和年龄。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "stat",
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "(count((trade:financial_backlog_lower_bound:max{domain=\"reconciliation\",state=~\"difference_open|difference_processing\"} >= 0) and on(domain,state) (trade:financial_oldest_age_seconds:max{domain=\"reconciliation\",state=~\"difference_open|difference_processing\"} >= 0)) == bool 2) or vector(0)",
+          "legendFormat": "对账差异",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "无数据",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "失联或缺项",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "数据完整",
+                  "color": "green"
+                }
+              }
+            }
+          ]
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "当前积压 · 条数下界",
+      "description": "横条为本列相对大小。橙色表示待复核或越过等待阈值，尚未计入告警持续时间。退款预占包含审批等待。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "bargauge",
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"payment_unknown\"} >= 0) or vector(-1)",
+          "legendFormat": "支付结果未知",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"refund_held\"} >= 0) or vector(-1)",
+          "legendFormat": "退款预占",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"refund_submitted\"} >= 0) or vector(-1)",
+          "legendFormat": "退款已提交",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"callback_pending\"} >= 0) or vector(-1)",
+          "legendFormat": "支付回调待处理",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "E",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"callback_review\"} >= 0) or vector(-1)",
+          "legendFormat": "支付回调待复核",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "F",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"refund\",state=\"callback_pending\"} >= 0) or vector(-1)",
+          "legendFormat": "退款回调待处理",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "G",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"refund\",state=\"callback_review\"} >= 0) or vector(-1)",
+          "legendFormat": "退款回调待复核",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "H",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"reconciliation\",state=\"difference_open\"} >= 0) or vector(-1)",
+          "legendFormat": "对账差异待处理",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "I",
+          "expr": "max(trade:financial_backlog_lower_bound:max{domain=\"reconciliation\",state=\"difference_processing\"} >= 0) or vector(-1)",
+          "legendFormat": "对账差异处理中",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "namePlacement": "left",
+        "showUnfilled": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "无数据",
+          "min": 0,
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "无数据",
+                  "color": "gray"
+                },
+                "10001": {
+                  "text": "≥ 10001",
+                  "color": "red"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              },
+              {
+                "value": 10001,
+                "color": "red"
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "blue"
+                    },
+                    {
+                      "value": 1,
+                      "color": "orange"
+                    },
+                    {
+                      "value": 10001,
+                      "color": "red"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "G"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "blue"
+                    },
+                    {
+                      "value": 1,
+                      "color": "orange"
+                    },
+                    {
+                      "value": 10001,
+                      "color": "red"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 5,
+      "title": "最早一笔等待时长 · 秒",
+      "description": "横条为本列相对大小。橙色表示待复核或越过等待阈值，尚未计入告警持续时间。退款预占包含审批等待。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "bargauge",
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 12,
+        "h": 11
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"payment\",state=\"payment_unknown\"} >= 0) or vector(-1)",
+          "legendFormat": "支付结果未知",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "B",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"payment\",state=\"refund_held\"} >= 0) or vector(-1)",
+          "legendFormat": "退款预占",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "C",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"payment\",state=\"refund_submitted\"} >= 0) or vector(-1)",
+          "legendFormat": "退款已提交",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "D",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"payment\",state=\"callback_pending\"} >= 0) or vector(-1)",
+          "legendFormat": "支付回调待处理",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "E",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"payment\",state=\"callback_review\"} >= 0) or vector(-1)",
+          "legendFormat": "支付回调待复核",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "F",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"refund\",state=\"callback_pending\"} >= 0) or vector(-1)",
+          "legendFormat": "退款回调待处理",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "G",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"refund\",state=\"callback_review\"} >= 0) or vector(-1)",
+          "legendFormat": "退款回调待复核",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "H",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"reconciliation\",state=\"difference_open\"} >= 0) or vector(-1)",
+          "legendFormat": "对账差异待处理",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        },
+        {
+          "refId": "I",
+          "expr": "max(trade:financial_oldest_age_seconds:max{domain=\"reconciliation\",state=\"difference_processing\"} >= 0) or vector(-1)",
+          "legendFormat": "对账差异处理中",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": true,
+          "range": false
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "last"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "orientation": "horizontal",
+        "displayMode": "basic",
+        "namePlacement": "left",
+        "showUnfilled": true
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "无数据",
+          "min": 0,
+          "decimals": 0,
+          "color": {
+            "mode": "thresholds"
+          },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "无数据",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "value": null,
+                "color": "blue"
+              },
+              {
+                "value": 301,
+                "color": "orange"
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "B"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "blue"
+                    },
+                    {
+                      "value": 86401,
+                      "color": "orange"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "E"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "blue"
+                    },
+                    {
+                      "value": 1,
+                      "color": "orange"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "G"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "blue"
+                    },
+                    {
+                      "value": 1,
+                      "color": "orange"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "H"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "blue"
+                    },
+                    {
+                      "value": 3601,
+                      "color": "orange"
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byFrameRefID",
+              "options": "I"
+            },
+            "properties": [
+              {
+                "id": "thresholds",
+                "value": {
+                  "mode": "absolute",
+                  "steps": [
+                    {
+                      "value": null,
+                      "color": "blue"
+                    },
+                    {
+                      "value": 3601,
+                      "color": "orange"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 6,
+      "title": "支付与退款 · 积压趋势",
+      "description": "按状态展示全局计数下界，不跨实例求和。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 14,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"payment_unknown\"}",
+          "legendFormat": "支付结果未知",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"refund_held\"}",
+          "legendFormat": "退款预占",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"refund_submitted\"}",
+          "legendFormat": "退款已提交",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "无数据",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "spanNulls": false,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "回调复核与对账 · 积压趋势",
+      "description": "缺失处断线，不能推断为已清空。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 14,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "trade:financial_backlog_lower_bound:max{domain=\"payment\",state=\"callback_review\"}",
+          "legendFormat": "支付回调待复核",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "trade:financial_backlog_lower_bound:max{domain=\"refund\",state=\"callback_review\"}",
+          "legendFormat": "退款回调待复核",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "trade:financial_backlog_lower_bound:max{domain=\"reconciliation\",state=\"difference_open\"}",
+          "legendFormat": "对账差异待处理",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "D",
+          "expr": "trade:financial_backlog_lower_bound:max{domain=\"reconciliation\",state=\"difference_processing\"}",
+          "legendFormat": "对账差异处理中",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "无数据",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "spanNulls": false,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 8,
+      "title": "Outbox · 发布队列",
+      "description": "仅取在线 Worker 最近 60 秒的样本，显示各状态计数下界。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "timeseries",
+      "gridPos": {
+        "x": 0,
+        "y": 23,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(trade_outbox_queue_count_lower_bound{job=\"transaction-center-worker\",status=\"READY\"} and on(job,instance) (trade_outbox_queue_observed_at_seconds{job=\"transaction-center-worker\"} >= time()-60) and on(job,instance) (trade_outbox_queue_observed_at_seconds{job=\"transaction-center-worker\"} <= time()) and on(job,instance) (up{job=\"transaction-center-worker\"} == 1))",
+          "legendFormat": "待发布",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "max(trade_outbox_queue_count_lower_bound{job=\"transaction-center-worker\",status=\"RUNNING\"} and on(job,instance) (trade_outbox_queue_observed_at_seconds{job=\"transaction-center-worker\"} >= time()-60) and on(job,instance) (trade_outbox_queue_observed_at_seconds{job=\"transaction-center-worker\"} <= time()) and on(job,instance) (up{job=\"transaction-center-worker\"} == 1))",
+          "legendFormat": "发布中",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "C",
+          "expr": "max(trade_outbox_queue_count_lower_bound{job=\"transaction-center-worker\",status=\"REVIEW\"} and on(job,instance) (trade_outbox_queue_observed_at_seconds{job=\"transaction-center-worker\"} >= time()-60) and on(job,instance) (trade_outbox_queue_observed_at_seconds{job=\"transaction-center-worker\"} <= time()) and on(job,instance) (up{job=\"transaction-center-worker\"} == 1))",
+          "legendFormat": "人工复核",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "无数据",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "spanNulls": false,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 9,
+      "title": "资源压力 · 最高占用率",
+      "description": "先按同实例同池求占用率，再取最高值。线程指标需启用 Tomcat MBean。",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "trade-prometheus"
+      },
+      "type": "timeseries",
+      "gridPos": {
+        "x": 12,
+        "y": 23,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "max(hikaricp_connections_active{job=~\"transaction-center-(api|worker)\"} / (hikaricp_connections_max > 0))",
+          "legendFormat": "数据库连接池",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        },
+        {
+          "refId": "B",
+          "expr": "max(tomcat_threads_busy_threads{job=\"transaction-center-api\"} / (tomcat_threads_config_max_threads > 0))",
+          "legendFormat": "API 工作线程",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "trade-prometheus"
+          },
+          "instant": false,
+          "range": true
+        }
+      ],
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "无数据",
+          "min": 0,
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "spanNulls": false,
+            "drawStyle": "line",
+            "fillOpacity": 8,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      }
+    }
+  ]
+}
