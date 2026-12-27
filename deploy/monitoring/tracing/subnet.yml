@@ -1,0 +1,5 @@
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${TRADE_DRILL_SUBNET:?set an unused drill subnet}

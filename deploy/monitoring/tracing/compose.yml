@@ -1,0 +1,28 @@
+# 仅用于合成数据演练。对宿主只开放回环随机端口，不挂载现有监控数据。
+services:
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.142.0@sha256:38c349c3b7a2fd7ea46700cde8fa13d35b699ef2ce245bdf34dae2a413512f76
+    command: ["--config=/etc/collector.yml"]
+    ports: ["127.0.0.1::4318"]
+    volumes: ["./collector.yml:/etc/collector.yml:ro"]
+  tempo:
+    image: grafana/tempo:2.9.0@sha256:65a5789759435f1ef696f1953258b9bbdb18eb571d5ce711ff812d2e128288a4
+    command: ["-config.file=/etc/tempo.yml"]
+    volumes: ["./tempo.yml:/etc/tempo.yml:ro"]
+  loki:
+    image: grafana/loki:3.6.3@sha256:cd6e176883a90c21755f0315688668991634143423f75bdedfef41441b0fdc3c
+    command: ["-config.file=/etc/loki.yml"]
+    volumes: ["./loki.yml:/etc/loki.yml:ro"]
+  grafana:
+    image: grafana/grafana:12.1.1@sha256:a1701c2180249361737a99a01bc770db39381640e4d631825d38ff4535efa47d
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${TRADE_DRILL_PASSWORD:?set an ephemeral drill password}
+      # 演练使用单机 SQLite，启用预写日志与有限重试，减少首次配置争锁。
+      GF_DATABASE_WAL: "true"
+      GF_DATABASE_QUERY_RETRIES: "5"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    ports: ["127.0.0.1::3000"]
+    volumes: ["./datasources.yml:/etc/grafana/provisioning/datasources/trade.yml:ro"]

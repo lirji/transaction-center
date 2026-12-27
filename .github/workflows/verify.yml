@@ -39,6 +39,8 @@ jobs:
         run: bash scripts/verify-monitoring.sh
       - name: Exercise isolated Alertmanager notification routing and recovery
         run: bash scripts/verify-notifications.sh
+      - name: Verify OTLP trace and log correlation through Grafana
+        run: bash scripts/verify-tracing.sh
       - name: Verify Compose configuration without secrets
         run: python3 scripts/verify-compose-config.py
       - name: Verify with isolated MySQL, Kafka and versioned storage
