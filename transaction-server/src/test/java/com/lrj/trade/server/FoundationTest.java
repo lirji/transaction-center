@@ -7286,6 +7286,35 @@ class FoundationTest {
         assertEquals(403,request("POST","/api/v1/trade/integrations/refund-approvals","query-admin","{\"signedReceipt\":\"fake\"}").statusCode());
     }
 
+    /** 管理详情按订单根记录读一次、明细读一次，未履约或历史报价没有业务号时仍须返回主单。 */
+    @Test void adminDetailReadsAssociationsOnce() {
+        var f = paymentFixture(3);
+        long tenant = f.actor().tenantId();
+        var order = paidRefundOrder(f, "admin-detail", 1);
+        var service = application.getBean(com.lrj.trade.order.AdminOrderQueryService.class);
+        var ingress = application.getBean(com.lrj.trade.order.FulfillmentIngressService.class);
+        var initial = probe.measure(() -> service.detail(tenant, order.orderNo()));
+        assertEquals(service.read(tenant, order.orderNo()), initial.value().summary());
+        assertNull(initial.value().fulfillment());
+        assertEquals(1, initial.value().items().size());
+        assertNotNull(initial.value().quoteBusinessNo());
+        assertCode("NOT_FOUND", () -> service.detail(tenant + 1, order.orderNo()));
+        var delivery = ingress.deliver(f.actor(), "delivery", order.orderNo(), "source", "proof");
+        var delivered = probe.measure(() -> service.detail(tenant, order.orderNo()));
+        var fulfillment = delivered.value().fulfillment();
+        assertEquals(delivery.resourceNo(), fulfillment.fulfillmentNo());
+        assertEquals(fulfillment.fulfillmentNo(), fulfillment.businessNo());
+        assertNotNull(fulfillment.deliveredAt());
+        assertNull(fulfillment.completedAt());
+        assertEquals(initial.value().items(), delivered.value().items());
+        assertEquals(initial.value().quoteBusinessNo(), delivered.value().quoteBusinessNo());
+        ingress.confirm(f.actor(), "confirm", order.orderNo());
+        assertNotNull(service.detail(tenant, order.orderNo()).fulfillment().completedAt());
+        System.out.printf("ADMIN_DETAIL pending=%d delivered=%d%n", initial.statements(), delivered.statements());
+        assertEquals(2, initial.statements());
+        assertEquals(2, delivered.statements());
+    }
+
     @Test void numberedOrderFirstPageUsesExactBoundedTotalsAndStableSort() {
         var f = orderFixture(8);
         var actor = f.actor();

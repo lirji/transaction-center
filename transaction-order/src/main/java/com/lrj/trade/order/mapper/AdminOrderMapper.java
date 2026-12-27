@@ -16,10 +16,12 @@ public interface AdminOrderMapper {
             @Param("offset") long offset);
     /** 精确查询仍必须限定租户，外租户与不存在相同。 */
     List<AdminOrderView> find(@Param("tenant") long tenant,@Param("number") String number);
-    /** 详情显示创建时关联的报价业务号，订单分页不读取报价表。 */
-    String quoteNumber(@Param("tenant") long tenant,@Param("quoteId") String quoteId);
+    /** 同租户一对一关联，不在列表读取或按明细行重复返回主单字段。 */
+    DetailHeader detailHeader(@Param("tenant") long tenant, @Param("number") String number);
+
+    /** 仅用于详情装配，历史报价业务号和未发生的履约均可为空。 */
+    record DetailHeader(AdminOrderView summary, String quoteBusinessNo, AdminFulfillmentView fulfillment) {}
+
     /** 同租户已验证父资源的只读明细。 */
     List<AdminOrderItem> items(@Param("tenant") long tenant,@Param("number") String number);
-    /** 同租户已验证父资源的只读明细。 */
-    List<AdminFulfillmentView> fulfillment(@Param("tenant") long tenant,@Param("number") String number);
 }
